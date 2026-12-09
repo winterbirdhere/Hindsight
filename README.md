@@ -25,25 +25,29 @@ Only osu!standard is supported. To find your highest difficulty full combo, choo
 
 Pause on a pattern to compare the cursor with the K1 and K2 input history. The incident inspector shows the timing of the selected tap and the misses grouped with it.
 
-![Paused replay with the cursor, K1 and K2 input history, and the incident inspector.](apps/desktop/docs/screenshots/replay-playback.jpg)
+![Paused Wing my Way replay with the K1 and K2 input timeline and a late tap selected in the incident inspector.](apps/desktop/docs/screenshots/replay-playback.png)
 
 ### Export an MP4 clip
 
 Open More replay actions and choose Export clip. Set the start and end, then choose the resolution, frame rate, speed and whether to include audio. In 0.9 you can add an end screen. Some styles use resources from your own osu! installation.
 
-![MP4 export panel with clip range, resolution, frame rate, speed and audio settings.](apps/desktop/docs/screenshots/clip-export.jpg)
+![MP4 export settings for the replay, with 1440p, 60 FPS, audio and a client end screen selected.](apps/desktop/docs/screenshots/clip-export.png)
 
 ### Full-map analysis
 
 See where your aim landed and whether your taps were early or late. Compare judgements and error causes across the map, then click the graph to open the replay at that point.
 
-![Full-map analysis showing aim, hit timing, judgements, error causes and a graph across the play.](apps/desktop/docs/screenshots/full-map-analysis.jpg)
+![Wing my Way full-map analysis with judgements, error causes, aim scatter, timing distribution and unstable rate over time.](apps/desktop/docs/screenshots/full-map-analysis.png)
 
 ### Replay library
 
 Search your library, filter by source or mods, and sort by PP. Each card puts grade, accuracy, combo and misses together.
 
-![Replay library with filters and replay cards sorted by performance points.](apps/desktop/docs/screenshots/replay-library.jpg)
+![Replay Library grid showing filtered plays grouped by PP, with cover art, grade, accuracy and combo on each card.](apps/desktop/docs/screenshots/replay-library-grid.png)
+
+Switch to list view to compare mods, accuracy, combo, misses, unstable rate and PP across plays.
+
+![Replay Library list comparing the same plays by mods, difficulty, accuracy, combo, misses, unstable rate and PP.](apps/desktop/docs/screenshots/replay-library-list.png)
 
 ## First setup
 
