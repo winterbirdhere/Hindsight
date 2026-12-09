@@ -1,5 +1,6 @@
 import type { ReadoutModel } from "../analysis/readout-model";
-import { REWIND_COLORS, REWIND_FONTS } from "../../styles/tokens";
+import { REWIND_COLORS, REWIND_FONTS, REWIND_TABULAR_FAMILY } from "../../styles/tokens";
+import { STATS_TEXT_SHADOWS } from "../../styles/stats-text-shadow";
 
 /** The design height the live stats column is laid out for; an exported frame scales it by `height / 696`. */
 export const CLIP_STATS_DESIGN_HEIGHT = 696;
@@ -51,6 +52,7 @@ interface GroupItem {
 export function layoutClipStatsColumn(model: ReadoutModel, scale: number, measure: FontMeasure): ColumnLayout {
   const px = (design: number) => design * scale;
   const ui = (weight: number, size: number) => `${weight} ${px(size)}px ${REWIND_FONTS.ui}`;
+  const tabular = (weight: number, size: number) => `${weight} ${px(size)}px "${REWIND_TABULAR_FAMILY}", ${REWIND_FONTS.ui}`;
   const mono = (weight: number, size: number) => `${weight} ${px(size)}px ${REWIND_FONTS.mono}`;
   const left = px(COLUMN_LEFT);
   const right = px(COLUMN_RIGHT);
@@ -74,7 +76,7 @@ export function layoutClipStatsColumn(model: ReadoutModel, scale: number, measur
   if (performance && (performance.pp !== undefined || performance.stars !== undefined)) {
     const items: GroupItem[] = [];
     if (performance.pp !== undefined) {
-      const ppFont = `300 ${px(32)}px ${REWIND_FONTS.ui}`;
+      const ppFont = tabular(300, 32);
       const pp = performance.pp;
       items.push({
         gap: 4,
@@ -143,7 +145,7 @@ export function layoutClipStatsColumn(model: ReadoutModel, scale: number, measur
               runs: [
                 {
                   text: readout.label,
-                  font: ui(600, readout.key === "sliderBreak" || readout.key === "sliderEnd" ? 12.5 : 13),
+                  font: tabular(600, readout.key === "sliderBreak" || readout.key === "sliderEnd" ? 12.5 : 13),
                   color: readout.color,
                 },
               ],
@@ -184,7 +186,7 @@ const fontSize = (font: string) => Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ??
 
 /**
  * Draws the scrim and the stats column on an exported frame. Returns false, drawing nothing, when the column is empty.
- * With `shade` off there is no scrim: every run gets a near-black outline and the grey labels go one step brighter,
+ * With `shade` off there is no scrim: every run gets layered soft shadows and the grey labels go one step brighter,
  * as in the viewer.
  */
 export function drawSidePanel(
@@ -238,14 +240,7 @@ export function drawSidePanel(
     ctx.fillStyle = REWIND_COLORS.statDivider;
     for (const divider of layout.dividers) ctx.fillRect(divider.x, divider.y, divider.width, divider.height);
 
-    ctx.shadowColor = "rgba(0,0,0,0.85)";
-    ctx.shadowBlur = 3 * scale;
-    ctx.shadowOffsetY = 1 * scale;
-    if (!shade) {
-      ctx.lineJoin = "round";
-      ctx.lineWidth = 3 * scale;
-      ctx.strokeStyle = "rgba(0,0,0,0.9)";
-    }
+    const shadows = shade ? STATS_TEXT_SHADOWS.shaded : STATS_TEXT_SHADOWS.unshaded;
     const widthOf = (run: ColumnRun) => {
       ctx.font = run.font;
       spacing(run.letterSpacing ?? 0);
@@ -255,8 +250,17 @@ export function drawSidePanel(
       ctx.font = run.font;
       ctx.fillStyle = !shade && run.color === REWIND_COLORS.textSecondary ? REWIND_COLORS.textBright : run.color;
       spacing(run.letterSpacing ?? 0);
-      if (!shade) ctx.strokeText(run.text, x, baseline);
-      ctx.fillText(run.text, x, baseline);
+      for (let i = shadows.length - 1; i >= 0; i--) {
+        const shadow = shadows[i];
+        // Put the extra source glyphs past the right edge; only their shadows land in the frame.
+        // The front layer paints the visible glyph once, preserving its antialiased edges.
+        const shift = i === 0 ? 0 : frame.width;
+        ctx.shadowOffsetX = -shift;
+        ctx.shadowOffsetY = shadow.y * scale;
+        ctx.shadowBlur = shadow.blur * scale;
+        ctx.shadowColor = shadow.color;
+        ctx.fillText(run.text, x + shift, baseline);
+      }
     };
     for (const line of layout.lines) {
       let x = line.x;

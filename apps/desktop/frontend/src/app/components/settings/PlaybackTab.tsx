@@ -1,5 +1,6 @@
 import { useObservable } from "rxjs-hooks";
 import { useCommonManagers } from "../../providers/TheaterProvider";
+import { clampFullMapDim } from "../../services/common/beatmap-background";
 import { HOLD_SPEEDS } from "../../services/common/playbar";
 import { SCROLL_STEPS, type ScrollStep } from "../../services/common/playback-steps";
 import { SettingsSection, SliderRow, Stepper, SwitchRow, ValueRow } from "./controls";
@@ -7,7 +8,7 @@ import { SettingsSection, SliderRow, Stepper, SwitchRow, ValueRow } from "./cont
 const SCROLL_STEP_OPTIONS = SCROLL_STEPS.map((value) => ({ value, label: value === "auto" ? "Auto" : value }));
 const HOLD_SPEED_OPTIONS = HOLD_SPEEDS.map((value) => ({ value: String(value), label: `${value}×` }));
 
-/** The Playback tab: replay and analysis cursors, beatmap background dim and stats shade, the steps and the held speed, and the timeline's difficulty graph. */
+/** Playback controls for cursors, viewer and Full-map backgrounds, playback steps and speed, and the timeline. */
 export function PlaybackTab() {
   const { replayCursorSettingsStore, analysisCursorSettingsStore, beatmapBackgroundSettingsStore, playbarSettingsStore } =
     useCommonManagers();
@@ -66,6 +67,13 @@ export function PlaybackTab() {
           hint="Darkens the left edge behind the stats. Applies to exported clips too."
           checked={background.statsShade}
           onChange={(next) => beatmapBackgroundSettingsStore.setStatsShade(next)}
+        />
+        <SliderRow
+          label="Dim artwork in Full-map analysis"
+          value={Math.round(clampFullMapDim(background.fullMapDim) * 100)}
+          min={0}
+          max={100}
+          onChange={(next) => beatmapBackgroundSettingsStore.setFullMapDim(next / 100)}
         />
       </SettingsSection>
       <SettingsSection label="Steps and speed">

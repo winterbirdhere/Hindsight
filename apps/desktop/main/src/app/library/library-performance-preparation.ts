@@ -9,6 +9,7 @@ import type { LibraryPerformanceContext,LibraryPerformanceConsumedOrigin } from 
 import type { LibraryPerformanceScoreEvidence } from "./library-performance-score";
 import { produceLibraryPerformance,LibraryPerformanceMapDescriptor,LibraryPerformanceProducerPorts } from "./library-performance-producer";
 import { performanceMapMd5,validLibraryTempoUnavailableReason } from "./library-performance-map-resource";
+import { resolveLibraryNativeMap } from "./library-replay-opener";
 
 export interface LibraryPerformancePreparationDependencies {
   metadata(method:LibraryOperation,args?:Record<string,unknown>):Promise<unknown>;
@@ -25,7 +26,8 @@ export function startLibraryPerformancePreparation(ticket:LibraryPreparationTick
   let location:LibraryOpenLocation|undefined,mapTicket:LibraryOpenMap|undefined,scoreLocation:LibraryOpenLocation|undefined;
   let pendingLocation:LibraryOpenLocation|undefined,pendingMap:LibraryOpenMap|undefined,pendingScore:LibraryOpenLocation|undefined,lastMapFailure:string|undefined;
   let sessionId:string|undefined,descriptor:LibraryPerformanceMapDescriptor|undefined;
-  const close=()=>closing??=(async()=>{await deps.resources.close();})();
+  const lookupLifetime=new AbortController();
+  const close=()=>closing??=(async()=>{lookupLifetime.abort();await deps.resources.close();})();
   const check=()=>{signal.throwIfAborted();if(controlFailure)throw controlFailure;if(closing)throw new Error("Performance resources closed");};
   const cancel=()=>{void close().catch(()=>undefined);};signal.addEventListener("abort",cancel,{once:true});if(signal.aborted)cancel();
   const control:LibraryPreparedWork["control"]=async value=>{
@@ -52,6 +54,7 @@ export function startLibraryPerformancePreparation(ticket:LibraryPreparationTick
     try{
       const value=await deps.resources.request("begin-performance",{sessionId:id,ticket:candidate,...(map?{candidate:map}:{})});check();
       if(!record(value)||value.sessionId!==id||typeof value.md5!=="string"||value.md5!==performanceMapMd5(candidate)||
+        map?.kind==="lazer" && value.sha256!==map.metadata.nativeMapSha256||
         typeof value.sha256!=="string"||!/^[a-f0-9]{64}$/.test(value.sha256)||!Number.isSafeInteger(value.bytes)||Number(value.bytes)<1||Number(value.bytes)>16*1024*1024||
         !Number.isInteger(value.ruleset)||Number(value.ruleset)<0||Number(value.ruleset)>3||
         value.baseBpm!==null&&(typeof value.baseBpm!=="number"||!Number.isFinite(value.baseBpm)||value.baseBpm<=0)||
@@ -63,14 +66,22 @@ export function startLibraryPerformancePreparation(ticket:LibraryPreparationTick
       await deps.resources.request("release",{sessionId:id});check();return false;
     }finally{pendingLocation=undefined;pendingMap=undefined;}
   }
-  async function prepareMap(context:LibraryPerformanceContext):Promise<void> {
+  async function prepareMap(mapMd5:string):Promise<void> {
     let first:LibraryOpenLocation|undefined;
     for await(const candidate of pages<LibraryOpenLocation>("prepare-open",{replayId:ticket.replayId})){
-      let md5:string;try{md5=performanceMapMd5(candidate);}catch{continue;}if(md5!==context.mapMd5)continue;
+      let md5:string;try{md5=performanceMapMd5(candidate);}catch{continue;}if(md5!==mapMd5)continue;
       first??=candidate;
       if(candidate.kind==="lazer"&&await tryMap(candidate))return;
     }
-    if(first)for await(const candidate of pages<LibraryOpenMap>("prepare-map",{md5:context.mapMd5}))if(await tryMap(first,candidate))return;
+    if(first){
+      for await(const candidate of pages<LibraryOpenMap>("prepare-map",{md5:mapMd5}))if(await tryMap(first,candidate))return;
+      check();
+      const {sourceId,sourceConfigRevision}=first;
+      const eligible=await deps.metadata("analysis-eligible",{lease:{kind:"preparation",ticket,location:{sourceId,sourceConfigRevision}}});
+      check();if(eligible!==true)throw new Error("Selected performance source is no longer eligible");
+      const native=await resolveLibraryNativeMap(deps.metadata,mapMd5,lookupLifetime.signal);check();
+      if(native && await tryMap(first,native))return;
+    }
     throw new Error("Exact library map is unavailable for performance calculation"+(lastMapFailure?": "+lastMapFailure:""));
   }
   async function prepareScore(context:LibraryPerformanceContext):Promise<LibraryPerformanceScoreEvidence> {
@@ -107,7 +118,7 @@ export function startLibraryPerformancePreparation(ticket:LibraryPreparationTick
     try{
       await control(initial);check();context=await deps.metadata("performance-context",{ticket}) as LibraryPerformanceContext;check();
       if(!context||!context.mapMd5)throw new Error("Library performance map identity is unavailable or conflicting");
-      await prepareMap(context);evidence=await prepareScore(context);check();
+      await prepareMap(context.mapMd5);evidence=await prepareScore(context);check();
       if(!descriptor||!sessionId)throw new Error("Performance map descriptor missing");
       const selectedSessionId=sessionId;
       const ports:LibraryPerformanceProducerPorts={

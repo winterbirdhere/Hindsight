@@ -1,7 +1,6 @@
 import { useId } from "react";
-import { REWIND_COLORS as c } from "../../styles/tokens";
 import {
-  LibraryArtwork, LibraryCombo, LibraryReplayMods, libraryConfirmedFC, libraryFullComboSource, libraryGradeColor,
+  LibraryArtwork, LibraryCombo, LibraryReplayMods, libraryConfirmedFC, libraryComboLabel, libraryGradeColor,
   libraryLength, libraryNumber, libraryRelativeDate, type ReplayItemProps,
 } from "./LibraryReplay";
 import { LIBRARY_LIST_COLUMNS, type LibraryListColumn } from "./library-list-layout";
@@ -15,7 +14,8 @@ interface LibraryListRowProps extends ReplayItemProps {
 export function LibraryReplayRow({
   item, resource, selected, onSelect, onOpen, onSave, index, listColumns = LIBRARY_LIST_COLUMNS,
 }: LibraryListRowProps) {
-  const positionId = useId();
+  const descriptionId = useId();
+  const comboLabel = libraryComboLabel(item);
   const title = item.title ?? "Unknown beatmap";
   const subtitle = `${item.artist ?? "Unknown artist"} · [${item.difficulty ?? "Unknown difficulty"}]${
     item.completion === "failed" ? " · Failed · no pp awarded" : ""
@@ -29,7 +29,7 @@ export function LibraryReplayRow({
       case "grade": return item.grade?.replace(/H$/, "") ?? "—";
       case "artwork": return <div className="lib-list-art"><LibraryArtwork resource={resource} compact /></div>;
       case "title": return <>
-        {index !== undefined && <span id={positionId} className="lib-sr">Replay {index + 1}</span>}
+        <span id={descriptionId} hidden>{index !== undefined && `Replay ${index + 1} `}{comboLabel}</span>
         <div className="lib-replay-title" title={title}>
           {title} {item.isNew && <span className="lib-new">NEW</span>}
           {!item.available && <span className="lib-file-unavailable">FILE UNAVAILABLE</span>}
@@ -42,19 +42,17 @@ export function LibraryReplayRow({
         onClick={event => { event.stopPropagation(); onSelect(); onSave(event.currentTarget); }}
         onDoubleClick={event => event.stopPropagation()}
       ><LibraryIcon name="bookmark" filled={item.collectionCount > 0 || item.favourite} /></LibraryButton>;
-      case "combo": return <LibraryCombo item={item} showFc={false} />;
+      case "combo": return <LibraryCombo item={item} label={comboLabel} />;
       case "len": return libraryLength(item.values.len);
       case "date":
         if (!played) return "—";
         return pin
           ? <time dateTime={played.toISOString()}>{played.toLocaleDateString()}<br />{played.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</time>
           : libraryRelativeDate(item.values.date);
-      case "miss":
-        if (confirmedFC && !pin) return <span title={libraryFullComboSource(item)} style={{ color: c.key1 }}>FC</span>;
-        return libraryNumber(item.values.miss);
+      case "miss": return libraryNumber(item.values.miss);
       case "peak":
       case "fc":
-        if (confirmedFC) return <span title={libraryFullComboSource(item)} aria-label={`${key === "peak" ? "Peak" : "PP if FC"} hidden for full combo`}>{pin ? "FC" : "—"}</span>;
+        if (confirmedFC) return "—";
         break;
     }
     const value = item.values[key];
@@ -68,7 +66,7 @@ export function LibraryReplayRow({
     aria-current={selected ? "true" : undefined}
     data-selected={selected}
     aria-label={`${title}, ${item.player ?? "Unknown player"}${item.available ? "" : ", file unavailable"}`}
-    aria-describedby={index === undefined ? undefined : positionId}
+    aria-describedby={descriptionId}
     className="lib-list-row"
     tabIndex={0}
     data-replay-id={item.id}

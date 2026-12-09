@@ -6,7 +6,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from "path";
 import { createHash } from "crypto";
 import { setImmediate } from "timers/promises";
 import { TextDecoder } from "util";
-import { readVerifiedLibraryResource } from "./library-resource-reader";
+import { readManagedLibraryResource, readVerifiedLibraryResource } from "./library-resource-reader";
 import { assertSourceUnchanged, sameSourceStamp, sourceStamp } from "./sources/source-file";
 import { LibraryArtworkCache } from "./library-artwork-cache";
 import type { LibraryArtworkSelection } from "./sources/lazer-source";
@@ -22,6 +22,7 @@ export interface LibraryPassiveSelection {
 }
 export interface LibraryPassiveResourceDependencies {
   select(replayId: string, purpose: "artwork" | "reveal", signal: AbortSignal): Promise<LibraryPassiveSelection | undefined>;
+  alternateArtwork?(selection: LibraryPassiveSelection, signal: AbortSignal): Promise<LibraryPassiveSelection | undefined>;
   isCurrent(selection: LibraryPassiveSelection): Promise<boolean>;
   readStrip(replayId: string, signal: AbortSignal): Promise<LibraryErrorStripEntry | undefined>;
   thumbnail?(bytes: Buffer): Promise<Buffer>;
@@ -99,7 +100,7 @@ async function backgroundName(bytes:Buffer,checkpoint:()=>Promise<void>):Promise
 }
 export async function readVerifiedNativeArtworkName(directory:string,map:{sha256:string;path:string;md5:string},signal:AbortSignal):Promise<LibraryArtworkSelection|undefined>{
   const actual=await managed(directory,map),checkpoint=async()=>{signal.throwIfAborted();await setImmediate();signal.throwIfAborted();};
-  const resource=await readVerifiedLibraryResource(actual.path,{sha256:map.sha256,md5:map.md5,maxBytes:16*1024*1024},signal,checkpoint);
+  const resource=await readManagedLibraryResource(directory,map.path,{sha256:map.sha256,md5:map.md5,maxBytes:16*1024*1024},signal,checkpoint);
   const name=await backgroundName(resource.bytes,checkpoint);await currentPath(directory,map.path,actual);signal.throwIfAborted();
   return name?{mapSha256:resource.sha256,mapMd5:resource.md5,name:assetName(name)}:undefined;
 }
@@ -132,11 +133,32 @@ export class LibraryPassiveResources {
   async artwork(replayId: string, signal: AbortSignal): Promise<Buffer | undefined> {
     await this.checkpoint(signal); const selection = await this.dependencies.select(replayId, "artwork", signal); signal.throwIfAborted();
     if (!selection?.map) return undefined;
+    if (selection.map.kind !== "stable" || !this.dependencies.alternateArtwork) return this.readArtwork(selection, signal);
+    let primaryError: unknown;
+    try {
+      const image = await this.readArtwork(selection, signal);
+      if (image) return image;
+    } catch (error) {
+      signal.throwIfAborted();
+      primaryError = error;
+    }
+    const alternate = await this.dependencies.alternateArtwork(selection, signal);
+    signal.throwIfAborted();
+    if (alternate) return this.readArtwork(alternate, signal);
+    if (primaryError) throw primaryError;
+    return undefined;
+  }
+  private async readArtwork(selection: LibraryPassiveSelection, signal: AbortSignal): Promise<Buffer | undefined> {
+    if (!selection?.map) return undefined;
     await this.current(selection, signal); const map = selection.map;
     if (!/^[a-f0-9]{32}$/.test(map.md5)) throw Error("Invalid passive map identity");
     const mapRoot = map.kind === "stable" ? map.songsRoot : map.directory, mapPath = map.kind === "stable" ? map.path : map.file.path;
     const actual = map.kind === "stable" ? await contained(mapRoot, mapPath) : await managed(map.directory, map.file);
-    const resource = await readVerifiedLibraryResource(actual.path, { md5: map.md5, ...(map.kind === "lazer" ? { sha256: map.file.sha256 } : {}), maxBytes: 16 * 1024 * 1024 }, signal, () => this.checkpoint(signal));
+    const chartLimits = {md5: map.md5, maxBytes: 16 * 1024 * 1024};
+    const checkpoint = () => this.checkpoint(signal);
+    const resource = map.kind === "lazer"
+      ? await readManagedLibraryResource(map.directory, map.file.path, {...chartLimits, sha256: map.file.sha256}, signal, checkpoint)
+      : await readVerifiedLibraryResource(actual.path, chartLimits, signal, checkpoint);
     const background=await backgroundName(resource.bytes,()=>this.checkpoint(signal));
     await currentPath(mapRoot, mapPath, actual); await this.current(selection, signal);
     if (!background) return undefined; const name = assetName(background);
@@ -155,7 +177,9 @@ export class LibraryPassiveResources {
     let imageActual: { root: string; path: string };
     try { imageActual = await contained(imageRoot, imagePath); }
     catch (error) { if (map.kind === "stable" && (error as NodeJS.ErrnoException).code === "ENOENT") { await currentPath(mapRoot, mapPath, actual); await this.current(selection, signal); return undefined; } throw error; }
-    const image = await readVerifiedLibraryResource(imageActual.path, { ...(expected ? { sha256: expected } : {}), maxBytes: 8 * 1024 * 1024 }, signal, () => this.checkpoint(signal));
+    const image = expected
+      ? await readManagedLibraryResource(imageRoot, imagePath, {sha256: expected, maxBytes: 8 * 1024 * 1024}, signal, checkpoint)
+      : await readVerifiedLibraryResource(imageActual.path, {maxBytes: 8 * 1024 * 1024}, signal, checkpoint);
     dimensions(image.bytes); await this.checkpoint(signal);
     const result=await verifiedThumbnail(image,this.artworkCache,this.dependencies.thumbnail??thumbnail);signal.throwIfAborted();
     await currentPath(imageRoot, imagePath, imageActual); await currentPath(mapRoot, mapPath, actual); await this.current(selection, signal);

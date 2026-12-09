@@ -38,7 +38,8 @@ export class LibraryAnalysisWorkerServer {
   private pendingPublication?:{requestId:number;finish:(timeline:LibraryAnalysisContinuation)=>void};
   constructor(private readonly send:(value:LibraryAnalysisResponse)=>void,private readonly numerical=runLibraryNumerical,
     private readonly calculateTimeline?:(request:PerformanceRequest,signal:AbortSignal)=>Promise<PerformanceResponse>,
-    yieldTurn?:(fasterProcessing:boolean)=>Promise<void>) {this.gate=new LibraryAnalysisGate(yieldTurn?()=>yieldTurn(this.fasterProcessing):undefined);}
+    yieldTurn?:(fasterProcessing:boolean)=>Promise<void>,
+    private readonly holdNative?:(held:boolean)=>Promise<void>) {this.gate=new LibraryAnalysisGate(yieldTurn?()=>yieldTurn(this.fasterProcessing):undefined);}
   async receive(value:unknown):Promise<void> {
     if(!record(value)||value.version!==1)return;
     if(value.type==="continue"){
@@ -60,7 +61,8 @@ export class LibraryAnalysisWorkerServer {
         value.fasterProcessing!==undefined&&typeof value.fasterProcessing!=="boolean")return;
       const sequence=this.controlSequence=value.sequence,requestId=this.owner?.requestId??null;
       this.fasterProcessing=value.fasterProcessing===true;
-      const state=await this.gate.control({viewerDemand:value.viewerDemand,userPaused:value.userPaused});
+      const gate=this.gate.control({viewerDemand:value.viewerDemand,userPaused:value.userPaused});
+      const [state]=await Promise.all([gate,this.holdNative?.(value.viewerDemand||value.userPaused)]);
       this.send({version:1,type:"control",sequence,requestId,state});return;
     }
     if(value.type==="cancel") {

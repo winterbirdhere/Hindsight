@@ -99,6 +99,11 @@ export class SkinManager {
     }
   }
 
+  /** The skin the viewer is using now; the Library welcome draws with it. */
+  currentSkin(): Skin {
+    return this.skinHolder.getSkin();
+  }
+
   async loadSkinList() {
     this.skinList$.next(await this.skinLoader.loadSkinList());
   }

@@ -21,7 +21,7 @@ export type DecodedReplaySource = Pick<
   | "max_combo"
   | "score"
   | "perfect_combo"
-> & { timestamp?: number } &
+> & Partial<Pick<OsrReplay, "gekis" | "katus">> & { timestamp?: number } &
   Pick<OsuReplay, "sourceClient" | "sourceProvenance" | "replayContentSha256" | "savedScoreSource">;
 
 /** Shared application/CLI mapping after the canonical byte decoder and provenance loader. */
@@ -59,10 +59,16 @@ export function replayFromParsedSource(res: DecodedReplaySource, parsed: ParsedR
       count300: res.number_300s,
       count100: res.number_100s,
       count50: res.number_50s,
+      countGeki: validBonusCount(res.gekis),
+      countKatu: validBonusCount(res.katus),
       countMiss: res.misses,
       maxCombo: res.max_combo,
       score: res.score,
       perfectCombo: Boolean(res.perfect_combo),
     },
   };
+}
+
+function validBonusCount(value: number | undefined): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }

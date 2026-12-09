@@ -1,4 +1,5 @@
 import { Box, ButtonBase } from "@mui/material";
+import { useEventCallback } from "@mui/material/utils";
 import { type KeyboardEvent, memo, type Ref, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useErrorNavigation, usePlayheadIncidentIndex } from "../../hooks/error-navigation";
 import { useGameClockControls } from "../../hooks/game-clock";
@@ -21,8 +22,16 @@ const ROW_TITLE_LINE_HEIGHT = "20px";
 /** Wide enough that the playback mark (5 px, 3 px left of the time) never touches the title. */
 const ROW_GAP = "10px";
 
-/** Keys pressed on a row button stay here: they are not playback shortcuts. */
-const stopKey = (event: KeyboardEvent) => event.stopPropagation();
+/** Let the viewer host handle Ctrl+L from a row. Other row keys stay local. */
+function handleRowKeyDown(event: KeyboardEvent) {
+  if (
+    event.target instanceof HTMLButtonElement &&
+    event.ctrlKey && event.key.toLowerCase() === "l" &&
+    !event.altKey && !event.metaKey && !event.shiftKey &&
+    !event.nativeEvent.isComposing && !event.defaultPrevented
+  ) return;
+  event.stopPropagation();
+}
 
 interface RowProps {
   index: number;
@@ -42,71 +51,87 @@ interface RowProps {
   onSelect(incidentIndex: number): void;
 }
 
+// Apply the button's layout and states at its own root, after the standard ButtonBase resets.
+const incidentButtonStyles = {
+  position: "relative",
+  width: "100%",
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "stretch",
+  gap: "3px",
+  textAlign: "left",
+  p: "10px 18px",
+  backgroundColor: "transparent",
+  "&:hover": { backgroundColor: "rgba(255,255,255,0.05)" },
+  '&[aria-current="true"], &[aria-current="true"]:hover': { backgroundColor: "rgba(255,255,255,0.07)" },
+  "&.Mui-focusVisible": { outline: `2px solid ${REWIND_COLORS.focus}`, outlineOffset: -2 },
+} as const;
+
+// The list supplies the shared styles for its native rows and text.
+const incidentListStyles = {
+  listStyle: "none",
+  m: 0,
+  p: 0,
+  overflowY: "auto",
+  overflowX: "hidden",
+  flex: 1,
+  minHeight: 0,
+  ...thinScrollbar,
+  ...Object.fromEntries(Object.entries(ERROR_TYPE_COLOR).map(([type, color]) => [
+    `& [data-incident-type="${type}"]`,
+    { boxShadow: `inset 3px 0 0 ${color}, inset 0 -1px 0 ${REWIND_COLORS.hairlineSoft}` },
+  ])),
+  "& .incident-heading": { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: ROW_GAP },
+  "& .incident-title": { minWidth: 0, fontWeight: 600, fontSize: 14, lineHeight: ROW_TITLE_LINE_HEIGHT, color: REWIND_COLORS.textPrimary },
+  "& [data-chained]": { display: "inline-flex", verticalAlign: "-2px", mr: "5px", color: REWIND_COLORS.textMuted },
+  // The mark and its accessible text stay out of flow so the clock never changes a row's height.
+  "& [data-incident-time]": { flex: "none", position: "relative", height: ROW_TITLE_LINE_HEIGHT, lineHeight: ROW_TITLE_LINE_HEIGHT, whiteSpace: "nowrap" },
+  "& [data-playback-position]": {
+    position: "absolute", top: "7.5px", right: "calc(100% + 3px)",
+    width: "5px", height: "5px", borderRadius: "50%", backgroundColor: REWIND_COLORS.textPrimary,
+  },
+  "& .incident-playback-label": visuallyHidden,
+  "& .incident-clock": { fontFamily: REWIND_FONTS.mono, fontSize: 12, color: REWIND_COLORS.textSoft },
+  '& [aria-current="true"] .incident-clock': { color: REWIND_COLORS.textPrimary },
+  "& .incident-types": { fontSize: 12.5, lineHeight: "18px", color: REWIND_COLORS.textSecondary },
+} as const;
+
 // Memoised on plain values: an inspection or playback change re-renders only the rows it affects, and a
 // regrouping only the rows whose text changed.
 const IncidentRow = memo(function IncidentRow({ index, title, types, chainNote, leadType, time, selected, playing, rowRef, onSelect }: RowProps) {
   return (
-    <Box component="li">
+    <li>
       <ButtonBase
         ref={rowRef}
         aria-current={selected ? "true" : undefined}
+        data-incident-type={leadType}
+        sx={incidentButtonStyles}
         onClick={() => onSelect(index)}
         // A pointer click inspects without taking the focus, so the arrow-key playback shortcuts keep working.
         onMouseDown={preventPointerFocus}
-        sx={{
-          // The containing block of the playback mark and its hidden text, so neither can widen the list's scroller.
-          position: "relative",
-          width: "100%",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "stretch",
-          gap: "3px",
-          textAlign: "left",
-          p: "10px 18px",
-          backgroundColor: selected ? "rgba(255,255,255,0.07)" : "transparent",
-          boxShadow: `inset 3px 0 0 ${ERROR_TYPE_COLOR[leadType]}, inset 0 -1px 0 ${REWIND_COLORS.hairlineSoft}`,
-          "&:hover": { backgroundColor: selected ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.05)" },
-          "&.Mui-focusVisible": { outline: `2px solid ${REWIND_COLORS.focus}`, outlineOffset: -2 },
-        }}
       >
-        <Box component="span" sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: ROW_GAP }}>
-          <Box component="span" sx={{ minWidth: 0, fontWeight: 600, fontSize: 14, lineHeight: ROW_TITLE_LINE_HEIGHT, color: REWIND_COLORS.textPrimary }}>
-            {/* 14 px inside the 20 px title line, so a chained row is as tall as any other. */}
+        <span className="incident-heading">
+          <span className="incident-title">
             {chainNote && (
-              <Box component="span" data-chained sx={{ display: "inline-flex", verticalAlign: "-2px", mr: "5px", color: REWIND_COLORS.textMuted }}>
+              <span data-chained>
                 <ChainedGlyph size={14} label={chainNote} />
-              </Box>
+              </span>
             )}
             {title}
-          </Box>
-          {/*
-            One line of fixed height, with or without the playback mark: the mark and its text are out of flow, so a
-            row is the same height in every state and the rows below never shift.
-          */}
-          <Box component="span" data-incident-time sx={{ flex: "none", position: "relative", height: ROW_TITLE_LINE_HEIGHT, lineHeight: ROW_TITLE_LINE_HEIGHT, whiteSpace: "nowrap" }}>
+          </span>
+          <span data-incident-time>
             {playing && (
               <>
-                <Box
-                  component="span"
-                  aria-hidden
-                  data-playback-position
-                  sx={{ position: "absolute", top: "7.5px", right: "calc(100% + 3px)", width: "5px", height: "5px", borderRadius: "50%", backgroundColor: REWIND_COLORS.textPrimary }}
-                />
-                <Box component="span" sx={visuallyHidden}>
-                  {" (playback position)"}
-                </Box>
+                <span aria-hidden data-playback-position />
+                <span className="incident-playback-label">{" (playback position)"}</span>
               </>
             )}
-            <Box component="span" sx={{ fontFamily: REWIND_FONTS.mono, fontSize: 12, color: selected ? REWIND_COLORS.textPrimary : REWIND_COLORS.textSoft }}>
-              {splitErrorTime(time).join("")}
-            </Box>
-          </Box>
-        </Box>
-        <Box component="span" sx={{ fontSize: 12.5, lineHeight: "18px", color: REWIND_COLORS.textSecondary }}>
-          {types}
-        </Box>
+            <span className="incident-clock">{splitErrorTime(time).join("")}</span>
+          </span>
+        </span>
+        <span className="incident-types">{types}</span>
       </ButtonBase>
-    </Box>
+    </li>
   );
 });
 
@@ -137,8 +162,8 @@ export function IncidentsList() {
       return { ...summarizeIncident(incident, labelOf), chainNote: chain && chainMessage(chain.startMs, chain.cause, baseRate) };
     });
   }, [incidents, errors, causes, displayMode, baseRate]);
-  // A list click inspects the incident and leaves the list where it is.
-  const onSelect = useCallback((incidentIndex: number) => selectIncident(incidentIndex, { reveal: false }), [selectIncident]);
+  // Keep unchanged rows memoized when analysis regroups incidents. Clicks use the latest committed grouping.
+  const onSelect = useEventCallback((incidentIndex: number) => selectIncident(incidentIndex, { reveal: false }));
   const goToTime = useCallback(
     (displayedMs: number) => {
       // The field is in displayed playback time; errors are in map time.
@@ -234,8 +259,8 @@ export function IncidentsList() {
         ref={list}
         aria-label="Incidents"
         onScroll={onScroll}
-        onKeyDown={stopKey}
-        sx={{ listStyle: "none", m: 0, p: 0, overflowY: "auto", overflowX: "hidden", flex: 1, minHeight: 0, ...thinScrollbar }}
+        onKeyDown={handleRowKeyDown}
+        sx={incidentListStyles}
       >
         {incidents.length === 0 && (
           <Box component="li" sx={{ p: "10px 18px", fontSize: 13, color: REWIND_COLORS.textTertiary }}>

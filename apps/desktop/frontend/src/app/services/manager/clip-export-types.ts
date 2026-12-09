@@ -1,4 +1,6 @@
+import { MAX_CLIP_VIDEO_FRAMES } from "../../../../../shared/clip-export";
 import type { ReplayDisplaySettings } from "../analysis/replay-display-settings";
+import type { EndScreenChoice, EndScreenKind, EndScreenFallback } from "./end-screen/end-screen-plan";
 
 export const CLIP_EXPORT_WIDTHS = [1920, 2560, 3840] as const;
 export const CLIP_EXPORT_FRAME_RATES = [60, 120, 144, 240] as const;
@@ -7,6 +9,8 @@ export type ClipExportWidth = typeof CLIP_EXPORT_WIDTHS[number];
 export type ClipExportFrameRate = typeof CLIP_EXPORT_FRAME_RATES[number];
 
 export interface ClipExportOptions {
+  endScreen?: EndScreenChoice;
+  endScreenLogo?: boolean;
   startMs: number;
   endMs: number;
   width: ClipExportWidth;
@@ -38,6 +42,7 @@ export type ClipExportState = ClipRecorderState;
 
 /** What the running (or last) export is doing, published once its frame plan exists. */
 export interface ClipRunSummary {
+  endScreen?: { kind: EndScreenKind; fallback?: EndScreenFallback; addedFrames: number };
   startMs: number;
   endMs: number;
   width: ClipExportWidth;
@@ -66,7 +71,8 @@ export function createClipFramePlan(startMs: number, endMs: number, playbackRate
   const requestedDurationSeconds = (endMs - startMs) / (1000 * playbackRate);
   // Ignore only floating-point noise at an exact integer frame boundary.
   const frameCount = Math.max(1, Math.ceil(requestedDurationSeconds * fps - 1e-9));
-  if (!Number.isSafeInteger(frameCount) || frameCount > 1_000_000) throw new Error("The clip contains too many frames");
+  if (!Number.isSafeInteger(frameCount) || frameCount > MAX_CLIP_VIDEO_FRAMES)
+    throw new Error("The clip contains too many frames");
   return {
     frameCount,
     requestedDurationSeconds,
@@ -110,6 +116,8 @@ export function validateClipOptions(options: ClipExportOptions, duration: number
     options.speed < 0.1 ||
     options.speed > 4 ||
     !["replay", "analysis"].includes(options.preset) ||
+    (options.endScreen !== undefined && !["off", "client", "hindsight"].includes(options.endScreen)) ||
+    (options.endScreenLogo !== undefined && typeof options.endScreenLogo !== "boolean") ||
     (options.saveFolder !== undefined && typeof options.saveFolder !== "string")
   ) {
     throw new Error("The clip export settings are invalid");

@@ -1,4 +1,19 @@
 import { setImmediate } from "timers/promises";
+import { LibraryNativeDrainError } from "./library-native-admission";
+
+/** A caller may recover from a rejected helper and continue changing source state.
+ * Park that continuation just like success. Cancellation and uncertain ownership must unwind immediately. */
+export async function checkpointAfterExternal<T>(work: Promise<T>, checkpoint: () => Promise<void>, signal?: AbortSignal): Promise<T> {
+  let resume = true;
+  try {
+    return await work;
+  } catch (error) {
+    resume = !signal?.aborted && !(error instanceof LibraryNativeDrainError) && (error as { name?: string } | null)?.name !== "AbortError";
+    throw error;
+  } finally {
+    if (resume) await checkpoint();
+  }
+}
 
 /** One serial owner; retain in-progress I/O state while yielding at bounded checkpoints. */
 export class LibraryActivityGate {
@@ -39,6 +54,6 @@ export class LibraryActivityGate {
   async waitForExternal<T>(work:Promise<T>,signal?:AbortSignal):Promise<T>{
     if(!this.active||this.waitingExternal)throw new Error("External wait requires one active owner");
     this.waitingExternal=true;if(this.demand)this.acknowledge();
-    let result:T;try{result=await work;}finally{this.waitingExternal=false;}await this.checkpoint(signal);return result;
+    return checkpointAfterExternal(work.finally(() => { this.waitingExternal = false; }), () => this.checkpoint(signal), signal);
   }
 }

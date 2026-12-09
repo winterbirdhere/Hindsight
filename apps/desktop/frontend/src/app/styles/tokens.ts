@@ -65,6 +65,9 @@ export const REWIND_FONTS = {
   mono: '"Geist Mono", "Cascadia Mono", Consolas, monospace',
 } as const;
 
+/** Bundled Geist with tabular numerals enabled for Canvas text. */
+export const REWIND_TABULAR_FAMILY = "Hindsight Tabular";
+
 export const REWIND_LAYOUT = { inspectorWidth: 260, dockHeight: 86, timelineRowHeight: 50, transportRowHeight: 36 } as const;
 
 export function hexToNumber(hex: string): number {

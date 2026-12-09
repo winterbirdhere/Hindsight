@@ -68,6 +68,7 @@ const ErrorNavigationContext = createContext<ErrorNavigationState | undefined>(u
 /** Playhead-driven state is sampled at this rate; a sample that changes nothing costs no render. */
 const PLAYHEAD_SAMPLE_MS = 1000 / 15;
 const NOTHING_EXPANDED: ReadonlySet<string> = new Set();
+const EMPTY_MISS_SESSION = { status: "empty" } as const;
 
 /** The inspection and what it belongs to: one replay, one ruleset, one event stream, one grouping. */
 interface Inspection {
@@ -132,22 +133,27 @@ export function ErrorNavigationProvider({ children }: { children: ReactNode }) {
     }
   }, [gameSimulator, replay, rulesetFocus, missSession.status, loadState.phase]);
 
-  // One pass per session change; never per clock tick (review focus 4).
+  // Until a session carries analysis, only the replay events can supply incident links.
+  const evidenceSession =
+    missSession.status === "ready" || missSession.status === "partial" ? missSession : EMPTY_MISS_SESSION;
   const lookups = useMemo(
-    () => createErrorAnalysisLookups(replayEvents, rulesetFocus, missSession),
-    [replayEvents, rulesetFocus, missSession],
+    () => createErrorAnalysisLookups(replayEvents, rulesetFocus, evidenceSession),
+    [replayEvents, rulesetFocus, evidenceSession],
   );
   const causes = useMemo(
     () =>
       new Map(
-        errors.map((error) => [error.id, selectedErrorCauses(error, replayEvents, rulesetFocus, missSession, lookups)]),
+        errors.map((error) => [
+          error.id,
+          selectedErrorCauses(error, replayEvents, rulesetFocus, evidenceSession, lookups),
+        ]),
       ),
-    [errors, replayEvents, rulesetFocus, missSession, lookups],
+    [errors, replayEvents, rulesetFocus, evidenceSession, lookups],
   );
   // Simulator notelock links exist before (and without) the analysis; a ready analysis can add proven ones.
   const incidents = useMemo(
-    () => groupIncidents(errors, replayEvents, rulesetFocus, missSession, lookups),
-    [errors, replayEvents, rulesetFocus, missSession, lookups],
+    () => groupIncidents(errors, replayEvents, rulesetFocus, evidenceSession, lookups),
+    [errors, replayEvents, rulesetFocus, evidenceSession, lookups],
   );
 
   const [stored, setInspection] = useState<Inspection>(() => ({

@@ -1,70 +1,57 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import type { LibraryQueryDetail, LibraryQueryItem, LibrarySort } from "../../../../../shared/library-query";
 import type { LibraryErrorStrip } from "../../../../../shared/library-error-strip";
 import type { ReplayReview } from "../../../../../shared/replay-library";
 import { REWIND_COLORS as c } from "../../styles/tokens";
-import { buildFullMapReplayMods } from "../../services/analysis/full-map-analysis-view-model";
+import { libraryModDisplay, LibraryRulesBadgeContext } from "./library-rules-badge";
 import { ReplayModIcons } from "../analyzer/ReplayModIcons";
 import type { LibraryViewResources, ReplayLibraryViewProps } from "./library-view-types";
 import { ANALYSIS_LABELS, REVIEW_LABELS, SOURCE_LABELS } from "./library-view-types";
 import { LibraryButton, LibraryIcon, LibraryPopover, useLibraryFocusTrap } from "./library-view-controls";
+import { LibrarySameMapPlays } from "./LibrarySameMapPlays";
+import { libraryGradeColor, libraryNumber, libraryRelativeDate } from "./library-score-format";
+export { libraryGradeColor, libraryNumber, libraryRelativeDate } from "./library-score-format";
 
-export const libraryGradeColor = (item: Pick<LibraryQueryItem, "grade" | "mods">) => {
-  const grade = item.grade?.replace(/H$/, "");
-  if (
-    (grade === "S" || grade === "SS") &&
-    (item.grade?.endsWith("H") || item.mods?.some((m) => m === "HD" || m === "FL"))
-  )
-    return "#d9e1e8";
-  return (
-    (
-      { SS: "#ffd62d", S: "#ffd62d", A: "#88da20", B: "#4b7bff", C: "#b56cff", D: "#ff5a5a", F: "#c5cad3" } as Record<
-        string,
-        string
-      >
-    )[grade ?? ""] ?? c.textTertiary
-  );
-};
-export function libraryNumber(value: number | null | undefined, digits = 0): string {
-  return value === null || value === undefined || !Number.isFinite(value)
-    ? "—"
-    : value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
-}
 export function libraryLength(value: number | null) {
   return value === null ? "—" : `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
 }
-/** Secondary PP can also be suppressed by qualified replay analysis when the recorded result is absent. */
-export const libraryConfirmedFC = (item: LibraryQueryItem) =>
-  (item.completion === "passed" && item.fullCombo === true) ||
-  (item.fullCombo === null && (item.completion === null || item.completion === "passed") && item.reconstructedFullCombo === true);
-export function libraryFullComboSource(item: LibraryQueryItem) {
-  return item.fullCombo === true ? "Recorded pass with no misses or combo breaks" : "Full combo confirmed by replay analysis";
+export const libraryConfirmedFC = (item: LibraryQueryItem) => item.comboTier === "pfc" || item.comboTier === "fc";
+
+function libraryComboExplanation(item: LibraryQueryItem, mapMaxCombo?: number | null, sliderEndMisses?: number) {
+  if (item.comboTier === "pfc") return undefined;
+  if (item.comboTier === "fc") {
+    if (mapMaxCombo != null && item.values.combo !== null && mapMaxCombo > item.values.combo) {
+      const deficit = mapMaxCombo - item.values.combo;
+      const ends = item.comboReason === "analysis" && sliderEndMisses === deficit ? ", from slider ends" : "";
+      return `${libraryNumber(deficit)} below max${ends}`;
+    }
+    return undefined;
+  }
+  switch (item.comboReason) {
+    case "conflict": return "Combo evidence conflicts";
+    case "failed": return "Play failed";
+    case "misses": return "At least one miss";
+    case "breaks": return "A combo break was found";
+    case "unanalysed": return item.analysis === "analysed" || item.analysis === "failed"
+      ? "Slider-break evidence incomplete" : "Slider breaks not analysed yet";
+    default: return "Insufficient combo evidence";
+  }
 }
-export function libraryRelativeDate(value: number | null, now = Date.now()) {
-  if (value === null || !Number.isFinite(value)) return "—";
-  const days = (now - value) / 86400000;
-  if (days < 0) return new Date(value).toLocaleDateString();
-  if (days < 1 / 24) return "Just now";
-  if (days < 1) return `${Math.round(days * 24)}h ago`;
-  if (days < 7) return `${Math.round(days)}d ago`;
-  if (days < 31) return `${Math.round(days / 7)}w ago`;
-  return `${Math.round(days / 30)}mo ago`;
+export function libraryComboLabel(item: LibraryQueryItem, mapMaxCombo?: number | null, explanation = libraryComboExplanation(item, mapMaxCombo)) {
+  const value = item.values.combo === null ? "unavailable" : libraryNumber(item.values.combo);
+  const maximum = mapMaxCombo === undefined ? "" : mapMaxCombo === null ? ", map maximum unknown" : ` of ${libraryNumber(mapMaxCombo)}`;
+  const tier = item.comboTier === "pfc" ? "Perfect full combo" : item.comboTier === "fc" ? "Full combo" : undefined;
+  return [`Combo ${value}${maximum}`, tier, explanation].filter(Boolean).join(". ");
 }
-export function LibraryCombo({ item, showFc = true }: { item: LibraryQueryItem; showFc?: boolean }) {
-  const confirmed = libraryConfirmedFC(item);
+export function LibraryCombo({ item, mapMaxCombo, label }: {
+  item: LibraryQueryItem; mapMaxCombo?: number | null; label: string;
+}) {
   return (
-    <span className="lib-mono" title={!confirmed && item.completion !== "passed" && item.completion !== "failed"
-      ? "Full combo unconfirmed. The recorded outcome is unknown and replay analysis hasn't confirmed an FC." : undefined}>
-      <span
-        style={{ color: item.perfectCombo === true ? "#8fe8af" : undefined }}
-        title={item.perfectCombo === true ? "Perfect combo" : undefined}
-      >
-        {libraryNumber(item.values.combo)}
-        {item.values.combo !== null ? "×" : ""}
+    <span className="lib-mono lib-combo" role="img" aria-label={label} title={label}>
+      <span className="lib-combo-number" data-tier={item.comboTier ?? "none"}>
+        {libraryNumber(item.values.combo)}{item.values.combo !== null && (mapMaxCombo === undefined ? "×" : "x")}
       </span>
-      {showFc && confirmed && (
-        <span title={libraryFullComboSource(item)} style={{ color: "#f0a92e", marginLeft: 6 }}>FC</span>
-      )}
+      {mapMaxCombo !== undefined && <span className="lib-combo-maximum"> / {libraryNumber(mapMaxCombo)}</span>}
     </span>
   );
 }
@@ -146,23 +133,11 @@ function LibraryArtworkAttempt({ resource, compact }: { resource?: LibraryViewRe
   );
 }
 export function LibraryReplayMods({ item, height, compact = false }: { item: LibraryQueryItem; height: number; compact?: boolean }) {
-  const selected = item.mods ?? [];
-  const classic = selected.find(mod => /^(CL|CLASSIC)$/i.test(mod.trim()));
-  const stable = item.recordingClient === "stable";
-  const implicitClassic = stable && !classic;
-  const displayed = implicitClassic ? [...selected, "CL"] : selected;
-  const description = item.mods === null ? "Unknown" : selected.join(", ") || "None";
-  const label = `Mods: ${description}${implicitClassic ? ". Classic rules from osu!stable" : ""}`;
-  const overflow = compact && displayed.length > 3;
-  let visible = displayed;
-  if (overflow) {
-    visible = displayed.slice(0, 2);
-    if (stable && !visible.includes(classic ?? "CL")) visible[1] = classic ?? "CL";
-  }
+  const { badges, label, hidden } = libraryModDisplay(item, useContext(LibraryRulesBadgeContext), compact);
   return (
     <div className={compact ? "lib-row lib-list-mods" : undefined} role="group" aria-label={label} title={label}>
-      <ReplayModIcons mods={buildFullMapReplayMods(visible)} height={height} />
-      {overflow && <span className="lib-mono">+{displayed.length - visible.length}</span>}
+      <ReplayModIcons mods={badges} height={height} />
+      {hidden > 0 && <span className="lib-mono">+{hidden}</span>}
     </div>
   );
 }
@@ -221,6 +196,8 @@ export interface ReplayItemProps {
   sort?: LibrarySort;
 }
 export function LibraryReplayCard({ item, resource, selected, onSelect, onOpen, onSave, index, sort }: ReplayItemProps) {
+  const comboId = useId();
+  const comboLabel = libraryComboLabel(item);
   const confirmedFC = libraryConfirmedFC(item);
   const secondary = sort === "fc" && !confirmedFC ? { label: "IF FC", value: item.values.fc }
     : sort === "ur" ? { label: "UR", value: item.values.ur }
@@ -231,6 +208,7 @@ export function LibraryReplayCard({ item, resource, selected, onSelect, onOpen, 
     <article
       role="option"
       aria-selected={selected}
+      aria-describedby={comboId}
       aria-label={`${item.title ?? "Unknown beatmap"}, ${item.player ?? "Unknown player"}${
         item.available ? "" : ", file unavailable"
       }`}
@@ -249,6 +227,7 @@ export function LibraryReplayCard({ item, resource, selected, onSelect, onOpen, 
       }}
     >
       <ReplayArt item={item} resource={resource} />
+      <span hidden id={comboId}>{comboLabel}</span>
       <LibraryButton
         className="lib-bookmark"
         aria-label={`Add ${item.title ?? "replay"} to collection`}
@@ -289,16 +268,10 @@ export function LibraryReplayCard({ item, resource, selected, onSelect, onOpen, 
             {secondary && <><span>{secondary.label}</span> <strong>{libraryNumber(secondary.value, secondary.label === "UR" ? 1 : 0)}</strong></>}
           </div>
           <div className="lib-card-combo">
-            <LibraryCombo item={item} />
-            {!(item.completion === "passed" && item.fullCombo === true) && (
-              <span
-                className="lib-mono"
-                style={{ color: item.values.miss && item.values.miss > 0 ? c.judgementMiss : c.textTertiary }}
-              >
-                {" "}
-                · {libraryNumber(item.values.miss)} misses
-              </span>
-            )}
+            <LibraryCombo item={item} label={comboLabel} />{" · "}
+            <span className="lib-mono" style={{ color: item.values.miss && item.values.miss > 0 ? c.judgementMiss : c.textDim }}>
+              {libraryNumber(item.values.miss)} {item.values.miss === 1 ? "miss" : "misses"}
+            </span>
           </div>
         </div>
         <div className="lib-card-footer">
@@ -325,6 +298,19 @@ function knownDetail(detail: LibraryQueryDetail, key: string) {
     if (field?.state === "known" && typeof field.value === "number") return field.value;
   }
   return null;
+}
+
+function confirmedSliderEndMisses(detail: LibraryQueryDetail): number | undefined {
+  const numerical = detail.metrics.find(result => result.slot === "numerical" && result.stage === "S");
+  if (!numerical || numerical.provenance.completeBreakEvidence !== true) return;
+  const { ruleset } = numerical.provenance;
+  const nativeSliderEnds = ruleset === "lazer" && detail.item.mods !== null &&
+    !detail.item.mods.some(mod => /^(CL|CLASSIC)$/i.test(mod.trim()));
+  if (ruleset !== "stable" && !nativeSliderEnds) return;
+  const { maxCombo, sliderEndMisses } = numerical.fields;
+  if (maxCombo?.state === "known" && maxCombo.value === detail.item.values.combo &&
+    sliderEndMisses?.state === "known" && typeof sliderEndMisses.value === "number") return sliderEndMisses.value;
+  return undefined;
 }
 export function LibraryReplayDetails({
   selected,
@@ -377,9 +363,11 @@ export function LibraryReplayDetails({
   const retryExplanationId = useId();
   const retryFocus = useRef<{ element: HTMLButtonElement; replayId: string } | null>(null);
   const [reviewAnchor, setReviewAnchor] = useState<HTMLElement | null>(null);
-  const [showAll, setShowAll] = useState(false);
   useLibraryFocusTrap(ref, modal);
   const item = selected.item;
+  const confirmedFC = libraryConfirmedFC(item);
+  const mapMaxCombo = selected.exactMapMaxCombo ?? knownDetail(selected, "exactMapMaxCombo");
+  const comboExplanation = libraryComboExplanation(item, mapMaxCombo, confirmedSliderEndMisses(selected));
   const retryWaitingForAnalysis = Boolean(selected.performanceFailure) && item.analysis === "analysing";
   const retryDisabled = !onRetryAnalysis || retryWaitingForAnalysis;
   const showRetryAnalysis = Boolean(selected.performanceFailure) || item.analysis === "failed" ||
@@ -493,25 +481,17 @@ export function LibraryReplayDetails({
               {item.values.date === null ? "Date unavailable" : new Date(item.values.date).toLocaleString()}
             </span>
           </div>
-          <section className="lib-section">
-            <div className="lib-row" style={{ margin: "18px 0" }}>
-              <div className="lib-spacer">
-                <span className="lib-pp" style={{ fontSize: 44 }}>
-                  {libraryNumber(item.values.pp)}
-                </span>
-                {item.values.pp !== null && <span className="lib-muted"> pp</span>}
+          <section className="lib-section lib-panel-score">
+            <div className="lib-panel-pp">
+              <div className="lib-panel-earned">
+                <span className="lib-pp">{libraryNumber(item.values.pp)}</span>
+                {item.values.pp !== null && <span className="lib-panel-pp-unit">pp</span>}
               </div>
-              {!libraryConfirmedFC(item) && (
-                <>
-                  <span className="lib-mono">
-                    <span className="lib-label" style={{ fontSize: 9 }}>Peak{" "}</span>
-                    {libraryNumber(item.values.peak)}
-                  </span>
-                  <span className="lib-mono">
-                    <span className="lib-label" style={{ fontSize: 9 }}>If FC{" "}</span>
-                    {libraryNumber(item.values.fc)}
-                  </span>
-                </>
+              {!confirmedFC && (
+                <div className="lib-panel-estimates">
+                  <span><span className="lib-label">Peak{" "}</span>{libraryNumber(item.values.peak)}</span>
+                  <span><span className="lib-label">If FC{" "}</span>{libraryNumber(item.values.fc)}</span>
+                </div>
               )}
             </div>
             {item.completion === "failed" && <p>Failed · no pp awarded</p>}
@@ -525,12 +505,8 @@ export function LibraryReplayDetails({
               </div>
               <div>
                 <span className="lib-note">Combo</span>
-                <div className="lib-stat-value lib-combo-value">
-                  <LibraryCombo item={item} />
-                  <span className="lib-note">
-                    {" "}
-                    / {libraryNumber(selected.exactMapMaxCombo ?? knownDetail(selected, "exactMapMaxCombo"))}
-                  </span>
+                <div className="lib-stat-value">
+                  <LibraryCombo item={item} mapMaxCombo={mapMaxCombo} label={libraryComboLabel(item, mapMaxCombo, comboExplanation)} />
                 </div>
               </div>
               <div>
@@ -543,7 +519,6 @@ export function LibraryReplayDetails({
                 </div>
               </div>
             </div>
-            {libraryConfirmedFC(item) && <p className="lib-note">{libraryFullComboSource(item)}</p>}
             <div className="lib-judgement-counts">
               {[
                 ["300", "great", c.judgement300],
@@ -566,10 +541,10 @@ export function LibraryReplayDetails({
                 <span className="lib-mono lib-judgement-value">{libraryNumber(item.values.miss)}</span>
               </span>
             </div>
-            <div className="lib-row lib-mono" style={{ marginTop: 12 }}>
+            <div className="lib-map-metadata">
               <span style={{ color: c.star }}>★ {libraryNumber(item.values.sr, 2)}</span>
-              <span className="lib-muted">{libraryNumber(item.values.bpm)} bpm</span>
-              <span className="lib-muted">{libraryLength(item.values.len)}</span>
+              <span>{libraryNumber(item.values.bpm)} bpm</span>
+              <span>{libraryLength(item.values.len)}</span>
             </div>
           </section>
           <section className="lib-section">
@@ -608,9 +583,9 @@ export function LibraryReplayDetails({
                 {diagnostics.length > 0 && <details><summary>Details</summary><pre>{diagnostics.join("\n")}</pre></details>}
               </div>
             )}
-            <div className="lib-row" style={{ marginTop: 10 }}>
+            <div className="lib-replay-actions">
               <LibraryButton
-                className="lib-raised lib-spacer"
+                className="lib-raised"
                 disabled={openingUnavailable}
                 aria-describedby={openingDescription}
                 onClick={() => onOpen(item.id, { fullMap: true })}
@@ -621,16 +596,20 @@ export function LibraryReplayDetails({
                 <LibraryIcon name="bookmark" />
                 Add to collection
               </LibraryButton>
+              <LibraryButton
+                disabled={!item.available}
+                aria-describedby={!item.available ? unavailableId : undefined}
+                onClick={() => onRevealFile(item.id)}
+              >
+                <LibraryIcon name="folder" />
+                Show in folder
+              </LibraryButton>
+              {onDelete && (
+                <LibraryButton className="lib-danger" onClick={event => onDelete(event.currentTarget)}>
+                  Delete replay…
+                </LibraryButton>
+              )}
             </div>
-            <LibraryButton
-              disabled={!item.available}
-              aria-describedby={!item.available ? unavailableId : undefined}
-              onClick={() => onRevealFile(item.id)}
-            >
-              <LibraryIcon name="folder" />
-              Show in folder
-            </LibraryButton>
-            {onDelete && <LibraryButton className="lib-danger" onClick={event => onDelete(event.currentTarget)}>Delete replay…</LibraryButton>}
           </section>
           <section className="lib-section">
             <h3 className="lib-label">Saved to</h3>
@@ -673,37 +652,8 @@ export function LibraryReplayDetails({
               </LibraryButton>
             </div>
           </section>
-          <section className="lib-section">
-            <h3 className="lib-label">Plays on this map</h3>
-            {sameMap ? (
-              <>
-                {sameMap.items.slice(0, showAll ? undefined : 3).map((play) => (
-                  <LibraryButton className="lib-menu-item" key={play.id} onClick={() => onSelect(play.id)}>
-                    <span className="lib-spacer lib-same-map-player">{play.player ?? "Unknown player"}</span>
-                    <span className="lib-mono lib-same-map-pp">
-                      {libraryNumber(play.values.pp)}
-                      {play.values.pp !== null && " pp"}
-                    </span>
-                  </LibraryButton>
-                ))}
-                {sameMap.total > 3 && (
-                  <LibraryButton
-                    onClick={() => {
-                      setShowAll(!showAll);
-                      if (!showAll) onShowAllPlays?.(item.id);
-                    }}
-                  >
-                    {showAll ? "Show fewer" : `Show all ${sameMap.total.toLocaleString()} plays`}
-                  </LibraryButton>
-                )}
-                {showAll && sameMap.next && (
-                  <LibraryButton onClick={() => onLoadMorePlays?.(item.id)}>More plays</LibraryButton>
-                )}
-              </>
-            ) : (
-              <p className="lib-note">Loading other plays…</p>
-            )}
-          </section>
+          <LibrarySameMapPlays key={item.id} selected={item} sameMap={sameMap} onSelect={onSelect}
+            onShowAllPlays={onShowAllPlays} onLoadMorePlays={onLoadMorePlays} />
           <section className="lib-section">
             <h3 className="lib-label">Analysis</h3>
             <div>{ANALYSIS_LABELS[item.analysis]}</div>

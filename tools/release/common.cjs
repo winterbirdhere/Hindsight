@@ -4,7 +4,7 @@ const ROOT_FILES=['package.json','yarn.lock','workspace.json','nx.json','global.
 const SOURCE_DIRS=['apps','libs','tests','engine/RewindPerformance','engine/RewindPerformance.Tests','tools/development','tools/maintenance','tools/performance','tools/media','tools/fixtures','tools/release','tools/electron-builder/build-resources'];
 const mediaDistribution = require('../media/distribution-files.json');
 const noticeArchives = new Set(Object.keys(mediaDistribution).filter(name => name.startsWith('resources/third-party-notices/ffmpeg/')).map(name => name.toLowerCase()));
-const EXTRA_SOURCE=['ASSET-LICENSING.md','engine/README.md','engine/NuGet.Config','tools/library/incident-semantic-identity.cjs','tools/library/incident-semantic-identity.json','tools/library/incident-semantic-identity.spec.cjs','.github/workflows/build-release.yml','resources/clip-media/restore.cjs',...Object.keys(mediaDistribution)];
+const EXTRA_SOURCE=['ASSET-LICENSING.md','engine/README.md','engine/NuGet.Config','tools/library/incident-semantic-identity.cjs','tools/library/incident-semantic-identity.json','tools/library/incident-semantic-identity.spec.cjs','tools/library/trace-model-identity.cjs','.github/workflows/build-release.yml','resources/clip-media/restore.cjs',...Object.keys(mediaDistribution)];
 const HOLDS=['Bundled skin redistribution evidence remains unresolved','Distribute the four matching media source companions with the Windows preview'];
 const normal=value=>value.split(path.sep).join('/');
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');

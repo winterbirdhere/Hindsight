@@ -5,6 +5,7 @@ import { PERFORMANCE_ENGINE_VERSION, PerformanceRequest } from "@rewind/osu-perf
 import { normalizePerformanceMods } from "@rewind/osu-performance/mods";
 export { readAggregatePerformanceResult } from "@rewind/osu-performance/aggregate-result";
 import { metricInputKey } from "./library-source-metrics";
+import { STABLE_RELAX_SCORE_REASON } from "./library-performance-versions";
 
 export const LIBRARY_AGGREGATE_PROJECTION_VERSION = "library-aggregate-v2";
 type QualifiedAggregateScore = { mode: "stable"; basic: readonly [number, number, number, number]; legacyScoreV1?: number;
@@ -16,6 +17,7 @@ export interface AggregatePerformanceInput {
   score: QualifiedAggregateScore; mods: readonly LazerMod[] | null; profileKey: string;
 }
 type Unknown = { state: "unknown"; reason: string };
+type Calculation = PerformanceRequest["calculations"][number];
 const unknown = (reason: string): Unknown => ({ state: "unknown", reason });
 const int32 = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 2147483647;
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -29,11 +31,11 @@ export function buildAggregatePerformanceRequest(input: AggregatePerformanceInpu
   if(typeof map.text!=="string"||!map.text||Buffer.byteLength(map.text)>24*1024*1024||createHash("sha256").update(map.text).digest("hex")!==map.sha256)
     return unknown("exact-standard-map-unavailable");
   const result=buildAggregatePerformanceCalculation(input);
-  return result.state==="ready"?{state:"ready",request:{beatmap:map.text,calculations:[result.calculation]},inputKey:result.inputKey}:result;
+  return result.state==="ready"?{state:"ready",request:{beatmap:map.text,calculations:[result.calculation]},inputKey:result.inputKey}:unknown(result.reason);
 }
 /** Main uses a verified resource descriptor; the isolated utility retains and submits exact bytes. */
 export function buildAggregatePerformanceCalculation(input:Omit<AggregatePerformanceInput,"map">&{map:Omit<AggregatePerformanceInput["map"],"text">}):
-  {state:"ready";calculation:PerformanceRequest["calculations"][number];inputKey:string}|Unknown {
+  {state:"ready";calculation:Calculation;inputKey:string}|(Unknown & {fullComboBasis?:Calculation}) {
   const { map, score } = input;
   if (map.ruleset !== 0 || !int32(map.objectCount) || map.objectCount === 0 || !Number.isFinite(map.aggregateTimeMs) ||
     !/^[a-f0-9]{64}$/.test(map.sha256))
@@ -58,14 +60,18 @@ export function buildAggregatePerformanceCalculation(input:Omit<AggregatePerform
       (!record(mod.settings) || Object.values(mod.settings).some(value => typeof value !== "boolean" && (typeof value !== "number" || !Number.isFinite(value)))))))
     return unknown("native-mod-settings-unavailable");
   const mods = normalizePerformanceMods(input.mods, score.mode);
-  if (score.mode === "stable" && score.legacyScoreV1 !== undefined && mods.some(mod => mod.acronym === "V2" || mod.acronym === "SV2"))
+  const scoreV2 = mods.some(mod => mod.acronym === "V2" || mod.acronym === "SV2");
+  if (score.mode === "stable" && score.legacyScoreV1 !== undefined && scoreV2)
     return unknown("score-v1-total-conflicts-with-v2");
   if (new Set(mods.map(mod => mod.acronym)).size !== mods.length ||
     (score.mode === "lazer" && mods.some(mod => mod.acronym === "CL")) ||
     (score.mode === "lazer-classic" && !mods.some(mod => mod.acronym === "CL"))) return unknown("profile-mod-conflict");
-  const state: CumulativePerformanceState = { time: map.aggregateTimeMs, passedObjects: total, maxCombo: score.maxCombo, statistics,
-    ...(score.mode === "stable" && score.legacyScoreV1 !== undefined ? { legacyTotalScore: score.legacyScoreV1 } : {}) };
-  const calculation:PerformanceRequest["calculations"][number]={mode:score.mode,scope:"full-map",mods,states:[state]};
+  const state: CumulativePerformanceState = { time: map.aggregateTimeMs, passedObjects: total, maxCombo: score.maxCombo, statistics };
+  const calculation:Calculation={mode:score.mode,scope:"full-map",mods,states:[state]};
+  // Its judgement counts still support the separate full-combo hypothetical, which uses no achieved total.
+  if (score.mode === "stable" && !scoreV2 && mods.some(mod => mod.acronym === "RX"))
+    return { state:"unknown", reason:STABLE_RELAX_SCORE_REASON, fullComboBasis:calculation };
+  if (score.mode === "stable" && score.legacyScoreV1 !== undefined) state.legacyTotalScore=score.legacyScoreV1;
   try {
     const inputKey = metricInputKey({ projection: LIBRARY_AGGREGATE_PROJECTION_VERSION, engine: PERFORMANCE_ENGINE_VERSION,
       mapSha256: map.sha256, requestMapSha256: map.sha256,

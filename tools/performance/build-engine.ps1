@@ -1,6 +1,7 @@
 param(
     [string]$DotnetPath,
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$ManagedOnly
 )
 $ErrorActionPreference = 'Stop'
 $performanceRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
@@ -67,16 +68,45 @@ if ([string]::IsNullOrWhiteSpace($performanceUserProfile)) {
 $performanceFallback = Join-Path $performanceUserProfile '.nuget\packages'
 & node (Join-Path $PSScriptRoot 'fetch-runtime-packages.mjs') $performanceFeed (Join-Path $performanceRoot 'engine\RewindPerformance\packages.lock.json')
 if ($LASTEXITCODE -ne 0) { throw 'Runtime package preparation failed.' }
+$performanceTargets = Join-Path $PSScriptRoot 'managed-publish.targets'
+$performanceRuntime = ([xml](Get-Content -LiteralPath $performanceProject -Raw)).Project.PropertyGroup.RuntimeFrameworkVersion
+$performanceRestoreArgs = @(
+    '-r', 'win-x64', '--source', $performanceFeed, '--packages', $performancePackages,
+    "-p:RestoreFallbackFolders=$performanceFallback",
+    "-p:RuntimeFrameworkVersion=$performanceRuntime", "-p:DirectoryBuildTargetsPath=$performanceTargets",
+    '--disable-build-servers', '-p:NuGetAudit=false'
+)
+$performanceBuildArgs = @(
+    '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true',
+    "-p:RuntimeFrameworkVersion=$performanceRuntime", "-p:DirectoryBuildTargetsPath=$performanceTargets",
+    "-p:PathMap=$performanceRoot=/_/hindsight", '-p:Deterministic=true',
+    '-p:DebugType=none', '-p:DebugSymbols=false', '-p:SentryDisableSourceGenerator=true',
+    '-p:SentryUploadSources=false', '-p:SentryUploadSymbols=false', '-p:SentryCreateRelease=false',
+    '-p:SentrySetCommits=false', '-p:EnableSourceControlManagerQueries=false',
+    '-p:IncludeSourceRevisionInInformationalVersion=false', '-p:GenerateRepositoryUrlAttribute=false',
+    '-p:UseSharedCompilation=false', '-p:PublishTrimmed=false', '-p:PublishSingleFile=false', '-p:NuGetAudit=false',
+    '--disable-build-servers', '-maxcpucount:1', '-nodeReuse:false'
+)
+& $DotnetPath restore $performanceProject --locked-mode @performanceRestoreArgs
+if ($LASTEXITCODE -ne 0) { throw 'Locked native runtime restore failed.' }
 if (-not $SkipTests) {
-    & $DotnetPath run --project $performanceTests -c Release -p:NuGetAudit=false "-p:RestoreSources=$performanceFeed" "-p:RestorePackagesPath=$performancePackages" "-p:RestoreFallbackFolders=$performanceFallback" --no-launch-profile
+    # Test dependencies use the same Windows runtime. The target keeps the referenced engine locked.
+    & $DotnetPath restore $performanceTests @performanceRestoreArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Native test restore failed.' }
+    & $DotnetPath run --project $performanceTests --no-restore -c Release -r win-x64 --no-launch-profile "-p:RuntimeFrameworkVersion=$performanceRuntime" "-p:DirectoryBuildTargetsPath=$performanceTargets" -p:SelfContained=true -p:UseSharedCompilation=false
     if ($LASTEXITCODE -ne 0) { throw 'Native engine regression tests failed.' }
 }
 Assert-PerformanceOutputPath $performanceStage
 if (Test-Path -LiteralPath $performanceStage) { Remove-Item -LiteralPath $performanceStage -Recurse -Force }
-& $DotnetPath restore $performanceProject -r win-x64 --source $performanceFeed --packages $performancePackages "-p:RestoreFallbackFolders=$performanceFallback" -p:NuGetAudit=false
-if ($LASTEXITCODE -ne 0) { throw 'Native runtime restore failed.' }
-& $DotnetPath publish $performanceProject --no-restore -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -p:PublishSingleFile=false -p:NuGetAudit=false -o $performanceStage
+# Always recompile with the release settings, including after a test or debug-symbol build.
+& $DotnetPath build $performanceProject --no-restore --no-incremental @performanceBuildArgs
+if ($LASTEXITCODE -ne 0) { throw 'Managed engine compilation failed.' }
+& $DotnetPath publish $performanceProject --no-restore --no-build @performanceBuildArgs -o $performanceStage
 if ($LASTEXITCODE -ne 0) { throw 'Native engine publication failed.' }
+if ($ManagedOnly) {
+    Write-Output "Published the managed Windows helper to $performanceStage"
+    return
+}
 
 $performanceRealmBuild = Join-Path $performanceRoot ('tmp\realm-no-conversion-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffffffZ'))
 & node (Join-Path $PSScriptRoot 'realm-no-conversion\build.cjs') --output $performanceRealmBuild --stage $performanceStage

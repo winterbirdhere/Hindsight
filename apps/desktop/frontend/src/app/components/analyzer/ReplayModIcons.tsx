@@ -1,5 +1,5 @@
 import { Box, Typography } from "@mui/material";
-import { FULL_MAP_MOD_ICONS, fullMapModColor } from "../../../assets/full-map-mod-icons";
+import { FULL_MAP_MOD_ICONS, fullMapModColor, LAZER_RULES_BADGE_ICON } from "../../../assets/full-map-mod-icons";
 import {
   buildFullMapReplayMods,
   type FullMapReplayMod,
@@ -9,11 +9,14 @@ import {
 const BADGE_WIDTH = 30;
 const BADGE_HEIGHT = 23;
 
+export const LAZER_RULES_BADGE = { mod: "LAZER_RULES", acronym: "LZ", name: "osu!lazer" } as const;
+export type ReplayModBadge = FullMapReplayMod | typeof LAZER_RULES_BADGE;
+
 /**
  * The replay's mods as their badges, one line that keeps its width (in a header it is the map's name that gives way).
  * Nothing at all for no mods.
  */
-export function ReplayModIcons({ mods, height = BADGE_HEIGHT }: { mods: readonly FullMapReplayMod[]; height?: number }) {
+export function ReplayModIcons({ mods, height = BADGE_HEIGHT }: { mods: readonly ReplayModBadge[]; height?: number }) {
   if (!mods.length) return null;
   return (
     <Box
@@ -25,7 +28,7 @@ export function ReplayModIcons({ mods, height = BADGE_HEIGHT }: { mods: readonly
         <Box component="li" key={mod.mod} sx={{ display: "flex", alignItems: "center", gap: 0.4 }}>
           <Box
             component="img"
-            src={FULL_MAP_MOD_ICONS[mod.mod]}
+            src={mod.mod === "LAZER_RULES" ? LAZER_RULES_BADGE_ICON : FULL_MAP_MOD_ICONS[mod.mod]}
             alt={`${mod.name} (${mod.acronym})`}
             draggable={false}
             sx={{
@@ -36,7 +39,7 @@ export function ReplayModIcons({ mods, height = BADGE_HEIGHT }: { mods: readonly
               userSelect: "none",
             }}
           />
-          {mod.settingsLabel ? (
+          {mod.mod !== "LAZER_RULES" && mod.settingsLabel ? (
             <Typography sx={{ fontSize: (14 * height) / BADGE_HEIGHT, color: fullMapModColor(mod.mod) }}>
               {mod.settingsLabel}
             </Typography>

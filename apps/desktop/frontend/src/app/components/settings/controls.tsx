@@ -393,6 +393,7 @@ export function SliderRow({
  */
 export function Segmented<T extends string>({
   label,
+  describedBy,
   value,
   options,
   onChange,
@@ -402,6 +403,7 @@ export function Segmented<T extends string>({
   selectionAppearance = "neutral",
 }: {
   label: string;
+  describedBy?: string;
   value: T;
   options: ReadonlyArray<{ value: T; label: string }>;
   onChange(next: T): void;
@@ -417,6 +419,7 @@ export function Segmented<T extends string>({
     <Box
       role="group"
       aria-label={label}
+      aria-describedby={describedBy}
       sx={{
         flex: "none",
         width,

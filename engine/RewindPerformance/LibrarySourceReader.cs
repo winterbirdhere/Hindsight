@@ -161,6 +161,79 @@ public sealed class LibrarySourceReader
   public static LibrarySourceResponse ResolveArtwork(LibrarySourceRequest request, CancellationToken cancellation = default)
     => ResolveSelectedScore(request, false, cancellation, artwork: true);
 
+  public static LibrarySourceResponse ResolveMap(LibrarySourceRequest request, CancellationToken cancellation = default)
+  {
+    try
+    {
+      cancellation.ThrowIfCancellationRequested();
+      if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(request.SourceDirectory) ||
+          request.Operation != "resolve-map" || request.ExpectedMapMd5 is not { Length: 32 } md5 || !md5Pattern.IsMatch(md5) ||
+          (request.ExpectedMapSha256 is { } sha && (sha.Length != 64 || !shaPattern.IsMatch(sha))) ||
+          (request.IncludeAssets && request.ExpectedMapSha256 == null))
+        throw new LibrarySourceException("invalid-source");
+
+      string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.SourceDirectory));
+      string database = Path.Combine(root, "client.realm");
+      RejectReparsePoints(database);
+      using var lease = OpenLease(database);
+      if (lease.Length > MaximumDatabaseBytes) throw new LibrarySourceException("resource-limit");
+      using var realm = Realm.GetInstance(new RealmConfiguration(database)
+      {
+        IsDynamic = true, IsReadOnly = true, ShouldDeleteIfMigrationNeeded = false,
+        MigrationCallback = null, ShouldCompactOnLaunch = null,
+      });
+      string schema = ValidateSchema(realm.Schema);
+      // A common map epoch needs only the leased file identity and schema, independent of MD5, media and scores.
+      const int mapEpoch = -1;
+      string token = LibrarySourceStamp.Read(lease, schema, mapEpoch);
+      cancellation.ThrowIfCancellationRequested();
+      var matches = realm.DynamicApi.All("Beatmap").Filter("MD5Hash ==[c] $0 LIMIT(3)", md5).AsRealmCollection();
+      int count = matches.Count;
+      var response = new LibrarySourceResponse { SampleOnly = false, SchemaFingerprint = schema, CursorToken = token,
+        Status = count switch { 0 => "map-missing", 1 => "ready", 2 => "map-ambiguous", _ => "resource-limit" } };
+      if (count == 1)
+      {
+        var map = matches[0];
+        string? hash = map.DynamicApi.Get<string>("Hash");
+        if (!string.Equals(map.DynamicApi.Get<string>("MD5Hash"), md5, StringComparison.OrdinalIgnoreCase) ||
+            hash is not { Length: 64 } || !shaPattern.IsMatch(hash)) throw new LibrarySourceException("invalid-source");
+        if (request.ExpectedMapSha256 != null && hash != request.ExpectedMapSha256) throw new LibrarySourceException("source-changed");
+        var reader = new LibrarySourceReader(root, cancellation);
+        var resource = reader.LocateBlob(hash, MaximumMapBytes);
+        resource.Md5 = md5;
+        var metadata = map.DynamicApi.Get<IRealmObjectBase>("Metadata");
+        var declaration = new LibrarySourceMap
+        {
+          Beatmap = resource,
+          MapMetadata = new(
+            OptionalLabel(metadata?.DynamicApi.Get<string>("Title")),
+            OptionalLabel(metadata?.DynamicApi.Get<string>("Artist")),
+            OptionalLabel(map.DynamicApi.Get<string>("DifficultyName")),
+            OptionalLabel(metadata?.DynamicApi.Get<IRealmObjectBase>("Author")?.DynamicApi.Get<string>("Username"))),
+        };
+        if (request.IncludeAssets && resource.Status == "unverified")
+          declaration.AssetManifestComplete = reader.ReadMapAssets(map, declaration.Assets, verifyBlobs: false, strictManifest: true);
+        response.ResolvedMap = declaration;
+        response.Ok = true;
+      }
+      cancellation.ThrowIfCancellationRequested();
+      if (LibrarySourceStamp.Read(lease, schema, mapEpoch) != token) throw new LibrarySourceException("source-changed");
+      return response;
+    }
+    catch (OperationCanceledException) { return new() { Status = "cancelled" }; }
+    catch (LibrarySourceException error) { return new() { Status = error.Status }; }
+    catch (FileNotFoundException) { return new() { Status = "source-missing" }; }
+    catch (DirectoryNotFoundException) { return new() { Status = "source-missing" }; }
+    catch (Exception error)
+    {
+      Console.Error.WriteLine($"Library map resolve {error.GetType().Name}: {error.StackTrace}");
+      return new() { Status = "helper-failed" };
+    }
+  }
+
+  private static string? OptionalLabel(string? value) =>
+    value is { Length: <= 4096 } && !value.Any(char.IsControl) ? value : null;
+
   private static LibrarySourceResponse ResolveSelectedScore(LibrarySourceRequest request, bool provisional, CancellationToken cancellation, bool artwork = false)
   {
     try
@@ -242,6 +315,12 @@ public sealed class LibrarySourceReader
     return matchedName == null ? null : new(matchedName, ReadAsset(matchedHash, verify: false));
   }
 
+  // These columns are optional in older readable schemas. The score GUID and related map IDs
+  // describe different entities and cannot supply either score ID.
+  private static string? SavedScoreId(IRealmObjectBase score, string field) =>
+    score.ObjectSchema != null && score.ObjectSchema.TryFindProperty(field, out var property) && property.Type == PropertyType.Int
+      ? score.DynamicApi.Get<long>(field).ToString(CultureInfo.InvariantCulture) : null;
+
   private LibrarySourceScore ReadScore(IRealmObjectBase score, bool verifyBlobs = true, bool includeAssets = false)
   {
     var api = score.DynamicApi;
@@ -251,6 +330,7 @@ public sealed class LibrarySourceReader
     {
       Id = api.Get<Guid>("ID").ToString(),
       PlayedAtTicks = api.Get<DateTimeOffset>("Date").UtcTicks.ToString(CultureInfo.InvariantCulture),
+      OnlineScoreId = SavedScoreId(score, "OnlineID"), LegacyOnlineScoreId = SavedScoreId(score, "LegacyOnlineID"),
       Player = user == null ? null : BoundedString(user.DynamicApi.Get<string>("Username")),
       Ruleset = ruleset?.DynamicApi.Get<long>("OnlineID"),
       ClientVersion = BoundedString(api.Get<string>("ClientVersion")),
@@ -318,20 +398,31 @@ public sealed class LibrarySourceReader
       if (actualMd5 != mapMd5) { result.Beatmap = new() { Status = "corrupt" }; return result; }
       result.Beatmap.Md5 = actualMd5;
     }
-    var set = mapApi.Get<IRealmObjectBase>("BeatmapSet");
-    if (set == null) return result;
+    result.AssetManifestComplete = ReadMapAssets(map, result.Assets, verifyBlobs);
+    return result;
+  }
+
+  private bool ReadMapAssets(IRealmObjectBase map, List<LibrarySourceAsset> assets, bool verifyBlobs, bool strictManifest = false)
+  {
+    var set = map.DynamicApi.Get<IRealmObjectBase>("BeatmapSet");
+    if (set == null) return false;
     // A connection inspection proves a bounded sample of real media too. Full scans will only index
     // manifests; source-backed loading must always revalidate the selected blob before use.
     int mediaSamples = 0;
     foreach (var file in ReadFiles(set, 2048))
     {
+      if (strictManifest && !SafeArtworkName(file.Name)) throw new LibrarySourceException("invalid-source");
+      if (strictManifest && file.Hash is not { Length: 64 })
+      {
+        assets.Add(new(file.Name, new() { Status = "invalid" }));
+        continue;
+      }
       bool sample = verifyBlobs && mediaSamples < 3 && Path.GetExtension(file.Name).ToLowerInvariant() is
         ".mp3" or ".ogg" or ".wav" or ".jpg" or ".jpeg" or ".png";
       if (sample) mediaSamples++;
-      result.Assets.Add(new(file.Name, ReadAsset(file.Hash, sample)));
+      assets.Add(new(file.Name, ReadAsset(file.Hash, sample)));
     }
-    result.AssetManifestComplete = true;
-    return result;
+    return true;
   }
 
   private LibrarySourceResource ReadAsset(string? hash, bool verify)

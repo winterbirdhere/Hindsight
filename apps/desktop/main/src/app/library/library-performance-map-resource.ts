@@ -1,9 +1,10 @@
-import { isAbsolute } from "path";
+import { isAbsolute, relative } from "path";
 import { setImmediate } from "timers/promises";
 import { TextDecoder } from "util";
 import type { LibraryOpenLocation, LibraryOpenMap } from "./library-store";
 import { sourceMapEvidence } from "./library-source-binding";
-import { readVerifiedLibraryResource } from "./library-resource-reader";
+import { isIndependentLazerMap, readManagedLibraryResource, readVerifiedLibraryResource } from "./library-resource-reader";
+import { checkedStableRepairPath } from "./sources/stable-map-recovery";
 import { BlueprintParser, dominantBeatLength, invariantDominantBeatLength, parseOsuHitObjectSetting, PathApproximator, PathType, SliderPath } from "@osujs/core";
 import { float32_div, Position, Vec2 } from "@osujs/math";
 
@@ -243,12 +244,21 @@ export async function prepareLibraryPerformanceMap(location:LibraryOpenLocation,
       path=resource.path;sha256=resource.sha256;
     }
   }
-  if(!path&&candidate){
-    if(candidate.kind!=="stable"||candidate.md5!==md5||!isAbsolute(candidate.locator))throw new Error("Fallback map identity disagrees with score");
+  if(candidate){
+    if(candidate.md5!==md5||!isAbsolute(candidate.locator)||(candidate.kind!=="stable"&&!isIndependentLazerMap(candidate)))throw new Error("Fallback map identity disagrees with score");
     path=candidate.locator;mapTicket=candidate;
   }
   if(!path)throw new Error("Exact map resource unavailable");
-  const resource=await readVerifiedLibraryResource(path,{md5,...(sha256?{sha256}:{}),maxBytes:16*1024*1024},signal,checkpoint);
+  const recovered = candidate?.kind === "stable" && candidate.sourceKey === "stable-repair:" + md5;
+  const songs = candidate?.metadata.songsRoot;
+  if (recovered && typeof songs !== "string") throw new Error("Invalid Stable repair root");
+  const checked = recovered ? await checkedStableRepairPath(songs as string, path) : path;
+  const limits={md5,maxBytes:16*1024*1024};
+  const resource=candidate&&isIndependentLazerMap(candidate)
+    ?await readManagedLibraryResource(candidate.directory,path,{...limits,sha256:candidate.metadata.nativeMapSha256},signal,checkpoint)
+    :await readVerifiedLibraryResource(checked,{...limits,sha256},signal,checkpoint);
+  if (recovered && relative(checked, await checkedStableRepairPath(songs as string, path)) !== "")
+    throw new Error("Stable repair locator changed during reading");
   const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(resource.bytes);
   const metadata=await mapMetadata(text,checkpoint,signal);
   await checkpoint();signal?.throwIfAborted();

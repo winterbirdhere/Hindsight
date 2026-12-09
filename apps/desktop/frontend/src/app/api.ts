@@ -1,5 +1,6 @@
 import { ipcRenderer } from "electron";
 import type { BeatmapLookupResult } from "../../../shared/beatmap-lookup";
+import type { OsuClientAssetBundle, OsuClientAssetProbe, OsuClientName } from "../../../shared/osu-client-assets";
 import type { ClipExportRequest, ClipExportResult, ClipExportSession } from "../../../shared/clip-export";
 import { LIBRARY_REQUEST_CHANNEL, LIBRARY_DEMAND_CHANNEL, LIBRARY_CHANGED_CHANNEL, LibraryRequest, LibraryChangedEvent } from "../../../shared/replay-library";
 import { LIBRARY_RESOURCE_CHANNEL, LibraryResourceRequest } from "../../../shared/library-resources";
@@ -8,6 +9,9 @@ import { LIBRARY_PASSIVE_RESOURCE_CHANNEL, LibraryPassiveResourceRequest } from 
 type Listener = (...args: any) => any;
 
 export const frontendAPI = {
+  probeOsuClientAssets: (): Promise<OsuClientAssetProbe> => ipcRenderer.invoke("osuClientAssets:probe"),
+  loadOsuClientAssets: (client: OsuClientName): Promise<OsuClientAssetBundle | undefined> =>
+    ipcRenderer.invoke("osuClientAssets:load", client),
   libraryPassiveResource: (request: LibraryPassiveResourceRequest): Promise<unknown> => ipcRenderer.invoke(LIBRARY_PASSIVE_RESOURCE_CHANNEL, request),
   library: {
     request: (request: LibraryRequest): Promise<unknown> => ipcRenderer.invoke(LIBRARY_REQUEST_CHANNEL, request),

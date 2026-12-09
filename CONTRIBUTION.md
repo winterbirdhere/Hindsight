@@ -1,6 +1,6 @@
 # Contributing to Hindsight
 
-Hindsight is based on Rewind by abstrakt. Preserve the original copyright and [MIT license](LICENSE.md), and retain third-party notices. A public contribution destination has not yet been confirmed.
+Hindsight is based on [Rewind](https://github.com/abstrakt8/rewind) by abstrakt. Preserve the original copyright and [MIT license](LICENSE.md), and retain third-party notices. A public contribution destination has not yet been confirmed.
 
 ## Windows x64 prerequisites
 
@@ -8,7 +8,7 @@ Hindsight is based on Rewind by abstrakt. Preserve the original copyright and [M
 - Yarn Classic **1.22.22**.
 - .NET SDK **8.0.423**, selected by `global.json`, for the native performance engine.
 - CMake **3.31.6-msvc6**, Visual Studio 2022 MSVC **19.44.35222** and Windows SDK **10.0.26100.0** to build the native osu!lazer deletion helper. [Native build instructions](tools/performance/realm-no-conversion/README.md)
-- Git LFS only when obtaining optional external integration fixtures.
+- Git LFS for the 13 interface images when cloning the repository and for optional external integration fixtures. The release source ZIP includes the images.
 
 Use the locked dependencies. `yarn.lock` is authoritative; do not introduce `package-lock.json` or upgrade dependencies as part of an unrelated fix. Packaged users do not need these build tools. Linux and macOS builds remain unvalidated.
 

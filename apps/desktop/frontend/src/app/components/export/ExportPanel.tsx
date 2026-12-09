@@ -1,11 +1,20 @@
 import { Box, ButtonBase } from "@mui/material";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { asapScheduler, defer, merge, of } from "rxjs";
+import { catchError, distinctUntilChanged, map, observeOn, skip, startWith, switchMap } from "rxjs/operators";
 import { useObservable } from "rxjs-hooks";
 import { frontendAPI } from "../../api";
 import { useClipExportRange } from "../../hooks/clip-export";
 import { useInspector } from "../../providers/InspectorProvider";
-import { useAnalysisApp } from "../../providers/TheaterProvider";
-import { clipAppearanceOptions } from "../../services/analysis/clip-export-settings";
+import { useAnalysisApp, useCommonManagers } from "../../providers/TheaterProvider";
+import { clipAppearanceOptions, clipEndScreenOptions } from "../../services/analysis/clip-export-settings";
+import { secText } from "../../services/manager/end-screen/end-screen-format";
+import {
+  createEndScreenFramePlan,
+  resolveEndScreen,
+  type EndScreenFallback,
+  type EndScreenResolution,
+} from "../../services/manager/end-screen/end-screen-plan";
 import {
   CLIP_EXPORT_FRAME_RATES,
   CLIP_EXPORT_WIDTHS,
@@ -14,6 +23,7 @@ import {
   type ClipExportOptions,
   type ClipExportWidth,
   type ClipRecorderState,
+  type ClipRunSummary,
 } from "../../services/manager/clip-export-types";
 import {
   clipVideoSeconds,
@@ -53,6 +63,69 @@ const FRAME_RATES: ReadonlyArray<{ value: string; label: string }> = CLIP_EXPORT
   label: String(fps),
 }));
 const resolutionName = (width: number) => RESOLUTIONS.find((option) => option.value === String(width))?.label ?? `${width} px`;
+
+const END_SCREEN_CHOICES = [
+  { value: "off", label: "Off" },
+  { value: "client", label: "Client" },
+  { value: "hindsight", label: "Hindsight" },
+] as const;
+const AVAILABLE_CLIENTS = { stable: true, lazer: true };
+const MISSING_CLIENTS = { stable: false, lazer: false };
+const SAVED_FALLBACK_REASONS: Record<EndScreenFallback, string> = {
+  failed: "the play failed",
+  "stable-files-missing": "the osu!stable layout was unavailable",
+  "lazer-files-missing": "the osu!lazer results screen was unavailable",
+  "score-data-missing": "the replay is missing osu!stable's score details",
+};
+
+function endScreenHint(resolution: EndScreenResolution, client: "stable" | "lazer", skinName: string): ReactNode {
+  const clientName = client === "stable" ? "osu!stable" : "osu!lazer";
+  switch (resolution.fallback) {
+    case "failed":
+      return (
+        <>
+          <strong>{clientName} shows no result screen after a fail</strong>, so this play gets the Hindsight card.
+        </>
+      );
+    case "stable-files-missing":
+      return (
+        <>
+          <strong>{"osu!stable's files weren't found"}</strong> in your osu! folder, so this video gets the Hindsight
+          card.
+        </>
+      );
+    case "lazer-files-missing":
+      return (
+        <>
+          <strong>{"osu!lazer's files weren't found"}</strong> on this computer, so this video gets the Hindsight card.
+        </>
+      );
+    case "score-data-missing":
+      return (
+        <>
+          <strong>{"This replay is missing osu!stable's score details"}</strong>, so this video gets the Hindsight card.
+        </>
+      );
+  }
+  switch (resolution.kind) {
+    case "off":
+      return "The video ends on the replay's last frame.";
+    case "stable":
+      return (
+        <>
+          <strong>osu!stable layout</strong>{skinName && ` · ${skinName}`}
+        </>
+      );
+    case "lazer":
+      return <strong>osu!lazer results screen</strong>;
+    case "hindsight":
+      return (
+        <>
+          <strong>Hindsight result card</strong> with {clientName} judgements and accuracy.
+        </>
+      );
+  }
+}
 
 type RangeFieldName = "start" | "end" | "length";
 /**
@@ -260,12 +333,14 @@ export function ExportPanel() {
   const { clipRecorder } = useAnalysisApp();
   const state = useObservable(() => clipRecorder.state$, clipRecorder.state$.value);
   const run = useObservable(() => clipRecorder.run$, clipRecorder.run$.value);
+  const fallback = run?.endScreen?.kind === "hindsight" ? run.endScreen.fallback : undefined;
+  const savedNote = fallback ? `This clip uses the Hindsight result card because ${SAVED_FALLBACK_REASONS[fallback]}.` : "";
   // The view below is swapped when an export starts and ends, so the live region cannot live in it: a region only
   // announces text inserted after it exists. This one stays mounted, empty until there is an outcome to say.
   const announcement =
     state.status === "done" && state.path
       ? run
-        ? `Clip saved. ${formatClipSeconds(run.durationSeconds)} s, ${run.frameCount} frames.`
+        ? [`Clip saved. ${formatClipSeconds(run.durationSeconds)} s, ${run.frameCount} frames.`, savedNote].filter(Boolean).join(" ")
         : "Clip saved."
       : state.status === "cancelled"
       ? "Export cancelled."
@@ -275,20 +350,60 @@ export function ExportPanel() {
       <Box role="status" sx={visuallyHidden}>
         {announcement}
       </Box>
-      {BUSY_STATUSES.includes(state.status) ? <ExportProgress /> : <ExportSetup state={state} />}
+      {BUSY_STATUSES.includes(state.status) ? <ExportProgress /> : <ExportSetup state={state} run={run} savedNote={savedNote} />}
     </Box>
   );
 }
 
-function ExportSetup({ state }: { state: ClipRecorderState }) {
-  const { gameClock, clipRecorder, clipExportSettingsStore } = useAnalysisApp();
+function ExportSetup({ state, run, savedNote }: { state: ClipRecorderState; run?: ClipRunSummary; savedNote: string }) {
+  const { gameClock, gameSimulator, clipRecorder, clipExportSettingsStore, osuFolderService } = useAnalysisApp();
+  const { skinSettingsStore } = useCommonManagers();
   const { closeExport, openSettings, locked } = useInspector();
   const { range, setRange, durationMs, playbackRate } = useClipExportRange();
   const clipSettings = useObservable(() => clipExportSettingsStore.settings$, clipExportSettingsStore.settings);
-  const run = useObservable(() => clipRecorder.run$, clipRecorder.run$.value);
   const speed = useObservable(() => gameClock.speed$, gameClock.speed);
   const { width, fps, audio } = clipSettings;
   const headingId = useId();
+  const hintId = useId();
+  const evidence = useObservable(
+    () =>
+      merge(
+        gameSimulator.replayEvents$,
+        gameSimulator.rulesetFocus$.pipe(skip(1)),
+        gameClock.durationInMs$.pipe(skip(1)),
+        // SkinManager publishes the preference just before replacing the loaded skin.
+        skinSettingsStore.settings$.pipe(skip(1), observeOn(asapScheduler)),
+      ).pipe(map(() => clipRecorder.getEndScreenEvidence() ?? null)),
+    null,
+  );
+  const clientAssets = useObservable(
+    () =>
+      osuFolderService.settings$.pipe(
+        map((settings) => settings.osuStablePath),
+        distinctUntilChanged(),
+        switchMap(() =>
+          defer(() => frontendAPI.probeOsuClientAssets()).pipe(
+            catchError(() => of(MISSING_CLIENTS)),
+            startWith(AVAILABLE_CLIENTS),
+          ),
+        ),
+        distinctUntilChanged((a, b) => a.stable === b.stable && a.lazer === b.lazer),
+      ),
+    AVAILABLE_CLIENTS,
+  );
+  const playEndMs = evidence?.playEndMs;
+  const clipReachesEnd = playEndMs !== undefined && range.endMs >= playEndMs;
+  const resolution: EndScreenResolution = evidence
+    ? resolveEndScreen({
+        choice: clipSettings.endScreen,
+        client: evidence.client,
+        completion: evidence.completion,
+        stableCountsComplete: evidence.stableCountsComplete,
+        clipReachesEnd,
+        clientAssets,
+      })
+    : { kind: "off" };
+  const kind = resolution.kind;
 
   /**
    * The drafts, one per field. The ref is the truth for the handlers (a blur raised from a key handler must see the
@@ -339,11 +454,13 @@ function ExportSetup({ state }: { state: ClipRecorderState }) {
   }, [clipRecorder]);
   const framePlan = useMemo(() => {
     try {
-      return createClipFramePlan(range.startMs, range.endMs, playbackRate, fps);
+      return kind === "off" || playEndMs === undefined
+        ? { ...createClipFramePlan(range.startMs, range.endMs, playbackRate, fps), addedFrames: 0 }
+        : createEndScreenFramePlan({ ...range, playEndMs, playbackRate, fps, kind, clockDurationMs: durationMs });
     } catch {
       return undefined;
     }
-  }, [range.startMs, range.endMs, playbackRate, fps]);
+  }, [range, playbackRate, fps, kind, playEndMs, durationMs]);
 
   const shownValues: Record<RangeFieldName, string> = {
     start: formatClipTime(range.startMs),
@@ -420,6 +537,7 @@ function ExportSetup({ state }: { state: ClipRecorderState }) {
       fps,
       audio,
       ...clipAppearanceOptions(clipSettings),
+      ...clipEndScreenOptions(clipSettings),
       speed,
       ...(clipSettings.saveFolder ? { saveFolder: clipSettings.saveFolder } : {}),
     };
@@ -710,6 +828,79 @@ function ExportSetup({ state }: { state: ClipRecorderState }) {
               })
             }
           />
+          <ValueRow label="End screen" disabled={locked || !clipReachesEnd}>
+            <Segmented
+              label="End screen"
+              describedBy={hintId}
+              width={190}
+              value={clipSettings.endScreen}
+              options={END_SCREEN_CHOICES}
+              disabled={locked || !clipReachesEnd}
+              onChange={(next) =>
+                clipExportSettingsStore.changeSettings((settings) => {
+                  settings.endScreen = next;
+                })
+              }
+            />
+          </ValueRow>
+          <Box
+            component="p"
+            id={hintId}
+            sx={{
+              m: 0,
+              mb: "2px",
+              color: REWIND_COLORS.textSecondary,
+              fontSize: 12,
+              lineHeight: 1.45,
+              overflowWrap: "anywhere",
+              "& strong": { color: REWIND_COLORS.textPrimary, fontWeight: 600 },
+            }}
+          >
+            {playEndMs === undefined ? (
+              "The replay's last judgement is unavailable."
+            ) : !clipReachesEnd ? (
+              <>
+                Only for clips that reach the end of the play.{" "}
+                <ButtonBase
+                  disabled={locked}
+                  onMouseDown={pressWithoutFocus}
+                  onClick={() => setRange(withClipEnd(range, playEndMs, durationMs))}
+                  sx={{
+                    display: "inline",
+                    p: 0,
+                    font: "inherit",
+                    fontWeight: 600,
+                    color: REWIND_COLORS.accentSoft,
+                    "&:hover": { color: LINK_HOVER },
+                    "&.Mui-focusVisible": REWIND_FOCUS_RING,
+                  }}
+                >
+                  Extend clip to the end
+                </ButtonBase>
+              </>
+            ) : evidence ? (
+              endScreenHint(resolution, evidence.client, evidence.skinName)
+            ) : null}
+          </Box>
+          <TextToggle
+            label="Hindsight logo on the card"
+            checked={clipSettings.endScreenLogo}
+            disabled={locked || kind !== "hindsight"}
+            onChange={(next) =>
+              clipExportSettingsStore.changeSettings((settings) => {
+                settings.endScreenLogo = next;
+              })
+            }
+          />
+          <ValueRow label="Added to the video">
+            <Box component="span" sx={{ fontFamily: REWIND_FONTS.mono, fontSize: 12, color: REWIND_COLORS.textPrimary }}>
+              {kind === "off"
+                ? "nothing"
+                : framePlan
+                ? `${secText(framePlan.addedFrames / fps)} s · ${framePlan.addedFrames} frames`
+                : "Unavailable"}
+            </Box>
+          </ValueRow>
         </SettingsSection>
       </Box>
 
@@ -760,6 +951,11 @@ function ExportSetup({ state }: { state: ClipRecorderState }) {
                 >
                   {saved}
                 </Box>
+                {savedNote ? (
+                  <Box component="p" sx={{ ...statusLineSx, color: REWIND_COLORS.textSecondary }}>
+                    {savedNote}
+                  </Box>
+                ) : null}
               </>
             ) : null}
             {cancelled ? (

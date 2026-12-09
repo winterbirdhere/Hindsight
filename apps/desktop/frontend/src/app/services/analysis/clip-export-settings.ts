@@ -9,7 +9,11 @@ import {
 import type { ClipExportOptions, ClipExportWidth, ClipExportFrameRate } from "../manager/clip-export-types";
 import { ALLOWED_SPEEDS } from "../../utils/constants";
 
+import type { EndScreenChoice } from "../manager/end-screen/end-screen-plan";
+
 export interface ClipExportSettings {
+  endScreen: EndScreenChoice;
+  endScreenLogo: boolean;
   width: ClipExportWidth;
   fps: ClipExportFrameRate;
   audio: boolean;
@@ -26,6 +30,8 @@ export interface ClipExportSettings {
 }
 
 export const DEFAULT_CLIP_EXPORT_SETTINGS: Readonly<ClipExportSettings> = Object.freeze({
+  endScreen: "client",
+  endScreenLogo: true,
   width: 1920,
   fps: 60,
   audio: true,
@@ -41,6 +47,8 @@ export const DEFAULT_CLIP_EXPORT_SETTINGS: Readonly<ClipExportSettings> = Object
 export const ClipExportSettingsSchema: JSONSchemaType<ClipExportSettings> = {
   type: "object",
   properties: {
+    endScreen: { type: "string", enum: ["off", "client", "hindsight"], default: "client" },
+    endScreenLogo: { type: "boolean", default: true },
     width: { type: "number", enum: [1920, 2560, 3840], default: 1920 },
     fps: { type: "number", enum: [60, 120, 144, 240], default: 60 },
     audio: { type: "boolean", default: true },
@@ -70,6 +78,10 @@ export class ClipExportSettingsStore extends PersistentService<ClipExportSetting
   getDefaultValue(): ClipExportSettings {
     return { ...DEFAULT_CLIP_EXPORT_SETTINGS, displaySettings: { ...DEFAULT_REPLAY_DISPLAY_SETTINGS } };
   }
+}
+
+export function clipEndScreenOptions(settings: ClipExportSettings): Pick<ClipExportOptions, "endScreen" | "endScreenLogo"> {
+  return { endScreen: settings.endScreen, endScreenLogo: settings.endScreenLogo };
 }
 
 /** Clip preferences are independent from the viewer and are snapshotted per recording. */

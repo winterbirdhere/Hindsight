@@ -1,3 +1,4 @@
+import type { LibraryRememberSelection, LibraryRulesBadge } from "../../services/library/library-preferences";
 import type {
   LibraryCollectionCount,
   LibraryFacetPage,
@@ -97,6 +98,8 @@ export interface ReplayLibraryViewProps {
   openError?: LibraryReplayOpenError;
   announcement?: string;
   scopeCounts?: Partial<Record<"all" | "recent" | "favourites", number>>;
+  scopeCountsRevision?: string;
+  filterCountsUnavailable?: boolean;
   sourceCounts?: Partial<Record<"stable" | "replays" | "lazer" | "imported", number>>;
   resources?: Readonly<Record<string, LibraryViewResources | undefined>>;
   sameMap?: { items: LibraryQueryItem[]; total: number; next?: string };
@@ -113,12 +116,18 @@ export interface ReplayLibraryViewProps {
   nowPlaying?: { id: string; title: string; position?: string; artUrl?: string };
   sources: LibraryViewSources;
   myNames?: { names: string[]; loading?: boolean; error?: string };
+  rememberSelection?: LibraryRememberSelection;
+  rulesBadge?: LibraryRulesBadge;
+  onRulesBadgeChange?(value: LibraryRulesBadge): void;
+  onRememberSelectionChange?(field: keyof LibraryRememberSelection, enabled: boolean): void;
   onSaveMyNames?(names: string[]): Promise<string[]>;
   onQueryChange(query: LibraryQuery): void;
   onSelect(id: string | null): void;
   onOpen(id: string, options?: { fullMap?: boolean }): void;
   onOpenReplayFile?(): void | Promise<void>;
   onReturnToViewer(): void;
+  /** The welcome's first-scan problem action: arrive with Sources open. Read once on mount. */
+  initialSourcesOpen?: boolean;
   onRevealFile(id: string): void;
   onViewChange(view: "grid" | "list"): void;
   onSidebarChange(shown: boolean): void;
@@ -134,6 +143,8 @@ export interface ReplayLibraryViewProps {
   onJumpBand?(key: string): void;
   onPreview(query: LibraryQuery, draft?: LibraryFilter): Promise<LibraryQueryPreview | undefined>;
   onFacets(field: LibraryFilterField, search?: string, cursor?: string): Promise<LibraryFacetPage | undefined>;
+  onReadFilterDatePage?(query: LibraryQuery): Promise<LibraryQueryPage | undefined>;
+  onRefreshFilterPage?(): Promise<void>;
   onReview(id: string, review: ReplayReview): void;
   onRetryAnalysis?(id: string): void;
   deletion?: LibraryDeletionOperation;

@@ -3,7 +3,7 @@ import type { FullMapPerformance } from "../../services/analysis/performance/Per
 import { REPLAY_STATS_STAR_PATH } from "../../services/analysis/replay-stats-design";
 import { REWIND_COLORS, REWIND_FOCUS_RING } from "../../styles/tokens";
 import { FullMapHoverCard, fullMapHoverCardSlotProps } from "./FullMapHoverCard";
-import { fullMapBig, fullMapLabel, fullMapStat, fullMapUnit, fullMapValue } from "./full-map-styles";
+import { fullMapFigure, fullMapFigureLabel, fullMapFigureUnit, fullMapLabel, fullMapStat, fullMapValue } from "./full-map-styles";
 
 /** The small print of a stat: what a value could not be, or what it stands for. */
 const noteStyle = { color: REWIND_COLORS.textTertiary, fontSize: 12, lineHeight: 1.4 };
@@ -23,13 +23,16 @@ export function FullMapPerformanceSummary({
   performance = fallback,
   failed = false,
   metric = "both",
+  layout = "figure",
 }: {
   performance?: FullMapPerformance;
   failed?: boolean;
   metric?: "pp" | "sr" | "both";
+  layout?: "figure" | "inline";
 }) {
   const metricLabel = metric === "pp" ? "PP" : metric === "sr" ? "SR" : "PP and SR";
   const statusHeading = performance.status === "loading" ? metricLabel : `${metricLabel} unavailable`;
+  const statusSentence = `${statusHeading} · ${performance.description}`;
   const { breakdown } = performance;
   const pp = performance.pp?.toFixed(2) ?? "—";
   // What the PP's own tooltip holds: the peak on the way, and the same play as a full combo.
@@ -43,10 +46,10 @@ export function FullMapPerformanceSummary({
     <Typography
       aria-label={`Replay PP ${pp}`}
       {...(ppExtras.length > 0 ? { tabIndex: 0 } : {})}
-      sx={{ ...fullMapBig, color: REWIND_COLORS.textPrimary, "&:focus-visible": REWIND_FOCUS_RING }}
+      sx={{ ...fullMapFigure, "&:focus-visible": REWIND_FOCUS_RING }}
     >
       {pp}
-      <Box component="span" sx={{ ...fullMapUnit, fontSize: 15 }}>
+      <Box component="span" sx={fullMapFigureUnit}>
         pp
       </Box>
     </Typography>
@@ -62,6 +65,55 @@ export function FullMapPerformanceSummary({
       ].filter(({ key, value }) => key !== "flashlight" || value > 0)
     : [];
   const componentMax = Math.max(0, ...components.map(({ value }) => value));
+
+  const inline = metric === "sr" && layout === "inline";
+  const starRating = (
+    <Tooltip
+      arrow
+      describeChild
+      slotProps={fullMapHoverCardSlotProps}
+      title={
+        breakdown ? (
+          <FullMapHoverCard
+            rows={components.map(({ label, value }) => ({
+              label,
+              value: value.toFixed(2),
+              share: componentMax > 0 ? value / componentMax : undefined,
+            }))}
+          />
+        ) : (
+          "SR breakdown unavailable"
+        )
+      }
+    >
+      <Typography
+        tabIndex={0}
+        component="span"
+        aria-label={inline ? `Star rating ${sr}` : `Full-map SR ${sr} stars`}
+        sx={{
+          ...(inline
+            ? { display: "inline-flex", alignItems: "center", gap: "5px", flexShrink: 0, fontSize: 15.5, fontWeight: 600, lineHeight: 1.2 }
+            : fullMapValue),
+          color: REWIND_COLORS.star,
+          "&:focus-visible": inline ? { ...REWIND_FOCUS_RING, outlineOffset: -2 } : REWIND_FOCUS_RING,
+        }}
+      >
+        {/* Inline, so the star sits on the number's baseline and the row's values stay aligned. */}
+        <Star size={inline ? 15 : "0.62em"} marginRight={inline ? undefined : "0.35em"} />
+        {sr}
+      </Typography>
+    </Tooltip>
+  );
+
+  if (inline) {
+    if (performance.status === "ready") return starRating;
+    return (
+      <Box component="span" role="status" aria-label={statusSentence} title={statusSentence}
+        sx={{ flexShrink: 0, color: REWIND_COLORS.textTertiary }}>
+        —
+      </Box>
+    );
+  }
 
   return (
     <Box
@@ -86,14 +138,14 @@ export function FullMapPerformanceSummary({
         <Box role="status" sx={{ ...fullMapStat, maxWidth: 240 }}>
           <Typography
             aria-hidden="true"
-            sx={{ ...(metric === "sr" ? fullMapValue : fullMapBig), color: REWIND_COLORS.textTertiary }}
+            sx={{ ...(metric === "sr" ? fullMapValue : fullMapFigure), color: REWIND_COLORS.textTertiary }}
           >
             —
           </Typography>
           <Box
-            title={`${statusHeading} · ${performance.description}`}
+            title={statusSentence}
             sx={{
-              ...fullMapLabel,
+              ...(metric === "sr" ? fullMapLabel : fullMapFigureLabel),
               textTransform: "none",
               letterSpacing: 0,
               overflow: "hidden",
@@ -107,6 +159,7 @@ export function FullMapPerformanceSummary({
             {" · "}
             <span>{performance.description}</span>
           </Box>
+          {failed && metric !== "sr" && <Typography sx={noteStyle}>Achieved before replay ended</Typography>}
         </Box>
       ) : (
         <>
@@ -133,42 +186,15 @@ export function FullMapPerformanceSummary({
                   {ppValue}
                 </Tooltip>
               )}
-              <Box component="span" sx={fullMapLabel}>
-                PERFORMANCE
+              <Box component="span" sx={fullMapFigureLabel}>
+                Performance
               </Box>
               {failed && <Typography sx={noteStyle}>Achieved before replay ended</Typography>}
             </Box>
           )}
           {metric !== "pp" && (
             <Box sx={{ ...fullMapStat, flex: "0 0 auto" }}>
-              <Tooltip
-                arrow
-                describeChild
-                slotProps={fullMapHoverCardSlotProps}
-                title={
-                  breakdown ? (
-                    <FullMapHoverCard
-                      rows={components.map(({ label, value }) => ({
-                        label,
-                        value: value.toFixed(2),
-                        share: componentMax > 0 ? value / componentMax : undefined,
-                      }))}
-                    />
-                  ) : (
-                    "SR breakdown unavailable"
-                  )
-                }
-              >
-                <Typography
-                  tabIndex={0}
-                  aria-label={`Full-map SR ${sr} stars`}
-                  sx={{ ...fullMapValue, color: REWIND_COLORS.star, "&:focus-visible": REWIND_FOCUS_RING }}
-                >
-                  {/* Inline, so the star sits on the number's baseline and the row's values stay aligned. */}
-                  <Star size="0.62em" marginRight="0.35em" />
-                  {sr}
-                </Typography>
-              </Tooltip>
+              {starRating}
               <Box component="span" sx={fullMapLabel}>
                 STAR RATING
               </Box>

@@ -1,23 +1,73 @@
-import { LIBRARY_SORTS, type LibrarySort } from "../../../../../shared/library-query";
+import { LIBRARY_SORTS, validateLibraryFilter, type LibraryFilter, type LibrarySort } from "../../../../../shared/library-query";
+import { distinctRequiredSpeedMods } from "../../../../../shared/library-mod-filter";
 
-/** Deliberate startup choices only. Queries, names, scopes and selection stay out. */
+export type LibraryRememberSelection = Readonly<Record<"mods" | "player", boolean>>;
+export type LibraryRulesBadge = "stable" | "lazer";
+type RememberedFilter = Extract<LibraryFilter, { field: keyof LibraryRememberSelection }>;
+
 export interface LibraryPreferences {
   view: "grid" | "list";
   sort: LibrarySort;
   direction: "asc" | "desc";
-  me: boolean;
+  /** Read from earlier builds. New writes use rememberSelection and rememberedFilters. */
+  me?: boolean;
   sidebarShown: boolean;
+  rulesBadge: LibraryRulesBadge;
+  rememberSelection: LibraryRememberSelection;
+  rememberedFilters: RememberedFilter[];
+  /** Set once the player saved names or skipped the Library welcome. */
+  welcomeSkipped: boolean;
 }
+
+function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function readSelections(values: unknown, enabled: LibraryRememberSelection): RememberedFilter[] {
+  if (!Array.isArray(values) || (!enabled.mods && !enabled.player)) return [];
+  // Keep chip order. An ambiguous duplicate invalidates only that field.
+  const candidates = new Map<keyof LibraryRememberSelection, unknown>();
+  for (const value of values) {
+    const field = record(value).field;
+    if ((field === "mods" || field === "player") && enabled[field]) {
+      candidates.set(field, candidates.has(field) ? undefined : value);
+    }
+  }
+  const result: RememberedFilter[] = [];
+  for (const filter of candidates.values()) {
+    if (filter === undefined) continue;
+    try { validateLibraryFilter(filter); } catch { continue; }
+    // Rebuild from the query's allowed selection properties. The stored object may contain unrelated data.
+    if (filter.field === "player") {
+      result.push({ field: "player", values: [...filter.values], ...(filter.me ? { me: true } : {}) });
+    } else if (filter.field === "mods" && (filter.match === null || filter.match === "any" || filter.match === "all")) {
+      const mods = filter.mode === "excludes" || filter.match === "any" ? filter.mods : distinctRequiredSpeedMods(filter.mods);
+      result.push({ field: "mods", mode: filter.mode, match: filter.match, mods: [...mods],
+        ...(filter.excludedMods ? { excludedMods: [...filter.excludedMods] } : {}) });
+    }
+  }
+  return result;
+}
+
 export function normalizeLibraryPreferences(value: unknown): LibraryPreferences {
-  const saved = value && typeof value === "object" ? value as Partial<LibraryPreferences> : {};
+  const saved = record(value);
   const sort = typeof saved.sort === "string" && Object.prototype.hasOwnProperty.call(LIBRARY_SORTS, saved.sort)
-    ? saved.sort : "pp";
+    ? saved.sort as LibrarySort : "pp";
+  const legacyMe = !Object.prototype.hasOwnProperty.call(saved, "rememberSelection") && saved.me === true;
+  const flags = record(saved.rememberSelection);
+  const rememberSelection = {
+    mods: flags.mods === undefined || flags.mods === true,
+    player: flags.player === undefined || flags.player === true,
+  };
   return {
     view: saved.view === "list" ? "list" : "grid",
     sort,
     direction: saved.direction === "asc" || saved.direction === "desc" ? saved.direction : LIBRARY_SORTS[sort].direction,
-    me: saved.me === true,
     sidebarShown: saved.sidebarShown !== false,
+    rulesBadge: saved.rulesBadge === "lazer" ? "lazer" : "stable",
+    rememberSelection,
+    rememberedFilters: legacyMe ? [{ field: "player", values: [], me: true }] : readSelections(saved.rememberedFilters, rememberSelection),
+    welcomeSkipped: saved.welcomeSkipped === true,
   };
 }
 export function readLibraryPreferences(): LibraryPreferences {

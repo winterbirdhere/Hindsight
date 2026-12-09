@@ -71,6 +71,24 @@ test('recorded nonstandard admission evidence is hashed through both actual runt
   }
 });
 
+test('score submission classification changes the query identity through its projection', () => {
+  const specifier = './library-score-submission';
+  const file = 'apps/desktop/main/src/app/library/library-score-submission.ts';
+  const semantic = tool.identity(), query = tool.queryIdentity();
+  const index = semantic.storeBoundary.imports.indexOf(specifier);
+  assert.ok(index >= 0);
+  assert.equal(semantic.storeBoundary.bindings[index], 'LibraryScoreSubmissionIndex');
+  assert.ok(semantic.storeBoundary.excludedEdges[specifier]);
+  assert.equal(semantic.sources[file], undefined);
+  assert.ok(query.sources[file]);
+  const original = fs.readFileSync(tool.root + '/' + file, 'utf8');
+  const changed = original.replace('return positives.size?', 'return positives.size > 1?');
+  assert.notEqual(changed, original);
+  const options = {overlays: {[file]: changed}};
+  assert.equal(tool.identity(options).digest, semantic.digest);
+  assert.notEqual(tool.queryIdentity(options).digest, query.digest);
+});
+
 test('audited Store import bindings fail closed even when their specifiers stay unchanged', () => {
   const store = 'apps/desktop/main/src/app/library/library-store.ts';
   const source = fs.readFileSync(tool.root + '/' + store, 'utf8');
@@ -79,13 +97,15 @@ test('audited Store import bindings fail closed even when their specifiers stay 
     '\nvoid substitutedAdmission;\n' } }), /binding\/callback inventory/i);
 });
 
-test('identity and deletion collaborators remain in the semantic admission closure', () => {
+test('replay identity, deletion and native map admission remain in the semantic closure', () => {
   const initial = tool.identity();
   const collaborators = [
     ['library-content-identity', 'contentIdentityKey,contentIdentityNativeMatches,validatedContentIdentity',
       'native.isLegacyScore!==true', 'native.isLegacyScore!==false'],
     ['library-deletion-store', 'LibraryDeletionStore',
       'if(this.deleted(replayId))return true;', 'if(this.deleted(replayId))return false;'],
+    ['library-native-map-catalogue', 'LibraryNativeMapCatalogue',
+      'result.status==="map-missing"', 'result.status==="source-missing"'],
   ];
   for (const [name, bindings, before, after] of collaborators) {
     const specifier = './' + name, file = 'apps/desktop/main/src/app/library/' + name + '.ts';

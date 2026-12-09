@@ -20,7 +20,7 @@ export interface LogoFrame {
 const TRAIL_RADIUS = 34;
 const TRAIL_SPAN_DEG = 290;
 const REVOLUTION_MS = 3600;
-const INTRO_MS = 1100;
+export const INTRO_MS = 1100;
 const HIT_AT_MS = 1000;
 const HIT_PULSE_MS = 260;
 

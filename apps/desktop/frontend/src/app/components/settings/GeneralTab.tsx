@@ -317,7 +317,24 @@ export function GeneralTab() {
           <Box component="p" sx={{ m: "4px 0", color: REWIND_COLORS.textBright, fontWeight: 500 }}>
             {version ? `Hindsight ${version}` : "Hindsight · Version unavailable"}
           </Box>
-          <Box component="p" sx={{ m: "0 0 6px" }}>Based on Rewind by abstrakt.</Box>
+          <Box component="p" sx={{ m: "0 0 6px" }}>
+            Based on{" "}
+            <Box
+              component="a"
+              href="https://github.com/abstrakt8/rewind"
+              target="_blank"
+              rel="noopener noreferrer"
+              sx={{
+                color: REWIND_COLORS.accentSoft,
+                textDecoration: "underline",
+                textUnderlineOffset: "3px",
+                "&:focus-visible": REWIND_FOCUS_RING,
+              }}
+            >
+              Rewind
+            </Box>{" "}
+            by abstrakt.
+          </Box>
           <Box component="p" sx={{ m: 0 }}>
             Source code: MIT. Bundled dependencies and assets use separate licences.
           </Box>

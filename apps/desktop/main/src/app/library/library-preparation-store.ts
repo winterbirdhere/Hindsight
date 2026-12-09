@@ -18,8 +18,11 @@ type Publication={state:"applied"|"content-changed";replayId:string;handoff?:Lib
 const priorities:Record<LibraryAnalysisReason,number>={open:0,selection:1,retry:2,background:3};
 const stage=(value:unknown):value is LibraryPreparationStage=>typeof value==="string"&&["P","S","C"].includes(value);
 const token=(value:unknown):value is string=>typeof value==="string"&&/^[a-zA-Z0-9_.:/+-]{1,128}$/.test(value);
-function legacyMapFailure(scope:LibraryPreparationStage,error:unknown):boolean {
+export function legacyMapFailure(scope:LibraryPreparationStage,error:unknown):boolean {
   if(typeof error!=="string")return false;
+  if((scope==="S"||scope==="P")&&(error==="Configured native chart source unavailable"||error==="Native chart source is busy"||
+    error==="Native chart lookup superseded"||error==="Native chart lookup capacity reached"||
+    /^Native chart lookup: (?:map-ambiguous|resource-limit|source-missing|source-busy|source-changed|timeout|helper-failed|unsupported-schema|unsupported-filesystem|incompatible-helper|invalid-source|invalid|missing|corrupt|busy|inaccessible)$/.test(error)))return true;
   if(scope==="P"){
     const unavailable="Exact library map is unavailable for performance calculation";
     return error===unavailable||error.startsWith(unavailable+": ");
@@ -74,13 +77,15 @@ export class LibraryPreparationStore {
   private attemptKey(scope:LibraryPreparationStage,dependencies:PreparationDependencies):string {
     const {key,availableMap}=dependencies;
     if(!availableMap)return key;
-    const select=this.db.prepare(`SELECT m.locator,CASE WHEN ?='S' THEN json_extract(m.metadata,'$.songsRoot') END AS songs_root
+    const select=this.db.prepare(`SELECT m.locator,CASE WHEN ?='S' THEN json_extract(m.metadata,'$.songsRoot') END AS songs_root,
+      CASE WHEN m.locator IS NULL THEN json_extract(m.metadata,'$.stableRepairPath') END AS verified_nominal
       FROM maps m JOIN map_scans g ON g.source_id=m.source_id AND g.current_generation=m.generation
-      JOIN sources s ON s.id=m.source_id WHERE m.md5=? AND m.locator IS NOT NULL AND m.state='unverified'
+      JOIN sources s ON s.id=m.source_id WHERE m.md5=? AND m.state='unverified' AND (m.locator IS NOT NULL OR
+      (s.kind='stable' AND m.source_key='stable-repair:'||m.md5 AND json_extract(m.metadata,'$.stableNominalVerified')=1))
       AND s.enabled=1 AND s.configured=1 ORDER BY m.source_id,m.source_key LIMIT ?`);
     const paths=new Set<string>();
     for(const row of select.iterate(scope,availableMap,scope==="P"?256:64)){
-      const path=JSON.stringify([row.locator,row.songs_root]);
+      const path=JSON.stringify(row.locator===null?["verified-stable-nominal",row.verified_nominal,row.songs_root]:[row.locator,row.songs_root]);
       paths.add(createHash("sha256").update(path).digest("hex"));
     }
     return createHash("sha256").update("library-preparation-map-locators-v1\n").update(key)
@@ -108,10 +113,16 @@ export class LibraryPreparationStore {
       const key=hasAttempt?this.attemptKey(scope,dependencies):dependencies.key;
       if(old?.state==="failed"&&old.dependency_key===dependencies.key&&old.dependency_key!==key&&reason!=="retry"&&
         !legacyMapFailure(scope,old.error)){
-        // R33 saved no paths with its failures. Only a recorded map failure with a
+        // Earlier versions saved no paths with its failures. Only a recorded map failure with a
         // current candidate gets one recovery attempt. Other failures adopt the baseline.
-        this.db.prepare("UPDATE analysis_requests SET dependency_key=? WHERE replay_id=? AND stage=?").run(key,replayId,scope);
-        old.dependency_key=key;
+        const repaired=scope==="S"&&old.error==="Library resource digest disagrees with selected source evidence"&&dependencies.availableMap&&
+          this.db.prepare(`SELECT 1 FROM maps m JOIN map_scans g ON g.source_id=m.source_id AND g.current_generation=m.generation
+            JOIN sources s ON s.id=m.source_id WHERE m.md5=? AND m.source_key='stable-repair:'||m.md5 AND s.enabled=1 AND s.configured=1
+            AND s.kind='stable' AND (m.locator IS NOT NULL OR json_extract(m.metadata,'$.stableNominalVerified')=1) LIMIT 1`).get(dependencies.availableMap);
+        if(!repaired){
+          this.db.prepare("UPDATE analysis_requests SET dependency_key=? WHERE replay_id=? AND stage=?").run(key,replayId,scope);
+          old.dependency_key=key;
+        }
       }
       if(scope==="S"&&reason==="retry"&&(!old||["failed","bound"].includes(String(old.state))))
         this.metrics.retryRejectedCoverageInTransaction(replayId);

@@ -5,7 +5,7 @@ import type { SavedScoreSourceResult } from "@osujs/core";
 export type LibraryReplayData = Pick<OsrReplay,
   "gameMode" | "gameVersion" | "beatmapMD5" | "playerName" | "replayMD5" | "number_300s" | "number_100s" |
   "number_50s" | "misses" | "score" | "max_combo" | "perfect_combo" | "mods" | "life_bar" | "replay_data" |
-  "lazerMods" | "lazerScoreInfo"> & {
+  "lazerMods" | "lazerScoreInfo"> & Partial<Pick<OsrReplay, "gekis" | "katus">> & {
   timestamp?: number;
   replayContentSha256: string;
   sourceClient?: "stable" | "lazer";

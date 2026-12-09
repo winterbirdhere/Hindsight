@@ -10,7 +10,7 @@ import { isAnalysisDirty } from "./library-analysis-dirty";
 import { LibraryNativeBroker,LibraryNativeEndpoint } from "./library-native-admission";
 import type { LibraryDeletionRequest } from "../../../../shared/library-deletion";
 
-export type LibraryOperation = LibraryDeletionRequest["method"] | LibraryPassiveRequest["method"] | LibraryUserMetadataRequest["method"] | LibraryAnalysisRequest["method"] | LibraryMetricOperation | LibraryPreparationOperation | "current-replay-bind" | "current-replay-store-publish" | "current-replay-store-release" | "incidents-probe-context" | "incidents-commit" | "incident-preparation-context" | "incident-preparation-commit" | "performance-context" | "performance-scalar-get" | "performance-scalar-put" | "performance-cache-get" | "performance-cache-put" | "performance-commit" | "analysis-eligible" | "analysis-resources-confirm" | "preparation-commit" | "status" | "scan" | "stop" | "source-enabled" | "import" | "rebuild" | "rebuild-stop" | "start-updates" | "update-mode" | "prepare-open" | "prepare-map" | "commit-open" | "resource-current";
+export type LibraryOperation = LibraryDeletionRequest["method"] | LibraryPassiveRequest["method"] | LibraryUserMetadataRequest["method"] | LibraryAnalysisRequest["method"] | LibraryMetricOperation | LibraryPreparationOperation | "current-replay-bind" | "current-replay-store-publish" | "current-replay-store-release" | "incidents-probe-context" | "incidents-commit" | "incident-preparation-context" | "incident-preparation-commit" | "performance-context" | "performance-scalar-get" | "performance-scalar-put" | "performance-cache-get" | "performance-cache-put" | "performance-commit" | "analysis-eligible" | "analysis-resources-confirm" | "preparation-commit" | "status" | "scan" | "stop" | "source-enabled" | "import" | "rebuild" | "rebuild-stop" | "start-updates" | "update-mode" | "prepare-open" | "prepare-map" | "resolve-native-map" | "cancel-native-map-lookup" | "prepare-native-map-lookup" | "commit-native-map-lookup" | "release-native-map-lookup" | "commit-open" | "resource-current";
 interface ChildProcess {
   readonly pid?:number;
   postMessage(value: unknown): void;
@@ -42,6 +42,8 @@ export class LibraryProcessClient<Operation extends string = LibraryOperation, C
   private acknowledgedDemand?: boolean;
   private statusWork?: Promise<unknown>;
   private readonly stopWork = new Map<string, Promise<unknown>>();
+  /** Each of the metadata service's eight live chart subscribers can cancel even with all ordinary and control slots busy. */
+  private readonly nativeLookups = new Map<string,Promise<unknown>|undefined>();
   private dirtyRevision=0;
   private dirtyObserver?:(flags:number)=>void;
   private libraryRevision=0;
@@ -100,6 +102,15 @@ export class LibraryProcessClient<Operation extends string = LibraryOperation, C
     if (["incidents-probe-context","incidents-commit","incident-preparation-context","incident-preparation-commit","probe-incident-evidence"].includes(method)) return Promise.reject(new Error("Incident analysis is retired"));
     if (this.failed) return Promise.reject(this.failed);
     if (this.closing) return Promise.reject(new Error("Library process is closed"));
+    const lookupId=method==="resolve-native-map" && typeof args.lookupId==="string" ? args.lookupId : undefined;
+    if(method==="cancel-native-map-lookup"){
+      if(typeof args.lookupId!=="string" || !this.nativeLookups.has(args.lookupId))return Promise.resolve(null);
+      const current=this.nativeLookups.get(args.lookupId);
+      if(current)return current;
+      const cancel=this.start().then(()=>this.send(method,args,true));
+      this.nativeLookups.set(args.lookupId,cancel);
+      return cancel;
+    }
     if(this.options.nativeBroker&&method==="control"){
       if(typeof args.viewerDemand!=="boolean"||typeof args.userPaused!=="boolean")return Promise.reject(new Error("Invalid native controls"));
       this.nativeHeld=args.viewerDemand||args.userPaused;
@@ -113,11 +124,18 @@ export class LibraryProcessClient<Operation extends string = LibraryOperation, C
     if (existingStop) return existingStop;
     if (control && this.admittedControl >= 16) return Promise.reject(new Error("Library control queue is busy"));
     if (!control && this.admittedOrdinary >= 32) return Promise.reject(new Error("Library request queue is busy"));
+    if(lookupId!==undefined){
+      if(this.nativeLookups.has(lookupId) || this.nativeLookups.size>=8)return Promise.reject(new Error("Native chart lookup capacity reached"));
+      this.nativeLookups.set(lookupId,undefined);
+    }
     if (control) this.admittedControl++; else this.admittedOrdinary++;
     const nativeHold=method==="control"?this.native?.setHeld(this.nativeHeld):undefined;
     const work = this.start().then(async() => {
       const outcomes=await Promise.all([this.send(method,args,control,assertCurrent),nativeHold,method==="control"?this.native?.setHeld(this.nativeHeld):undefined]);return outcomes[0];
     }).finally(() => { if (control) this.admittedControl--; else this.admittedOrdinary--; });
+    if(lookupId!==undefined)return work.finally(async()=>{
+      try{await this.nativeLookups.get(lookupId);}finally{this.nativeLookups.delete(lookupId);}
+    });
     if (method === "status") {
       this.statusWork = work;
       void work.finally(() => { if (this.statusWork === work) this.statusWork = undefined; }).catch(() => undefined);

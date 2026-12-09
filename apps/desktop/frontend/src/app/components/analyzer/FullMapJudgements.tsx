@@ -4,41 +4,38 @@ import type { FullMapAnalysisViewModel } from "../../services/analysis/full-map-
 import type { FullMapPerformance } from "../../services/analysis/performance/PerformanceTimelineService";
 import { replayResultDifferences } from "../../services/analysis/replay-result-differences";
 import type { ReplaySimulationValidation } from "../../services/common/game/GameSimulator";
-import { thinScrollbar } from "../../styles/scrollbar";
 import { REWIND_COLORS, REWIND_FOCUS_RING, REWIND_FONTS } from "../../styles/tokens";
-import { AnalysisSliderLabels } from "../../utils/constants";
 import { ReplayResultNotice } from "./ReplayResultNotice";
 import { FullMapHoverCard, fullMapHoverCardSlotProps } from "./FullMapHoverCard";
 import { finite, formatEffectiveMiss, formatPercent } from "./full-map-format";
-import { fullMapLabel, fullMapPanel, fullMapPanelHead, fullMapSectionLabel, inSmallWindow } from "./full-map-styles";
+import { fullMapLabel, fullMapPanel, fullMapPanelHead, fullMapSectionLabel } from "./full-map-styles";
 
-const HAIRLINE_BELOW = `inset 0 -1px 0 ${REWIND_COLORS.hairlineSoft}`;
 /** Name, count, share; with the saved score beside Rewind's, a column for each count. */
-const COLUMNS = "minmax(0, 1fr) auto 76px";
+const COLUMNS = "minmax(0, 1fr) auto 72px";
 const COMPARISON_COLUMNS = "minmax(0, 1fr) 56px 56px 76px";
 
 const countStyle = {
   fontFamily: REWIND_FONTS.ui,
-  fontSize: 17,
+  fontSize: 27,
   fontWeight: 500,
+  lineHeight: 1.15,
+  letterSpacing: "-0.01em",
+  color: REWIND_COLORS.textPrimary,
   textAlign: "right",
   fontVariantNumeric: "tabular-nums",
 } as const;
+const comparisonCountStyle = { ...countStyle, fontSize: 21 } as const;
 const shareStyle = {
-  fontSize: 13,
+  fontSize: 14,
+  lineHeight: 1.3,
   textAlign: "right",
   fontVariantNumeric: "tabular-nums",
   color: REWIND_COLORS.textTertiary,
 } as const;
 const columnNameStyle = { ...fullMapLabel, textAlign: "right" } as const;
-/** A row is an equal share of the panel's height, but never shorter or taller than this. */
-const ROW_MIN_HEIGHT = 26;
-const ROW_MAX_HEIGHT = 56;
 
 /** One line of the list. To add a row, add one of these where it belongs in `rows`. */
 interface JudgementRow {
-  /** Names the row's region, e.g. `MISS: 1`. */
-  name: string;
   label: string;
   color: string;
   /** Written as given: a whole number, or already formatted text (a dash when it is not known). */
@@ -92,7 +89,6 @@ export function FullMapJudgements({
   const showEffectiveMiss = summary.judgements.countMiss > 0 && finite(effectiveMiss) && effectiveMiss >= 0;
   const rows: JudgementRow[] = [
     {
-      name: "300",
       label: "300",
       color: REWIND_COLORS.judgement300,
       count: summary.judgements.count300,
@@ -100,7 +96,6 @@ export function FullMapJudgements({
       saved: replayValidation?.expectedCounts?.[0],
     },
     {
-      name: "100",
       label: "100",
       color: REWIND_COLORS.judgement100,
       count: summary.judgements.count100,
@@ -108,7 +103,6 @@ export function FullMapJudgements({
       saved: replayValidation?.expectedCounts?.[1],
     },
     {
-      name: "50",
       label: "50",
       color: REWIND_COLORS.judgement50,
       count: summary.judgements.count50,
@@ -116,7 +110,6 @@ export function FullMapJudgements({
       saved: replayValidation?.expectedCounts?.[2],
     },
     {
-      name: "MISS",
       label: "Miss",
       color: REWIND_COLORS.judgementMiss,
       count: summary.judgements.countMiss,
@@ -129,37 +122,24 @@ export function FullMapJudgements({
       ) : undefined,
     },
     {
-      name: viewModel.sliderMetric.label,
-      label: stable ? AnalysisSliderLabels.SLIDER_BREAK : AnalysisSliderLabels.SLIDER_TICK_MISS,
+      label: stable ? "Break" : "Tick",
       color: REWIND_COLORS.sliderBreak,
       count: viewModel.sliderMetric.value,
     },
     {
-      name: "SLIDER END",
-      label: AnalysisSliderLabels.SLIDER_END_MISS,
+      label: "End",
       color: REWIND_COLORS.sliderEnd,
       count: viewModel.sliderEndMissCount,
     },
   ];
-  const shares = [
-    { key: "300", share: resultPercentages.count300, color: REWIND_COLORS.judgement300 },
-    { key: "100", share: resultPercentages.count100, color: REWIND_COLORS.judgement100 },
-    { key: "50", share: resultPercentages.count50, color: REWIND_COLORS.judgement50 },
-    { key: "miss", share: resultPercentages.countMiss, color: REWIND_COLORS.judgementMiss },
-  ];
+  const shares = rows.filter((row) => row.share !== undefined);
   const columns = comparing ? COMPARISON_COLUMNS : COLUMNS;
 
   return (
-    <Box
-      component="section"
-      aria-label="Judgements"
-      sx={{ ...fullMapPanel, gridTemplateRows: "auto minmax(0, 1fr)", ...inSmallWindow({ minHeight: 260 }) }}
-    >
-      {/* The column is narrower than its head can be: the note goes under the label rather than runs out of it. */}
-      <Box sx={{ ...fullMapPanelHead, flexWrap: "wrap", rowGap: "4px" }}>
-        {/* At the head's top, where the other panels' names are, whatever the note beside it does to the head. */}
-        <Box component="h2" sx={{ ...fullMapSectionLabel, m: 0, alignSelf: "flex-start" }}>
-          JUDGEMENTS
+    <Box component="section" aria-label="Judgements" sx={{ ...fullMapPanel, display: "block" }}>
+      <Box sx={{ ...fullMapPanelHead, flexWrap: "wrap", rowGap: "4px", mb: "12px" }}>
+        <Box component="h2" sx={{ ...fullMapSectionLabel, m: 0 }}>
+          Judgements
         </Box>
         {comparing && replayValidation && (
           <Box sx={{ minWidth: 0, ml: "auto" }}>
@@ -171,46 +151,29 @@ export function FullMapJudgements({
           </Box>
         )}
       </Box>
-      {/* The rows share the height the panel has. If it is less than they need, they scroll rather than run into what is below. */}
-      <Box
-        sx={{
-          minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
-          // The panel's 10px and 4px more: the first thing (the bar, or the first row or the compare header when
-          // there is none) starts 14px under the head.
-          pt: "4px",
-          overflowY: "auto",
-          ...thinScrollbar,
-          ...inSmallWindow({ overflowY: "visible" }),
-        }}
-      >
-        {/* A bar of four parts is only true when all four shares are known. */}
-        {shares.every(({ share }) => finite(share)) ? (
+      <Box>
+        {shares.every(({ share }) => finite(share)) && (
           <Box
             data-testid="judgement-share"
             aria-hidden="true"
-            sx={{
-              display: "flex",
-              flex: "none",
-              height: 6,
-              // 12px above the first row or the compare header.
-              m: "0 0 12px",
-              borderRadius: "3px",
-              overflow: "hidden",
-              backgroundColor: REWIND_COLORS.inset,
-            }}
+            sx={{ display: "flex", height: 6, gap: "2px", m: "4px 0 14px" }}
           >
-            {shares.map(({ key, share, color }) => (
-              <Box key={key} sx={{ flex: `0 0 ${(share ?? 0) * 100}%`, backgroundColor: color }} />
-            ))}
+            {shares.map(({ label, share, color }) =>
+              finite(share) && share > 0 ? (
+                <Box
+                  key={label}
+                  style={{ flex: share * 100, backgroundColor: color }}
+                  sx={{ minWidth: 3, borderRadius: "2px" }}
+                />
+              ) : null,
+            )}
           </Box>
-        ) : null}
+        )}
         {/* Without a comparison the columns are self-evident; with one, they need their names. */}
         {comparing && (
           <Box
             aria-hidden="true"
-            sx={{ display: "grid", flex: "none", gridTemplateColumns: columns, alignItems: "baseline", mb: "2px" }}
+            sx={{ display: "grid", gridTemplateColumns: columns, alignItems: "baseline", mb: "2px" }}
           >
             <span />
             <Box sx={columnNameStyle}>Saved</Box>
@@ -220,96 +183,89 @@ export function FullMapJudgements({
             </Box>
           </Box>
         )}
-        {rows.map((row, index) => {
+        {rows.map((row) => {
           const judgement = row.share !== undefined;
+          const empty = row.count === 0 && (!comparing || !judgement || row.saved === 0);
           const region = (
             <Box
               component="section"
-              key={row.name}
+              key={row.label}
               aria-label={
                 comparing && judgement
-                  ? `${row.name}: saved ${row.saved ?? "unavailable"}, Hindsight ${row.count}`
-                  : `${row.name}: ${row.count}`
+                  ? `${row.label}: saved ${row.saved ?? "unavailable"}, Hindsight ${row.count}`
+                  : `${row.label}: ${row.count}`
               }
+              data-zero={empty || undefined}
               {...(row.tooltip ? { tabIndex: 0 } : {})}
               sx={{
-                // An equal share of the column with the content centred; no padding, the height is the share.
-                flex: "1 1 0",
-                minHeight: ROW_MIN_HEIGHT,
-                maxHeight: ROW_MAX_HEIGHT,
-                display: "flex",
-                alignItems: "center",
-                boxShadow: index === rows.length - 1 ? "none" : HAIRLINE_BELOW,
-                // Inside the scrolling list an outer outline would be cut off.
+                display: "grid",
+                gridTemplateColumns: columns,
+                alignItems: "baseline",
+                "&[data-zero]": { opacity: 0.55 },
+                "& > span": { py: "10px", borderBottom: "1px solid " + REWIND_COLORS.hairlineSoft },
                 "&:focus-visible": { ...REWIND_FOCUS_RING, outlineOffset: -2 },
               }}
             >
-              <Box sx={{ flex: 1, minWidth: 0, display: "grid", gridTemplateColumns: columns, alignItems: "baseline" }}>
-                <Box
-                  component="span"
-                  sx={{
-                    display: "flex",
-                    alignItems: "baseline",
-                    columnGap: "10px",
-                    minWidth: 0,
-                    // A row with no saved count lets its name run under that column.
-                    gridColumn: comparing && !judgement ? "span 2" : undefined,
-                  }}
-                >
-                  <Box
-                    component="span"
-                    data-testid="result-row-label"
-                    sx={{
-                      flexShrink: 0,
-                      color: row.color,
-                      fontSize: judgement ? 15 : 14,
-                      fontWeight: 600,
-                    }}
-                  >
-                    {row.label}
-                  </Box>
-                </Box>
-                {comparing && judgement && (
-                  <Box
-                    component="span"
-                    title={row.savedTitle}
-                    // A saved count that is Hindsight's is quiet; the ones that differ stand out.
-                    {...(row.saved !== undefined && row.saved !== row.count ? { "data-differs": "true" } : {})}
-                    sx={
-                      row.saved !== undefined && row.saved !== row.count
-                        ? { ...countStyle, color: REWIND_COLORS.white, fontWeight: 600 }
-                        : { ...countStyle, color: REWIND_COLORS.textTertiary, fontWeight: 400 }
-                    }
-                  >
-                    {row.saved ?? "—"}
-                  </Box>
-                )}
-                <Box
-                  component="span"
-                  data-testid="result-row-count"
-                  ref={row.tooltip ? (cell: HTMLElement | null) => void (countCells.current[row.name] = cell) : undefined}
-                  sx={countStyle}
-                >
-                  {row.count}
-                </Box>
-                {judgement ? (
-                  <Box component="span" data-testid="result-row-percentage" sx={shareStyle}>
-                    {formatPercent(row.share ?? null)}
-                  </Box>
-                ) : null}
+              <Box
+                component="span"
+                data-testid="result-row-label"
+                sx={{
+                  minWidth: 0,
+                  gridColumn: comparing && !judgement ? "span 2" : undefined,
+                  color: row.color,
+                  fontSize: judgement ? 19 : 17,
+                  fontWeight: 600,
+                  lineHeight: 1.3,
+                }}
+              >
+                {row.label}
               </Box>
+              {comparing && judgement && (
+                <Box
+                  component="span"
+                  title={row.savedTitle}
+                  // A saved count that is Hindsight's is quiet; the ones that differ stand out.
+                  {...(row.saved !== undefined && row.saved !== row.count ? { "data-differs": "true" } : {})}
+                  sx={
+                    row.saved !== undefined && row.saved !== row.count
+                      ? { ...comparisonCountStyle, color: REWIND_COLORS.white, fontWeight: 600 }
+                      : { ...comparisonCountStyle, color: REWIND_COLORS.textTertiary, fontWeight: 400 }
+                  }
+                >
+                  {row.saved ?? "—"}
+                </Box>
+              )}
+              <Box
+                component="span"
+                data-testid="result-row-count"
+                ref={
+                  row.tooltip ? (cell: HTMLElement | null) => void (countCells.current[row.label] = cell) : undefined
+                }
+                sx={comparing ? comparisonCountStyle : countStyle}
+              >
+                {row.count}
+              </Box>
+              {judgement ? (
+                <Box component="span" data-testid="result-row-percentage" sx={shareStyle}>
+                  {formatPercent(row.share ?? null)}
+                </Box>
+              ) : (
+                <Box component="span" aria-hidden="true" sx={shareStyle}>
+                  &nbsp;
+                </Box>
+              )}
             </Box>
           );
           return row.tooltip ? (
             <Tooltip
-              key={row.name}
+              key={row.label}
               arrow
               describeChild
               // The whole row is the target; the card sits under the count (Rewind's, beside the saved one).
               placement="bottom"
               slotProps={{
                 ...fullMapHoverCardSlotProps,
-                popper: { anchorEl: () => countCells.current[row.name] as HTMLElement },
+                popper: { anchorEl: () => countCells.current[row.label] as HTMLElement },
               }}
               title={row.tooltip}
             >

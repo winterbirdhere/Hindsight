@@ -1,40 +1,36 @@
 import { Close } from "@mui/icons-material";
 import { Box, ButtonBase, Dialog } from "@mui/material";
 import type { ReplayAnalysisRuleset } from "@osujs/core";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { FullMapAnalysisViewModel } from "../../services/analysis/full-map-analysis-view-model";
 import type { ReplaySimulationValidation } from "../../services/common/game/GameSimulator";
-import { ReplayModIcons } from "./ReplayModIcons";
+import type { LibraryComboScore } from "../../../../../shared/library-query";
+import { comboNumberSx } from "../../styles/combo-tier";
+import { RewindLogo } from "../logo/RewindLogo";
+import { useFullMapScale } from "./full-map-scale";
+import { FullMapHero } from "./FullMapHero";
 import { FullMapAimPanel } from "./FullMapAimPanel";
+import { FullMapBackdrop } from "./FullMapBackdrop";
 import { FullMapErrorCauses } from "./FullMapErrorCauses";
-import { FullMapPerformanceSummary } from "./FullMapPerformanceSummary";
 import type { FullMapPerformance } from "../../services/analysis/performance/PerformanceTimelineService";
 import {
   AverageUrOverTimeChart,
   TimingOverTimeChart,
   type FullMapChartCompanion,
 } from "./FullMapAnalysisCharts";
-import { FullMapJudgements, canCompareSavedScore } from "./FullMapJudgements";
+import { FullMapJudgements } from "./FullMapJudgements";
 import { FullMapTimingDistribution } from "./FullMapTimingDistribution";
 import type { FullMapErrorCauses as ErrorCauses } from "./full-map-error-causes";
 import {
   finite,
-  formatDifficulty,
-  formatDuration,
-  formatMetric,
   formatSignedOffset,
   lastIndexAtOrBefore,
   nearestIndexByTime,
 } from "./full-map-format";
 import {
   FullMapSegmented,
-  NARROW_RESULT_ROW,
-  fullMapBig,
-  fullMapLabel,
+  fullMapPanelHead,
   fullMapSectionLabel,
-  fullMapStat,
-  fullMapUnit,
-  fullMapValue,
   inSmallWindow,
 } from "./full-map-styles";
 import { REWIND_COLORS, REWIND_FOCUS_RING, REWIND_FONTS } from "../../styles/tokens";
@@ -43,8 +39,11 @@ import { preventPointerFocus } from "../../utils/focus";
 
 export interface FullMapAnalysisDialogProps {
   open: boolean;
+  backgroundUrl?: string;
+  backgroundDim?: number;
   viewModel: FullMapAnalysisViewModel;
   replayValidation?: ReplaySimulationValidation;
+  comboEvidence?: LibraryComboScore;
   performance?: FullMapPerformance;
   /** How many errors had an Aim, Tapping or Notelock cause; without it the panel says the analysis is unavailable. */
   errorCauses?: ErrorCauses;
@@ -60,7 +59,7 @@ const RULESET_OPTIONS = [
   { value: "lazer", label: "Lazer" },
 ] as const;
 
-/** The one graph over the map: the unstable rate of the last 50 hits, or each hit's error. */
+/** The time series shows the unstable rate of the last 50 hits or each hit's error. */
 const GRAPH_OPTIONS = [
   { value: "unstableRate", label: "Unstable rate · 50 hits" },
   { value: "hitError", label: "Hit error" },
@@ -69,50 +68,45 @@ type Graph = typeof GRAPH_OPTIONS[number]["value"];
 
 const NO_ERROR_CAUSES: ErrorCauses = { status: "unavailable", reason: "unavailable" };
 
-const HAIRLINE_BELOW = `inset 0 -1px 0 ${REWIND_COLORS.hairlineSoft}`;
-const HAIRLINE_ABOVE = `inset 0 1px 0 ${REWIND_COLORS.hairlineSoft}`;
+const PANEL_RULE = "1px solid rgba(255,255,255,0.09)";
 
-/** One figure of the result row: its value, and its name in caps beneath. */
-function ResultStat({
-  label,
-  labelTitle,
-  name,
-  children,
-}: {
-  label: string;
-  labelTitle?: string;
-  /** Names the whole stat, for the one whose value alone does not say what it is. */
-  name?: string;
+/** Mount inside the dialog portal so each open observes the current scroll viewport. */
+function FullMapPage({ backgroundUrl, backgroundDim, children }: {
+  backgroundUrl?: string;
+  backgroundDim?: number;
   children: ReactNode;
 }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const scale = useFullMapScale(viewport);
   return (
-    <Box aria-label={name} sx={fullMapStat}>
-      {children}
-      <Box component="span" title={labelTitle} sx={fullMapLabel}>
-        {label}
+    <>
+      <FullMapBackdrop url={backgroundUrl} scale={scale} dim={backgroundDim} />
+      <Box ref={viewport} sx={{ position: "absolute", inset: 0, zIndex: 1, overflowY: "auto", ...thinScrollbar }}>
+        <Box
+          style={{ zoom: scale } as CSSProperties}
+          sx={{
+            position: "relative",
+            height: "100%",
+            display: "grid",
+            gridTemplateColumns: "minmax(0, 1fr)",
+            gridTemplateRows: "min-content minmax(min-content, 1.82fr) minmax(240px, 1fr)",
+            ...inSmallWindow({ height: "auto", minHeight: "100%", gridTemplateRows: "auto auto 320px" }),
+          }}
+        >
+          {children}
+        </Box>
       </Box>
-    </Box>
-  );
-}
-
-function FooterFact({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <span>
-      {label}{" "}
-      <Box
-        component="strong"
-        sx={{ ml: "2px", color: REWIND_COLORS.textPrimary, fontWeight: 500, fontVariantNumeric: "tabular-nums" }}
-      >
-        {value}
-      </Box>
-    </span>
+    </>
   );
 }
 
 export function FullMapAnalysisDialog({
   open,
+  backgroundUrl,
+  backgroundDim,
   viewModel,
   replayValidation,
+  comboEvidence,
   performance,
   errorCauses = NO_ERROR_CAUSES,
   canSwitchRuleset,
@@ -121,41 +115,12 @@ export function FullMapAnalysisDialog({
   onClose,
 }: FullMapAnalysisDialogProps) {
   const [graph, setGraph] = useState<Graph>("unstableRate");
-  const { summary, footer, hitWindows, context } = viewModel;
-  // The saved max combo is set beside Hindsight's when the saved score is shown beside it and the two combos differ.
-  const savedMaxCombo = replayValidation?.expectedMaxCombo;
-  const comparing =
-    canCompareSavedScore(viewModel, replayValidation) &&
-    typeof savedMaxCombo === "number" &&
-    Number.isFinite(savedMaxCombo) &&
-    savedMaxCombo !== summary.maxComboObtained;
+  const { summary, footer, hitWindows } = viewModel;
   // Named only when the page shows the ruleset the replay was not played in.
   const reconstructionLabel =
     summary.ruleset === viewModel.sourceRuleset
       ? undefined
       : `${summary.ruleset === "stable" ? "Stable" : "Lazer"} reconstruction`;
-  const meanOffset = summary.timing.meanOffsetMs;
-  // A mean that rounds to 0.0 is on neither side.
-  const meanOffsetSide = !finite(meanOffset) || Math.abs(meanOffset) < 0.05 ? null : meanOffset > 0 ? "late" : "early";
-  const meanOffsetValue = !finite(meanOffset)
-    ? "—"
-    : meanOffsetSide
-    ? `${meanOffset > 0 ? "+" : ""}${meanOffset.toFixed(1)}`
-    : "0.0";
-  const meanOffsetUnit = !finite(meanOffset) ? undefined : meanOffsetSide ? `ms ${meanOffsetSide}` : "ms";
-  const accuracy = finite(summary.accuracy) ? (summary.accuracy * 100).toFixed(2) : undefined;
-  const failed = viewModel.completionStatus === "failed";
-  const grade = viewModel.grade ?? "—";
-  // Failed grades need a readable foreground on the neutral dark surface.
-  const gradeColor = grade === "F" ? "#c5cad3" : viewModel.rankColor ?? REWIND_COLORS.textTertiary;
-  const maxCombo = finite(summary.maxComboObtained) ? summary.maxComboObtained : "—";
-  const mapMaxCombo = finite(summary.mapMaxCombo) ? summary.mapMaxCombo : undefined;
-  // The artist and its dash are set quieter than the title, so the name is kept in two parts.
-  const titleLabel = [context?.title, context?.difficulty ? `[${context.difficulty}]` : undefined]
-    .filter(Boolean)
-    .join(" ");
-  const artistLabel = context?.artist ? `${context.artist}${context.title ? " - " : " "}` : "";
-  const mapLabel = `${artistLabel}${titleLabel}`.trim();
   // The page opens on the unstable rate, and each ruleset starts there again.
   useEffect(() => {
     if (open) setGraph("unstableRate");
@@ -203,15 +168,10 @@ export function FullMapAnalysisDialog({
       aria-labelledby="full-map-analysis-title"
       PaperProps={{
         sx: {
-          // One fixed page: the head, the result, the panels in the room left, and the foot. The one column is never
-          // wider than the page, so a row with too much in it cannot push the close control off the edge.
-          display: "grid",
-          gridTemplateColumns: "minmax(0, 1fr)",
-          gridTemplateRows: "auto auto minmax(0, 1fr) auto",
-          boxSizing: "border-box",
-          p: "0 28px",
+          ...comboNumberSx,
+          position: "relative",
           overflow: "hidden",
-          backgroundColor: REWIND_COLORS.surface,
+          backgroundColor: "#0c0d10",
           backgroundImage: "none",
           color: REWIND_COLORS.textPrimary,
           fontFamily: REWIND_FONTS.ui,
@@ -219,204 +179,95 @@ export function FullMapAnalysisDialog({
           lineHeight: 1.4,
           "& button:focus-visible, & svg[tabindex]:focus-visible": REWIND_FOCUS_RING,
           "& ::selection": { backgroundColor: REWIND_COLORS.controlActive, color: REWIND_COLORS.white },
-          ...thinScrollbar,
-          // Too small for one page: the panels' row is as tall as what is in it, at least, and the page scrolls.
-          ...inSmallWindow({ gridTemplateRows: "auto auto minmax(min-content, 1fr) auto", overflowY: "auto" }),
         },
       }}
     >
-      <Box
-        component="header"
-        sx={{ display: "flex", alignItems: "center", gap: "14px", height: 56, minWidth: 0, boxShadow: HAIRLINE_BELOW }}
-      >
+      <FullMapPage backgroundUrl={backgroundUrl} backgroundDim={backgroundDim}>
         <Box
-          id="full-map-analysis-title"
-          component="h1"
-          sx={{ m: 0, fontSize: 15.5, fontWeight: 600, whiteSpace: "nowrap" }}
-        >
-          Full-map analysis
-        </Box>
-        {mapLabel ? (
-          <Box
-            title={mapLabel}
-            sx={{
-              minWidth: 0,
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              fontSize: 15.5,
-              fontWeight: 500,
-            }}
-          >
-            {artistLabel ? (
-              <Box component="span" sx={{ color: REWIND_COLORS.textSecondary, fontWeight: 400 }}>
-                {artistLabel}
-              </Box>
-            ) : null}
-            {titleLabel}
-          </Box>
-        ) : null}
-        {context?.player ? (
-          <Box component="span" sx={{ color: REWIND_COLORS.textBright, whiteSpace: "nowrap" }}>
-            {context.player}
-          </Box>
-        ) : null}
-        <ReplayModIcons mods={viewModel.mods} />
-        <Box sx={{ flex: 1 }} />
-        {reconstructionLabel ? (
-          <Box component="span" sx={{ color: REWIND_COLORS.textTertiary, fontSize: 12, whiteSpace: "nowrap" }}>
-            {reconstructionLabel}
-          </Box>
-        ) : null}
-        <FullMapSegmented
-          label="Analysis ruleset"
-          value={summary.ruleset}
-          options={RULESET_OPTIONS.map((option) => ({
-            ...option,
-            disabled: !canSwitchRuleset && option.value !== summary.ruleset,
-          }))}
-          onChange={onSwitchRuleset}
-        />
-        <ButtonBase
-          aria-label="Close full-map analysis"
-          onClick={onClose}
-          onMouseDown={preventPointerFocus}
+          component="header"
           sx={{
-            flexShrink: 0,
-            width: 28,
-            height: 28,
-            borderRadius: "6px",
-            color: REWIND_COLORS.textBright,
-            "&:hover": { color: REWIND_COLORS.white, backgroundColor: "rgba(255,255,255,0.08)" },
+            position: "relative",
+            isolation: "isolate",
+            p: "0 32px 30px",
+            minWidth: 0,
+            "&::before": {
+              content: '""',
+              position: "absolute",
+              inset: 0,
+              zIndex: -1,
+              pointerEvents: "none",
+              background: "linear-gradient(90deg, rgba(12,13,16,0.86) 0%, rgba(12,13,16,0.42) 44%, rgba(12,13,16,0.5) 58%, rgba(12,13,16,0.84) 72%, rgba(12,13,16,0.9) 100%)",
+              WebkitMaskImage: "linear-gradient(to bottom, #000 55%, transparent)",
+              maskImage: "linear-gradient(to bottom, #000 55%, transparent)",
+            },
           }}
         >
-          <Close sx={{ fontSize: 16 }} />
-        </ButtonBase>
-      </Box>
-
-      <Box
-        component="section"
-        aria-label="Result"
-        sx={{
-          display: "flex",
-          alignItems: "baseline",
-          gap: "52px",
-          p: "26px 0 20px",
-          boxShadow: HAIRLINE_BELOW,
-          // No overflow: hidden as in the mock: it would clip the star rating without a word.
-          [NARROW_RESULT_ROW]: { gap: "32px" },
-          ...inSmallWindow({ flexWrap: "wrap", rowGap: "20px" }),
-        }}
-      >
-        <ResultStat name={`Rank ${grade}${failed ? ", failed replay" : ""}`} label={failed ? "RANK · FAILED" : "RANK"}>
-          <Box sx={{ ...fullMapBig, fontWeight: 600, letterSpacing: "-0.02em", color: gradeColor }}>{grade}</Box>
-        </ResultStat>
-        <ResultStat label="ACCURACY">
-          <Box aria-label={`Accuracy ${accuracy === undefined ? "—" : `${accuracy}%`}`} sx={fullMapBig}>
-            {accuracy === undefined ? (
-              "—"
-            ) : (
-              <>
-                {accuracy}
-                <Box component="span" sx={{ ...fullMapUnit, fontSize: 15 }}>
-                  %
-                </Box>
-              </>
-            )}
-          </Box>
-        </ResultStat>
-        <FullMapPerformanceSummary metric="pp" performance={performance} failed={failed} />
-        <FullMapPerformanceSummary metric="sr" performance={performance} />
-        <ResultStat
-          label="MAX COMBO"
-          labelTitle={mapMaxCombo === undefined ? undefined : `Map maximum: ${mapMaxCombo}`}
-        >
-          {comparing ? (
-            <Box
-              component="section"
-              aria-label={`Max combo: saved ${savedMaxCombo ?? "unavailable"}, Hindsight ${
-                summary.maxComboObtained ?? "unavailable"
-              }`}
-              sx={fullMapValue}
-            >
-              <Box component="span" sx={{ ...fullMapUnit, marginLeft: 0 }}>
-                {"Saved "}
-              </Box>
-              {savedMaxCombo ?? "—"}
-              <Box component="span" sx={{ ...fullMapUnit, marginLeft: 0 }}>
-                {" · Hindsight "}
-              </Box>
-              {maxCombo}
+          <Box sx={{ display: "flex", height: 56, alignItems: "center", gap: "16px" }}>
+            <Box aria-hidden="true" sx={{ flex: "none", "& svg": { filter: "drop-shadow(0 3px 8px rgba(0,0,0,0.5)) !important" } }}>
+              <RewindLogo variant="static" size={26} />
             </Box>
-          ) : (
             <Box
-              aria-label={`Max combo ${maxCombo}${mapMaxCombo === undefined ? "" : ` / ${mapMaxCombo}`}`}
-              sx={fullMapValue}
+              id="full-map-analysis-title"
+              component="h1"
+              sx={{ m: 0, fontSize: 17, fontWeight: 600, lineHeight: 1, letterSpacing: "-0.005em", whiteSpace: "nowrap" }}
             >
-              {maxCombo}
-              {mapMaxCombo === undefined ? null : (
-                <Box component="span" sx={fullMapUnit}>
-                  / {mapMaxCombo}
-                </Box>
-              )}
+              Full-map analysis
             </Box>
-          )}
-        </ResultStat>
-        <ResultStat label="UR">
-          <Box aria-label={`Overall UR ${formatMetric(summary.timing.unstableRate)}`} sx={fullMapValue}>
-            {formatMetric(summary.timing.unstableRate)}
-          </Box>
-        </ResultStat>
-        <ResultStat label="MEAN OFFSET">
-          <Box
-            aria-label={`Mean offset ${meanOffsetValue}${meanOffsetUnit ? ` ${meanOffsetUnit}` : ""}`}
-            sx={fullMapValue}
-          >
-            {meanOffsetValue}
-            {meanOffsetUnit ? (
-              <Box component="span" sx={fullMapUnit}>
-                {meanOffsetUnit}
+            <Box sx={{ flex: 1 }} />
+            {reconstructionLabel ? (
+              <Box component="span" sx={{ color: REWIND_COLORS.textTertiary, fontSize: 12, whiteSpace: "nowrap" }}>
+                {reconstructionLabel}
               </Box>
             ) : null}
+            <FullMapSegmented
+              label="Analysis ruleset"
+              value={summary.ruleset}
+              options={RULESET_OPTIONS.map((option) => ({
+                ...option,
+                disabled: !canSwitchRuleset && option.value !== summary.ruleset,
+              }))}
+              onChange={onSwitchRuleset}
+            />
+            <ButtonBase
+              aria-label="Close full-map analysis"
+              onClick={onClose}
+              onMouseDown={preventPointerFocus}
+              sx={{
+                flexShrink: 0,
+                width: 28,
+                height: 28,
+                borderRadius: "6px",
+                color: REWIND_COLORS.textBright,
+                "&:hover": { color: REWIND_COLORS.white, backgroundColor: "rgba(255,255,255,0.08)" },
+              }}
+            >
+              <Close sx={{ fontSize: 16 }} />
+            </ButtonBase>
           </Box>
-        </ResultStat>
-      </Box>
 
-      {/* Two rows, as in the mock: the band of panels above, and the one graph over the map below. */}
-      <Box
-        sx={{
-          display: "grid",
-          gridTemplateRows: "minmax(200px, 52%) minmax(0, 1fr)",
-          gap: "20px",
-          minHeight: 0,
-          p: "18px 0 14px",
-          // Stacked, each row is as tall as what is in it and the page scrolls.
-          ...inSmallWindow({ gridTemplateRows: "auto auto" }),
-        }}
-      >
+          <FullMapHero
+            viewModel={viewModel}
+            replayValidation={replayValidation}
+            comboEvidence={comboEvidence}
+            performance={performance}
+          />
+        </Box>
         <Box
+          component="main"
           sx={{
             display: "grid",
-            // The aim square is as wide as the band is tall, so the first column takes its width from the plot.
-            // Judgements is a fixed width: its rows need no more, and the room goes to Timing and Error causes.
-            gridTemplateColumns: "auto minmax(0, 1fr) 340px minmax(240px, 0.62fr)",
-            gap: "36px",
             minWidth: 0,
             minHeight: 0,
-            // The aim panel sizes its plot in this band's height units.
-            containerType: "size",
-            [NARROW_RESULT_ROW]: { gap: "24px", gridTemplateColumns: "auto minmax(0, 1fr) 300px minmax(0, 0.6fr)" },
-            // The band's panels stack when the window is small, and the band is as tall as they are.
-            ...inSmallWindow({ gridTemplateColumns: "minmax(0, 1fr)", gap: "20px", containerType: "normal" }),
+            gridTemplateColumns: "400px minmax(340px, 0.7fr) minmax(0, 1fr)",
+            borderTop: PANEL_RULE,
+            "& > *": { p: "20px 32px 18px" },
+            "& > * + *": { borderLeft: PANEL_RULE },
+            ...inSmallWindow({
+              gridTemplateColumns: "minmax(0, 1fr)",
+              "& > * + *": { borderLeft: 0, borderTop: PANEL_RULE },
+            }),
           }}
         >
-          <FullMapAimPanel aim={viewModel.aim} />
-          <FullMapTimingDistribution
-            timing={summary.timing}
-            hitWindows={hitWindows}
-            rulesetLabel={summary.ruleset === "stable" ? "Stable" : "Lazer"}
-            od={footer.od}
-          />
           <FullMapJudgements
             viewModel={viewModel}
             replayValidation={replayValidation}
@@ -426,24 +277,46 @@ export function FullMapAnalysisDialog({
             causes={errorCauses}
             sourceRulesetLabel={viewModel.sourceRuleset === "stable" ? "Stable" : "Lazer"}
           />
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: "auto minmax(0, 1fr)",
+              columnGap: "36px",
+              // This cell stretches to the row set by the two tables. Containing the whole band
+              // would discard their intrinsic height and let them overlap the graph.
+              containerType: "size",
+              minWidth: 0,
+              backgroundColor: "transparent",
+              boxShadow: "none",
+              borderRadius: "0px",
+              ...inSmallWindow({ gridTemplateColumns: "minmax(0, 1fr)", rowGap: "24px", containerType: "normal" }),
+            }}
+          >
+            <FullMapAimPanel aim={viewModel.aim} />
+            <FullMapTimingDistribution
+              timing={summary.timing}
+              hitWindows={hitWindows}
+              rulesetLabel={summary.ruleset === "stable" ? "Stable" : "Lazer"}
+              od={footer.od}
+            />
+          </Box>
         </Box>
         <Box
           component="section"
-          aria-label="Over the map"
+          aria-label="Over time"
           sx={{
-            display: "grid",
-            // Its head, then the graph in the room left.
-            gridTemplateRows: "auto minmax(0, 1fr)",
-            gap: "8px",
+            display: "flex",
+            flexDirection: "column",
             minWidth: 0,
             minHeight: 0,
-            // Stacked, a row is as tall as what is in it, so the graph needs a height of its own.
-            ...inSmallWindow({ minHeight: 300 }),
+            p: "16px 32px 12px",
+            borderTop: PANEL_RULE,
+            backgroundColor: "rgba(8,9,11,0.22)",
           }}
         >
-          <Box sx={{ display: "flex", alignItems: "center", gap: "14px", minWidth: 0 }}>
+          <Box sx={{ ...fullMapPanelHead, justifyContent: "initial", mb: "4px", minWidth: 0 }}>
             <Box component="h2" sx={{ ...fullMapSectionLabel, m: 0, whiteSpace: "nowrap" }}>
-              OVER THE MAP
+              Over time
             </Box>
             <FullMapSegmented label="Graph" value={graph} options={GRAPH_OPTIONS} onChange={setGraph} />
             <Box sx={{ flex: 1 }} />
@@ -456,7 +329,7 @@ export function FullMapAnalysisDialog({
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
                   color: REWIND_COLORS.textTertiary,
-                  fontSize: 12,
+                  fontSize: 12.5,
                 }}
               >
                 Click the graph to open the replay there
@@ -468,6 +341,7 @@ export function FullMapAnalysisDialog({
               position: "relative",
               minWidth: 0,
               minHeight: 0,
+              flex: 1,
               // The graph is as large as its box, whatever height the box is given.
               "& > svg": { position: "absolute", inset: 0, width: "100%", height: "100%" },
             }}
@@ -499,37 +373,7 @@ export function FullMapAnalysisDialog({
             )}
           </Box>
         </Box>
-      </Box>
-      <Box
-        component="footer"
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          gap: "22px",
-          height: 40,
-          minWidth: 0,
-          overflow: "hidden",
-          boxShadow: HAIRLINE_ABOVE,
-          color: REWIND_COLORS.textTertiary,
-          fontSize: 12,
-          whiteSpace: "nowrap",
-        }}
-      >
-        <FooterFact label="Length" value={formatDuration(footer.durationMs)} />
-        <FooterFact label="Circles" value={footer.hitCircleCount ?? "—"} />
-        <FooterFact label="Sliders" value={footer.sliderCount ?? "—"} />
-        <FooterFact label="BPM" value={finite(footer.bpm) ? Math.round(footer.bpm) : "—"} />
-        <FooterFact label="CS" value={formatDifficulty(footer.cs)} />
-        <FooterFact label="AR" value={formatDifficulty(footer.ar)} />
-        <FooterFact label="OD" value={formatDifficulty(footer.od)} />
-        <FooterFact label="HP" value={formatDifficulty(footer.hp)} />
-        <Box sx={{ flex: 1 }} />
-        {summary.timing.available ? (
-          <span>
-            {summary.timing.sampleCount} timed {summary.timing.sampleCount === 1 ? "hit" : "hits"}
-          </span>
-        ) : null}
-      </Box>
+      </FullMapPage>
     </Dialog>
   );
 }

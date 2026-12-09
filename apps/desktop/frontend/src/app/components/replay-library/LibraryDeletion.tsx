@@ -1,8 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent } from "react";
 import type { LibraryDeletionResult } from "../../../../../shared/library-deletion";
-import type { LibraryStatus } from "../../../../../shared/replay-library";
 import { LibraryButton, LibraryDialog } from "./library-view-controls";
-import { SOURCE_LABELS, type LibraryDeletionOperation, type LibraryDeletionPendingView, type LibraryDeletionUiAction } from "./library-view-types";
+import type { LibraryDeletionOperation, LibraryDeletionPendingView, LibraryDeletionUiAction } from "./library-view-types";
 
 type Action = (action: LibraryDeletionUiAction, anchor?: HTMLElement) => void;
 const unresolved = (result?: LibraryDeletionResult) => result && ["partial", "committing", "recovery-required", "cleanup-required"].includes(result.state);
@@ -61,8 +60,21 @@ export function LibraryDeletionNotice({ operation, pending, onAction }: {
   </section>;
 }
 
+const nativeHoldMessage = "Hindsight can’t remove scores from this osu!lazer installation.";
+
+function blockedMessage(operation: LibraryDeletionOperation): string {
+  if (nativeWriteHeld(operation)) return nativeHoldMessage;
+  const reasons = [operation.error, ...(operation.result?.blockers ?? [])];
+  if (reasons.includes("Local native score deletion: unsupported-schema"))
+    return "This version of Hindsight can’t remove scores from this osu!lazer database.";
+  if (reasons.some(reason => reason?.startsWith("Local native score deletion: source-busy")))
+    return "The osu!lazer database is busy. Try again when it’s free.";
+  if (reasons.includes("A retained source is not configured; its associated local scores cannot be checked"))
+    return "Open Sources to set up the missing location, then try again.";
+  return "Hindsight couldn’t verify which local items to remove.";
+}
+
 function outcomeText(operation: LibraryDeletionOperation, expired: boolean): string {
-  const held = nativeWriteHeld(operation);
   if (operation.phase === "preview") return "Checking local copies…";
   if (operation.phase === "continue-preview") return "Checking remaining copies…";
   if (operation.phase === "commit") return "Deleting…";
@@ -70,56 +82,45 @@ function outcomeText(operation: LibraryDeletionOperation, expired: boolean): str
   if (operation.phase === "cancel") return "Cancelling preview…";
   if (operation.phase === "status" || operation.phase === "recover") return "Checking deletion status…";
   if (operation.uncertain) return operation.result?.state === "cleanup-required" ?
-    (operation.result.sourceDeletionComplete ? "Replay deleted. Cleanup is not yet confirmed." : "Deletion and cleanup are not yet confirmed.") :
-    "Deletion isn't confirmed. Some items may already be removed.";
+    (operation.result.sourceDeletionComplete ? "The selected items were removed. Cleanup is still unconfirmed." : "Deletion and cleanup are still unconfirmed. Check status before continuing.") :
+    "Some items may already be gone. Check status to find out what was removed.";
   if (expired) return operation.result?.continuation ? "Confirmation expired. Review the remaining items again." : "Confirmation expired. Review again to continue.";
-  if (!held && operation.result?.state === "partial" && operation.result.continuation && operation.result.token)
-    return "Delete the remaining local items?";
   switch (operation.result?.state) {
-    case "preview": return held ? "Deletion isn't available right now." : "Delete this replay?";
-    case "blocked": return "Deletion isn't available right now.";
-    case "expired": return held ? "Deletion isn't available right now." : "Confirmation expired. Review again to continue.";
+    case "preview": return nativeWriteHeld(operation) || operation.error || operation.result.blockers.length ? blockedMessage(operation) :
+      operation.result.token ? "" : "Review again to prepare this deletion.";
+    case "blocked": return blockedMessage(operation);
+    case "expired": return nativeWriteHeld(operation) ? nativeHoldMessage : "Confirmation expired. Review again to continue.";
     case "cancelled": return "Deletion cancelled.";
     case "committing": return "Deletion started. Check its status before continuing.";
     case "partial": return "Deletion is incomplete.";
     case "recovery-required": return "Check the deletion status before continuing.";
-    case "cleanup-required": return operation.result.sourceDeletionComplete ? "Replay deleted. Temporary files need cleanup." : "Deletion is incomplete. Temporary files need cleanup.";
+    case "cleanup-required": return operation.result.sourceDeletionComplete ? "The selected items were removed. Temporary files still need cleanup." : "Deletion is incomplete. Temporary files still need cleanup.";
     case "complete": return "Deletion complete.";
-    default: return "Couldn't check this replay for deletion.";
+    default: return nativeWriteHeld(operation) ? nativeHoldMessage : "Hindsight couldn’t check this replay for deletion.";
   }
 }
 type DeletionTarget = LibraryDeletionResult["targets"][number];
 
-function plannedChange(action: DeletionTarget["action"], count?: number): string {
-  if (action === "quarantine-replay") return `Delete ${count} local replay ${count === 1 ? "file" : "files"}`;
-  const scores = count === undefined ? "matching local scores" : `${count} local ${count === 1 ? "score" : "scores"}`;
-  return `Remove ${scores} from ${action === "remove-stable-scores" ? "scores.db" : "osu!lazer"}`;
-}
-
-function previewChanges(targets: DeletionTarget[]): string {
-  const changes: string[] = [];
+function affectedItems(targets: DeletionTarget[]): string {
+  const items: string[] = [];
   for (const action of ["remove-stable-scores", "mark-native-score-deleted", "quarantine-replay"] as const) {
     const group = targets.filter(target => target.action === action);
     if (!group.length) continue;
-    const count = action === "quarantine-replay" ? group.length :
-      group.every(target => target.count !== undefined) ? group.reduce((sum, target) => sum + (target.count ?? 0), 0) : undefined;
-    changes.push(plannedChange(action, count) + ".");
+    if (action === "quarantine-replay") {
+      items.push(`${group.length} replay ${group.length === 1 ? "file" : "files"}`);
+    } else {
+      const count = group.every(target => target.count !== undefined) ? group.reduce((sum, target) => sum + (target.count ?? 0), 0) : undefined;
+      const client = action === "remove-stable-scores" ? "osu!stable" : "osu!lazer";
+      items.push(`${count ?? "matching"} ${client} ${count === 1 ? "score" : "scores"}`);
+    }
   }
-  return changes.join(" ");
+  return new Intl.ListFormat("en").format(items);
 }
 
-function targetStatus(target: DeletionTarget, preview: boolean): string {
-  if (target.state === "committed") return target.action === "quarantine-replay" ? "Removed from this location" : "Local score records removed";
-  if (target.state === "unchanged") return "Unchanged";
-  if (target.state === "conflict") return "Conflict — check the details";
-  if (target.state === "committing") return "Outcome not confirmed";
-  if (!preview) return "Not attempted";
-  return target.action === "quarantine-replay" ? "Delete this replay file" : plannedChange(target.action, target.count);
-}
-
-export function LibraryDeletionDialog({ operation, sources, onAction }: {
-  operation: LibraryDeletionOperation; sources: LibraryStatus | null; onAction: Action;
+export function LibraryDeletionDialog({ operation, onAction }: {
+  operation: LibraryDeletionOperation; onAction: Action;
 }) {
+  const summaryId = useId();
   const body = useRef<HTMLDivElement>(null);
   const focusedAction = useRef<HTMLButtonElement | null>(null);
   const [now, setNow] = useState(Date.now);
@@ -157,59 +158,25 @@ export function LibraryDeletionDialog({ operation, sources, onAction }: {
   };
   const checkable = operation.uncertain || unresolved(result) || !result && Boolean(operation.intentId);
   const renewable = !held && !checkable && (!result || ["preview", "blocked", "expired", "cancelled"].includes(result.state));
-  const sourceNames = [...new Set(result?.targets.map(target => SOURCE_LABELS[target.sourceKind]))];
-  const remaining = result?.targets.filter(target => !continuation || target.state !== "committed") ?? [];
+  const status = ready ? "" : outcomeText(operation, expired);
+  const removed = !ready && result?.state === "partial" && !operation.phase && !operation.uncertain ?
+    affectedItems(result.targets.filter(target => target.state === "committed")) : "";
   const close = () => onAction({ type: "close" });
-  return <LibraryDialog title="Delete replay" onClose={close}>
+  return <LibraryDialog title="Delete replay" variant="confirmation" descriptionId={summaryId} onClose={close}>
     <div ref={body} className="lib-deletion-content" aria-busy={Boolean(operation.phase) || operation.identity?.state === "loading"}>
-      {operation.title && <p className="lib-deletion-name">{operation.title}</p>}
-      {operation.description && <p className="lib-note lib-deletion-name">{operation.description}</p>}
-      <p role="status" aria-live="polite">{outcomeText(operation, expired)}</p>
-      {held && <p className="lib-problem" role="alert">This build cannot safely delete local osu!lazer scores yet.</p>}
-      {!hasIdentity && result && <p className="lib-note">{operation.identity?.state === "loading" ? "Loading replay details…" :
-        `Replay details are unavailable.${renewable ? " Use Review again to retry." : !held && checkable ? " Check status to retry." : ""}`}</p>}
-      {sourceNames.length > 0 && <p className="lib-note">Sources: {sourceNames.join("; ")}</p>}
-      <p className="lib-note">{result?.state === "cleanup-required" ? "Cleanup removes temporary files only; it won't retry deletion. " :
-        confirmation && remaining.length > 0 ? `${previewChanges(remaining)} ${continuation ? "Completed deletions won't be repeated. " : ""}` : ""}
-        Online scores stay unchanged.</p>
-      {(operation.phase === "commit" || operation.phase === "cleanup") && <p className="lib-note">Closing this panel won't cancel the operation.</p>}
-      {operation.error && <div className="lib-problem" role="alert">
-        {operation.uncertain ? "Check status before continuing." : renewable ? "Use Review again to retry." : "Open Details for the error."}
-      </div>}
-      {Boolean(result?.targets.length || result?.blockers.length || operation.error || operation.identity?.error) && <details className="lib-deletion-name"><summary>Details</summary>
-      {operation.error && <div className="lib-problem"><pre>{operation.error}</pre></div>}
-      {operation.identity?.error && <div className="lib-problem"><p>Replay details</p><pre>{operation.identity.error}</pre></div>}
-      {Boolean(result?.blockers.length) && <ul>{result?.blockers.map((blocker, index) => <li key={index}>{blocker}</li>)}</ul>}
-      {result?.state === "cleanup-required" && <p className="lib-note">Finish cleanup removes only this operation's verified temporary and quarantined files.</p>}
-      {result && <ul className="lib-deletion-targets" aria-label="Local deletion targets">
-        {result.targets.map(target => {
-          const source = sources?.sources.find(entry => entry.sourceId === target.sourceId);
-          return <li key={target.id}>
-            <strong>{SOURCE_LABELS[target.sourceKind]}</strong>
-            <div>{target.label}{target.action === "quarantine-replay" || target.count === undefined ? "" : ` · ${target.count} ${target.count === 1 ? "record" : "records"}`}</div>
-            <div className="lib-deletion-path lib-mono">{target.path}</div>
-            <div className="lib-note">{continuation && target.state === "unchanged" ? "Remaining for deletion" :
-              `${continuation && target.state === "committed" ? "Already completed — " : ""}${targetStatus(target, result.state === "preview")}`}</div>
-            {source && !source.enabled && <div className="lib-note">Source is disabled.</div>}
-            {source && !source.directory && source.kind !== "imported" && <div className="lib-note">Source is not configured.</div>}
-            {source?.failureReason === "source-missing" && <div className="lib-note">Source is unavailable.</div>}
-            {source?.failureReason === "source-busy" && <div className="lib-note">Source is busy.</div>}
-            {source?.error && <details><summary>Source error</summary><p>{source.error}</p></details>}
-            {target.detail && <details><summary>Outcome details</summary><p>{target.detail}</p></details>}
-            {!!target.records?.length && <details><summary>Exact score records</summary>
-              <ul>{target.records.map(record => <li className="lib-deletion-path lib-mono" key={record.id}>{record.id} · {record.count} {record.count === 1 ? "record" : "records"}</li>)}</ul>
-            </details>}
-            {target.action === "mark-native-score-deleted" && <p className="lib-note">This removes the local score. Shared replay data may remain on disk under osu!lazer’s storage management.</p>}
-            {!!target.retainedFiles?.length && <details><summary>{target.retainedFiles.length} {target.retainedFiles.length === 1 ? "file kept" : "files kept"}</summary>
-              <ul>{target.retainedFiles.map(path => <li className="lib-deletion-path lib-mono" key={path}>{path}</li>)}</ul>
-            </details>}
-          </li>;
-        })}
-      </ul>}
-      </details>}
-      {result?.state === "partial" && <p className="lib-note">Other available replay locations remain usable.</p>}
+      <div id={summaryId} className="lib-deletion-summary">
+        <h2 className="lib-deletion-title lib-deletion-name">{operation.title || "Delete replay"}</h2>
+        {operation.description && <p className="lib-deletion-byline lib-note lib-deletion-name">{operation.description}</p>}
+        {status && <p className="lib-deletion-status" role="status" aria-live="polite">{status}</p>}
+        {held && status !== nativeHoldMessage && <p className="lib-note">{nativeHoldMessage}</p>}
+        {!hasIdentity && result && <p className="lib-note">{operation.identity?.state === "loading" ? "Loading replay details…" :
+          `Replay details are unavailable.${renewable ? " Use Review again to retry." : !held && checkable ? " Check status to retry." : ""}`}</p>}
+        {removed && <p className="lib-note">Already removed {removed}.</p>}
+        {result?.state === "cleanup-required" && !operation.uncertain && !operation.phase && <p className="lib-note">Finish cleanup removes temporary files only.</p>}
+        {(operation.phase === "commit" || operation.phase === "cleanup") && <p className="lib-note">Closing this dialog won't cancel the operation.</p>}
+      </div>
       <div className="lib-row lib-wrap lib-deletion-actions">
-        <LibraryButton {...actionFocus} onClick={close}>{confirmation && Boolean(result?.token) && !operation.phase && !operation.uncertain ? "Cancel" : "Close"}</LibraryButton>
+        <LibraryButton {...actionFocus} data-initial-focus onClick={close}>{confirmation && Boolean(result?.token) && !operation.phase && !operation.uncertain ? "Cancel" : "Close"}</LibraryButton>
         {checkable && !ready && <LibraryButton {...actionFocus} disabled={Boolean(operation.phase)} onClick={() => onAction({ type: "check" })}>Check status</LibraryButton>}
         {!held && result?.state === "partial" && !operation.uncertain && (!continuation || !result.token || expired) &&
           <LibraryButton {...actionFocus} disabled={Boolean(operation.phase)} onClick={() => onAction({ type: "review-remaining" })}>Review remaining</LibraryButton>}

@@ -1,5 +1,7 @@
 import { REWIND_COLORS as c, REWIND_FONTS as f } from "../../styles/tokens";
 import { LIBRARY_LIST_HEADER_HEIGHT, LIBRARY_LIST_ROW_HEIGHT } from "./library-list-layout";
+import { libraryFilterPanelSx } from "./library-filter-panel-style";
+import { comboNumberSx } from "../../styles/combo-tier";
 
 // Shared with matchMedia: fractional CSS viewports must use the same boundaries
 // as modal semantics, including when native innerWidth rounds to an integer.
@@ -11,6 +13,7 @@ export const LIBRARY_MEDIA = {
 
 /** v34 dimensions, library-only grade palette and existing app tokens. */
 export const libraryViewSx = {
+  ...comboNumberSx,
   height: "100%",
   minHeight: 0,
   display: "flex",
@@ -45,6 +48,15 @@ export const libraryViewSx = {
   "& .lib-spacer": { flex: 1, minWidth: 0 },
   "& .lib-muted": { color: c.textTertiary },
   "& .lib-mono": { fontFamily: f.mono, fontVariantNumeric: "tabular-nums", fontSize: 12 },
+  "& .lib-combo": { whiteSpace: "nowrap", color: c.textSecondary },
+  "& .lib-combo-dot": { display: "inline-block", flex: "0 0 auto", width: 8, height: 8, marginInlineEnd: "6px", borderRadius: "50%" },
+  "& .lib-combo-dot[data-tier=fc]": { backgroundColor: "var(--lib-combo-fc)" },
+  "& .lib-combo-dot[data-tier=pfc]": { backgroundImage: "var(--lib-combo-pfc)" },
+  "@media (forced-colors: active)": {
+    ...comboNumberSx["@media (forced-colors: active)"],
+    "& .lib-combo-dot": { border: "1px solid CanvasText" },
+    "& .lib-combo-dot[data-tier=pfc]": { backgroundImage: "none", border: "3px double CanvasText" },
+  },
   "& .lib-label": {
     fontFamily: f.mono,
     fontSize: 11,
@@ -379,14 +391,40 @@ export const libraryViewSx = {
     background: c.surface,
     boxShadow: `inset 1px 0 0 ${c.hairline}`,
   },
-  "& .lib-panel-body": { padding: "16px 20px 24px" },
+  "& .lib-panel-body": { padding: "16px 18px 24px" },
+  "& .lib-replay-actions": {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 132px), 1fr))",
+    gap: "8px",
+    marginTop: "10px",
+  },
+  "& .lib-replay-actions > .lib-button": { paddingInline: "4px" },
+  "& .lib-replay-actions svg": { flexShrink: 0 },
   "& .lib-section": { padding: "16px 0", borderBottom: `1px solid ${c.hairlineSoft}` },
   "& .lib-section:first-of-type": { paddingTop: 0 },
-  "& .lib-stat-grid": {
-    display: "grid",
-    gridTemplateColumns: "max-content minmax(0,1fr) max-content",
-    gap: "12px",
+  "& .lib-section.lib-panel-score": { padding: 0, borderBottom: 0 },
+  "& .lib-panel-pp": {
+    display: "flex", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", gap: "6px 18px",
+    margin: "16px -18px 0", padding: "16px 18px",
+    boxShadow: "inset 0 1px 0 rgba(255,255,255,.08), inset 0 -1px 0 rgba(255,255,255,.08)",
   },
+  "& .lib-panel-earned, & .lib-panel-estimates, & .lib-panel-estimates > span": {
+    display: "inline-flex", alignItems: "baseline", gap: "6px",
+  },
+  "& .lib-panel-earned > .lib-pp": { fontSize: 44, lineHeight: 1 },
+  "& .lib-panel-pp-unit": { fontFamily: f.mono, fontSize: 13, color: c.textSecondary },
+  "& .lib-panel-estimates": { flexWrap: "wrap", gap: "6px 14px", fontFamily: f.mono, fontSize: 16, fontWeight: 500 },
+  "& .lib-panel-estimates .lib-label": { fontSize: 10.5 },
+  "& .lib-stat-grid": {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "12px",
+    marginTop: "14px",
+  },
+  // The reference's 1 : 1.5 : 0.7 columns wrap whole stats when a long ratio needs more room.
+  "& .lib-stat-grid > div": { flex: "1 1 0px", minWidth: "max-content" },
+  "& .lib-stat-grid > div:nth-child(2)": { flexGrow: 1.5 },
+  "& .lib-stat-grid > div:nth-child(3)": { flexGrow: 0.7 },
   "& .lib-stat-value, & .lib-stat-value > .lib-mono": {
     fontFamily: f.mono,
     fontSize: 17,
@@ -394,10 +432,8 @@ export const libraryViewSx = {
     fontVariantNumeric: "tabular-nums",
     whiteSpace: "nowrap",
   },
-  "& .lib-stat-grid .lib-note": { fontSize: 11.5 },
-  "& .lib-combo-value": { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "0 6px" },
-  "& .lib-combo-value > .lib-note": { whiteSpace: "nowrap" },
-  "& .lib-stat-grid > div > .lib-note": { color: c.textSecondary },
+  "& .lib-stat-grid .lib-note": { display: "block", fontSize: 11.5, lineHeight: 1.4, color: c.textSecondary },
+  "& .lib-combo-maximum": { fontSize: 11.5, color: c.textTertiary },
   "& .lib-judgement-counts": {
     display: "flex",
     flexWrap: "wrap",
@@ -408,6 +444,10 @@ export const libraryViewSx = {
   "& .lib-judgement-counts > span": { display: "flex", alignItems: "baseline", gap: "6px" },
   "& .lib-judgement-label": { fontSize: 13, fontWeight: 600 },
   "& .lib-judgement-value": { fontSize: 15, fontWeight: 500 },
+  "& .lib-map-metadata": {
+    display: "flex", flexWrap: "wrap", gap: "6px 16px", marginTop: "12px",
+    font: `400 12.5px/1.4 ${f.mono}`, fontVariantNumeric: "tabular-nums", color: c.textSecondary,
+  },
   "& .lib-glow": {
     height: 44,
     width: "100%",
@@ -420,24 +460,40 @@ export const libraryViewSx = {
   "& .lib-dialog": {
     position: "fixed",
     zIndex: 60,
-    inset: "0 0 0 auto",
     width: 400,
     maxWidth: "calc(100vw - 40px)",
     overflow: "auto",
     background: c.surface,
     padding: "20px",
-    boxShadow: "-24px 0 48px rgba(0,0,0,.55)",
+  },
+  "& .lib-dialog-drawer": { inset: "0 0 0 auto", boxShadow: "-24px 0 48px rgba(0,0,0,.55)" },
+  // The selected replay can itself be a drawer at z-index 60.
+  "& button.lib-confirmation-scrim": { zIndex: 61, background: "rgba(11,11,13,.38)", cursor: "default" },
+  "& .lib-dialog-confirmation": {
+    zIndex: 62,
+    top: "50%",
+    left: "50%",
+    transform: "translate(-50%, -50%)",
+    maxWidth: "calc(100vw - 24px)",
+    maxHeight: "calc(100vh - 24px)",
+    borderRadius: "10px",
+    boxShadow: "0 12px 40px rgba(0,0,0,.55)",
   },
   "& .lib-deletion-notice": { padding: "8px 24px", borderBottom: `1px solid ${c.hairlineSoft}` },
   "& .lib-deletion-notice .lib-wrap, & .lib-deletion-actions": { flexWrap: "wrap" },
   "& .lib-deletion-pending-list": { maxHeight: 160, overflow: "auto" },
-  "& .lib-deletion-targets": { listStyle: "none", padding: 0, margin: "16px 0" },
-  "& .lib-deletion-targets > li": { padding: "12px 0", borderBottom: `1px solid ${c.hairlineSoft}` },
-  "& .lib-deletion-targets details": { marginTop: 6 },
-  "& .lib-deletion-targets summary": { cursor: "pointer" },
+  "& .lib-deletion-content": { display: "grid", gap: "16px" },
+  "& .lib-deletion-summary": { minWidth: 0 },
+  "& .lib-deletion-title": { fontWeight: 600, fontSize: 16, lineHeight: 1.4, margin: 0 },
+  "& .lib-deletion-byline": { margin: "4px 0 0" },
+  "& .lib-deletion-status": { margin: "12px 0 0", lineHeight: 1.5 },
+  "& .lib-deletion-summary > .lib-note:not(.lib-deletion-byline)": { margin: "4px 0 0" },
   "& .lib-deletion-path, & .lib-deletion-name": { minWidth: 0, overflowWrap: "anywhere" },
   "& .lib-deletion-path": { margin: "5px 0", fontSize: 12, color: c.textTertiary },
-  "& .lib-deletion-actions": { marginTop: 20 },
+  "& .lib-deletion-actions": { justifyContent: "flex-end" },
+  "& .lib-deletion-actions .lib-button": { minHeight: 32, padding: "5px 12px" },
+  "& .lib-deletion-actions button.lib-danger": { color: c.inset, background: c.judgementMiss, boxShadow: "none", fontWeight: 600 },
+  "& .lib-deletion-actions button.lib-danger:not(:disabled):hover": { background: "#ff8594", color: c.inset },
   "& .lib-popover": {
     position: "fixed",
     zIndex: 80,
@@ -452,8 +508,6 @@ export const libraryViewSx = {
   "& .lib-popover-compact > .lib-row > .lib-button": { flexShrink: 0 },
   "& .lib-popover-confirmation > .lib-row > strong": { overflowWrap: "anywhere" },
   "& .lib-menu-item": { width: "100%", justifyContent: "flex-start", minHeight: 30 },
-  "& .lib-same-map-player": { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
-  "& .lib-same-map-pp": { flexShrink: 0, whiteSpace: "nowrap" },
   "& .lib-editor-fields": { display: "flex", flexDirection: "column", gap: "12px", margin: "14px 0" },
   "& .lib-editor-fields label": { display: "flex", flexDirection: "column", gap: "5px" },
   "& .lib-check": { display: "flex", alignItems: "center", gap: "8px", minHeight: 30 },
@@ -540,4 +594,5 @@ export const libraryViewSx = {
     "& .lib-header": { gap: "8px" },
   },
   "@media (prefers-reduced-motion:reduce)": { "& *": { scrollBehavior: "auto", transition: "none" } },
+  "& .lib-popover.lib-filter-panel": libraryFilterPanelSx,
 } as const;

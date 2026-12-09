@@ -6,6 +6,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
 import { useObservable } from "rxjs-hooks";
@@ -20,6 +21,9 @@ import { InspectorKeyboardScope } from "../providers/InspectorProvider";
 import type { ReplayLibraryViewProps } from "./replay-library/library-view-types";
 import { useOpenReplayAction } from "../hooks/open-replay";
 import { ReplayOpeningContext } from "../hooks/replay-load-state";
+import { LibraryWelcome, type LibraryWelcomeResult } from "./library-welcome/LibraryWelcome";
+import { firstScanRunning, libraryIndexedBefore, libraryWelcomeMode, type LibraryWelcomeMode } from "./library-welcome/welcome-rules";
+import { WELCOME_EXIT_MS } from "./library-welcome/welcome-style";
 
 const LibraryHostContext = createContext<LibraryUiCoordinator | null>(null);
 export const useLibraryUi = () => useContext(LibraryHostContext);
@@ -134,6 +138,27 @@ export function LibraryScreenSwitch({ libraryActive, children }: { libraryActive
 // LibraryHost unmounts during viewer navigation. This weak receipt belongs to
 // the coordinator session, so a pending changed query is never a new library.
 const coordinatorsWithLibraryPage = new WeakSet<LibraryUiCoordinator>();
+// "Open now" on the getting-ready screen lasts for this coordinator session only. Nothing is persisted.
+const coordinatorsOpenedEarly = new WeakSet<LibraryUiCoordinator>();
+// Latched from the session's first status: a Library indexed before is never held by a new source's first scan.
+const coordinatorsIndexedBefore = new WeakMap<LibraryUiCoordinator, boolean>();
+// Names saved at any point this session keep the names form away until the next session, so removing them all never takes over the Library.
+const coordinatorsWithNames = new WeakSet<LibraryUiCoordinator>();
+const reducedMotionQuery = "(prefers-reduced-motion: reduce)";
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(
+    () => typeof window.matchMedia === "function" && window.matchMedia(reducedMotionQuery)?.matches === true,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const list = window.matchMedia(reducedMotionQuery);
+    if (!list) return;
+    const update = () => setReduced(list.matches);
+    list.addEventListener?.("change", update);
+    return () => list.removeEventListener?.("change", update);
+  }, []);
+  return reduced;
+}
 function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordinator }) {
   const openReplayFile = useOpenReplayAction();
   const state = useObservable(() => coordinator.view.state$, coordinator.view.snapshot());
@@ -147,47 +172,126 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
   );
   const getSnapshot = useCallback(() => coordinator.snapshot(), [coordinator]);
   const auxiliary = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const reducedMotion = usePrefersReducedMotion();
+  const [openedEarly, setOpenedEarly] = useState(() => coordinatorsOpenedEarly.has(coordinator));
+  const [sourcesOnArrival, setSourcesOnArrival] = useState(false);
+  const openEarly = (sources: boolean) => {
+    coordinatorsOpenedEarly.add(coordinator);
+    setSourcesOnArrival(sources);
+    setOpenedEarly(true);
+  };
+  const status = auxiliary.sources.status;
+  if (status && !coordinatorsIndexedBefore.has(coordinator)) coordinatorsIndexedBefore.set(coordinator, libraryIndexedBefore(status));
+  const indexedBefore = coordinatorsIndexedBefore.get(coordinator) ?? false;
+  const early = openedEarly || coordinatorsOpenedEarly.has(coordinator);
+  if (auxiliary.myNames?.names?.length) coordinatorsWithNames.add(coordinator);
+  const computedMode = libraryWelcomeMode({
+    myNames: auxiliary.myNames,
+    welcomeSkipped: state.welcomeSkipped,
+    status,
+    openedEarly: early,
+    indexedBefore,
+    namesSeen: coordinatorsWithNames.has(coordinator),
+  });
+  const scanContinues = !early && !indexedBefore && firstScanRunning(status);
+  // While Save or Skip finishes, the welcome stays up: Me is committed behind its exit, so the Library appears already filtered.
+  const [heldMode, setHeldMode] = useState<LibraryWelcomeMode | null>(null);
+  const welcomeMode = heldMode ?? computedMode;
+  const finishWelcome = async (result: LibraryWelcomeResult) => {
+    const started = Date.now(), continues = scanContinues;
+    setHeldMode(computedMode);
+    try {
+      await coordinator.finishWelcome(result);
+      const remaining = continues ? 0 : WELCOME_EXIT_MS - (Date.now() - started);
+      if (remaining > 0) await new Promise((resolve) => window.setTimeout(resolve, remaining));
+    } finally {
+      setHeldMode(null);
+    }
+  };
+  const [filterPageRefreshing, setFilterPageRefreshing] = useState(false);
+  const filterRefreshSequence = useRef(0);
+  const refreshFilterPage = async () => {
+    const request = ++filterRefreshSequence.current;
+    const original = coordinator.view.snapshot();
+    setFilterPageRefreshing(true);
+    try {
+      await coordinator.view.refreshPreservingWindow();
+      // A window read already in progress may have sampled yesterday's relative date.
+      // Let it settle, then take a fresh reading for the still-open query.
+      const current = coordinator.view.snapshot();
+      if ((original.loading || original.loadingMore) && request === filterRefreshSequence.current &&
+          current.route === "library" && current.query === original.query) {
+        await coordinator.view.refreshPreservingWindow();
+      }
+    } finally {
+      if (request === filterRefreshSequence.current) setFilterPageRefreshing(false);
+    }
+  };
   // The publication owns pending renders; this lease owns the exact snapshot
   // used by committed DOM until React replaces or removes that view.
   useLayoutEffect(() => coordinator.retainRenderedResources(auxiliary.resources), [coordinator, auxiliary.resources]);
   const nowPlaying = auxiliary.nowPlaying;
   const pageRevision = state.page?.revision;
   const bandsCurrent = auxiliary.bands.revision === pageRevision;
-  const collectionsCurrent = auxiliary.collections.revision === pageRevision;
-  const countsCurrent = auxiliary.countsRevision === pageRevision;
+  const bands = bandsCurrent ? auxiliary.bands : state.page?.joinedBands;
   const queryKey = JSON.stringify(state.query);
   type ResultView = Pick<
     ReplayLibraryViewProps,
-    "page" | "pageStart" | "bands" | "bandsNext" | "collections" | "collectionsNext" | "scopeCounts" | "sourceCounts"
+    "page" | "pageStart" | "bands" | "bandsNext"
   >;
-  const complete = useRef<{ owner: LibraryUiCoordinator; queryKey: string; data: ResultView } | null>(null);
+  const complete = useRef<{ owner: LibraryUiCoordinator; queryKey: string; reveal?: number; data: ResultView } | null>(null);
   const previous =
-    complete.current?.owner === coordinator && complete.current.queryKey === queryKey
+    complete.current?.owner === coordinator && complete.current.queryKey === queryKey &&
+    complete.current.data.pageStart === state.pageStart && complete.current.reveal === state.revealRequest?.sequence
       ? complete.current.data
       : undefined;
-  const coherent = !!state.page && !state.loading && bandsCurrent && collectionsCurrent && countsCurrent;
+  const coherent = !!state.page && !state.loading && bandsCurrent;
   const terminalPageFailure = state.page === null && !state.loading && (state.error !== null || !!auxiliary.sources.error);
   const current: ResultView = {
     page: state.page ?? { items: [], total: 0, analysisExcluded: 0 },
     pageStart: state.pageStart,
-    bands: bandsCurrent ? auxiliary.bands.items : [],
-    bandsNext: bandsCurrent ? auxiliary.bands.next : undefined,
-    collections: collectionsCurrent ? auxiliary.collections.items : [],
-    collectionsNext: collectionsCurrent ? auxiliary.collections.next : undefined,
-    scopeCounts: countsCurrent ? auxiliary.scopeCounts : {},
-    sourceCounts: countsCurrent ? auxiliary.sourceCounts : undefined,
+    bands: bands?.items ?? [],
+    bandsNext: bands?.next,
   };
   // Independent indexed reads can finish on different revisions. Hold a committed,
   // coherent same-query view until its replacement is complete, without delaying
   // the first page or reusing another query's results. No read is cancelled here.
-  const results = coherent ? current : previous ?? current;
+  const publish = coherent || !!state.page?.joinedBands;
+  const results = publish ? current : previous ?? current;
   useLayoutEffect(() => {
-    if (coherent) complete.current = { owner: coordinator, queryKey, data: current };
+    if (publish) complete.current = { owner: coordinator, queryKey, reveal: state.revealRequest?.sequence, data: current };
     else if (complete.current?.owner !== coordinator || complete.current.queryKey !== queryKey) complete.current = null;
   });
+  if (welcomeMode !== "none")
+    return (
+      <LibraryWelcome
+        mode={welcomeMode}
+        status={status}
+        reducedMotion={reducedMotion}
+        active={state.route === "library"}
+        art={auxiliary.resources}
+        readTopNames={() => coordinator.welcomeTopNames()}
+        readMostReplayedMaps={() => coordinator.welcomeMostReplayedMaps()}
+        readBestPlays={(names) => coordinator.welcomeBestPlays(names)}
+        readNameCount={(name) => coordinator.welcomeNameCount(name)}
+        requestArt={(ids) => coordinator.welcomeArt(ids)}
+        onFinish={finishWelcome}
+        scanContinues={scanContinues}
+        onOpenNow={() => openEarly(false)}
+        onOpenSources={() => openEarly(true)}
+        onReturnToViewer={nowPlaying ? () => coordinator.returnToViewer() : undefined}
+      />
+    );
   return (
     <ReplayLibraryView
       {...results}
+      initialSourcesOpen={sourcesOnArrival}
+      collections={auxiliary.collections.items}
+      collectionsNext={auxiliary.collections.next}
+      scopeCounts={auxiliary.scopeCounts}
+      scopeCountsRevision={auxiliary.countsRevision}
+      filterCountsUnavailable={filterPageRefreshing || !!state.error}
+      sourceCounts={auxiliary.sourceCounts}
       query={state.query}
       selected={state.selected}
       memberships={auxiliary.memberships}
@@ -209,6 +313,10 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
       announcement={state.announcement ?? undefined}
       sources={auxiliary.sources}
       myNames={auxiliary.myNames}
+      rememberSelection={state.rememberSelection}
+      rulesBadge={state.rulesBadge}
+      onRulesBadgeChange={value => coordinator.view.setRulesBadge(value)}
+      onRememberSelectionChange={(field, enabled) => coordinator.view.setRememberSelection(field, enabled)}
       deletion={auxiliary.deletion}
       deletionPending={auxiliary.deletionPending}
       onDeletionAction={action => void coordinator.deletionAction(action)}
@@ -229,15 +337,17 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
       onScrollLeftChange={(left) => coordinator.view.saveScroll(state.scrollTop, left)}
       onLoadMore={() => void coordinator.view.loadMore()}
       onLoadPrevious={() => void coordinator.view.loadPrevious()}
-      onJumpBand={(key) => void coordinator.jumpBand(key)}
+      onJumpBand={(key) => void coordinator.jumpBand(key, results.bands, state.query)}
       onVisibleReplays={(ids) => coordinator.visibleReplays(ids)}
       onLoadMoreCollections={() => void coordinator.loadMoreCollections()}
-      onLoadMoreBands={() => void coordinator.loadMoreBands()}
+      onLoadMoreBands={() => void coordinator.loadMoreBands(results.bandsNext, state.query)}
       onMembershipTarget={(id) => void coordinator.membershipTarget(id)}
       onLoadMoreMemberships={() => void coordinator.loadMoreMemberships()}
       onLoadMorePlays={() => void coordinator.loadMorePlays()}
       onPreview={(query, draft) => coordinator.query.preview(query, draft)}
       onFacets={(field, search, cursor) => coordinator.facets(field, search, cursor)}
+      onReadFilterDatePage={query => coordinator.query.filterDatePage(query)}
+      onRefreshFilterPage={refreshFilterPage}
       onReview={(replayId, review) => void coordinator.mutate({ method: "replay-review", replayId, review })}
       onFavourite={(replayId, favourite) =>
         void coordinator.mutate({ method: "replay-favourite", replayId, favourite })

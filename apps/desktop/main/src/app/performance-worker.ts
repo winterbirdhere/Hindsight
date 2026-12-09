@@ -17,6 +17,8 @@ interface NativeSession {
   child: ChildProcessWithoutNullStreams;
   alive: boolean;
   completed: number;
+  protocol: "viewer" | "map" | "timeline";
+  ready: boolean;
   errorOutput: string;
   idleTimeout?: ReturnType<typeof setTimeout>;
   pending?: {
@@ -26,6 +28,12 @@ interface NativeSession {
   };
 }
 export class PerformanceWorkerDrainError extends Error {}
+export interface CompactMapControl {
+  protocol?: "map" | "timeline";
+  beforeDispatch: AbortSignal;
+  submitted(): void;
+  advance(send: () => void): Promise<void>;
+}
 
 /** One cancellable batch per window, with one bounded idle native process. */
 export class PerformanceWorker {
@@ -71,7 +79,9 @@ export class PerformanceWorker {
     });return this.closing;
   }
 
-  async calculate(owner: number, request: PerformanceRequest): Promise<PerformanceResponse> {
+  async calculate(owner: number, request: PerformanceRequest, compact?: CompactMapControl): Promise<PerformanceResponse> {
+    const beforeDispatch = compact?.beforeDispatch;
+    beforeDispatch?.throwIfAborted();
     if(this.closing)return{ok:false,error:"Performance worker is closed"};
     this.cancel(owner);
     if (!request || typeof request.beatmap !== "string" || !Array.isArray(request.calculations)) {
@@ -99,10 +109,10 @@ export class PerformanceWorker {
     if (Buffer.byteLength(input) > MAX_REQUEST_BYTES)
       return { ok: false, error: "Replay performance input is too large" };
 
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       let session: NativeSession;
       try {
-        session = this.acquire();
+        session = this.acquire(compact ? compact.protocol ?? "map" : "viewer");
       } catch (error) {
         resolve({ ok: false, error: `Performance engine could not start: ${String(error)}` });
         return;
@@ -115,10 +125,19 @@ export class PerformanceWorker {
       let written = false;
       let drained = false;
       let writeReturned = false;
-      const finish = (result: PerformanceResponse, serializedBytes?: number) => {
+      let submitted = !beforeDispatch;
+      let step = 0, controlFrame = "", awaitingGo = false, finalGranted = false;
+      let pendingStep: { number: number; phase: string } | undefined;
+      let activeBudget = 120_000, activeSince = performance.now();
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      const withdraw = () => {
+        if (!submitted) finish({ ok: false }, undefined, { reason: beforeDispatch?.reason });
+      };
+      const finish = (result: PerformanceResponse, serializedBytes?: number, failure?: { reason: unknown }) => {
         if (settled) return;
         settled = true;
         clearTimeout(timeout);
+        beforeDispatch?.removeEventListener("abort", withdraw);
         outputChunks.length = 0;
         session.pending = undefined;
         if (this.active.get(owner)?.session === session) this.active.delete(owner);
@@ -127,13 +146,35 @@ export class PerformanceWorker {
           session.completed++;
           this.release(session);
         } else this.retire(session);
-        resolve(result);
+        if (failure) reject(failure.reason);
+        else resolve(result);
       };
       const fail = (error: string) => finish({ ok: false, error });
       const completeWhenWritten = () => {
-        if (response && written && drained && writeReturned) finish(response, responseBytes);
+        if (settled || !written || !drained || !writeReturned) return;
+        if (response) { finish(response, responseBytes); return; }
+        if (compact && pendingStep) {
+          const next = pendingStep; pendingStep = undefined;
+          clearTimeout(timeout);
+          activeBudget -= performance.now() - activeSince;
+          if (activeBudget <= 0) { fail("Performance calculation timed out"); return; }
+          awaitingGo = true;
+          void compact.advance(() => {
+            if (settled) return;
+            awaitingGo = false;
+            if (!submitted) {
+              submitted = true;
+              beforeDispatch?.removeEventListener("abort", withdraw);
+              compact.submitted();
+            }
+            finalGranted = next.phase === "calculated";
+            activeSince = performance.now();
+            timeout = setTimeout(() => fail("Performance calculation timed out"), activeBudget);
+            writeInput(`GO ${id} ${next.number}\n`);
+          }).catch(error => finish({ ok: false }, undefined, { reason: error }));
+        }
       };
-      const timeout = setTimeout(() => fail("Performance calculation timed out"), 120_000);
+      timeout = setTimeout(() => fail("Performance calculation timed out"), activeBudget);
       this.active.set(owner, { session, cancel: () => fail("Performance calculation cancelled") });
       session.errorOutput = "";
       session.pending = {
@@ -144,6 +185,25 @@ export class PerformanceWorker {
         },
         data: (data) => {
           if (settled) return;
+          if (compact && !outputBytes && (controlFrame || data.startsWith("@"))) {
+            controlFrame += data;
+            if (controlFrame.length > 96) { fail("Invalid compact checkpoint"); return; }
+            if (!controlFrame.includes("\n")) return;
+            const frame = controlFrame; controlFrame = "";
+            if (!session.ready && /^@ready 1\r?\n$/.test(frame)) {
+              session.ready = true; writeInput(input); return;
+            }
+            const match = /^@(\d+) (\d+) (prepared|decoded|playable|ordered|objects|prefixes|attributes|difficulty|states|calculated) (\d+)\r?\n$/.exec(frame);
+            if (!session.ready || !match || match[1] !== String(id) || match[2] !== String(step + 1) ||
+                (match[3] === "prefixes" || match[3] === "states") && session.protocol !== "timeline" ||
+                (step === 0) !== (match[3] === "prepared") || !Number.isSafeInteger(Number(match[4])) ||
+                pendingStep || awaitingGo || finalGranted || outputBytes) {
+              fail("Invalid compact checkpoint"); return;
+            }
+            pendingStep = { number: ++step, phase: match[3] };
+            completeWhenWritten();
+            return;
+          }
           outputBytes += Buffer.byteLength(data);
           if (outputBytes > MAX_RESPONSE_BYTES) {
             fail("Performance engine response is too large");
@@ -165,6 +225,8 @@ export class PerformanceWorker {
               fail("Performance engine returned incompatible data");
             } else if (!result.ok) {
               fail(typeof result.error === "string" ? result.error : "Performance calculation failed");
+            } else if (compact && !finalGranted) {
+              fail("Compact calculation returned before its final checkpoint");
             } else if (
               result.engineVersion !== PERFORMANCE_ENGINE_VERSION ||
               !validTimelines(result) ||
@@ -183,26 +245,32 @@ export class PerformanceWorker {
           }
         },
       };
-      try {
-        // write(false) accepts the bytes; wait for drain instead of resending or
-        // closing stdin. Do not recycle a process until its write callback ends.
-        drained = session.child.stdin.write(input, (error) => {
-          if (settled) return;
-          if (error) fail(`Performance engine input failed: ${error.message}`);
-          else {
-            written = true;
-            completeWhenWritten();
-          }
-        });
-        writeReturned = true;
-        completeWhenWritten();
-      } catch (error) {
-        fail(`Performance engine input failed: ${String(error)}`);
+      function writeInput(chunk: string) {
+        written = drained = writeReturned = false;
+        try {
+          drained = session.child.stdin.write(chunk, (error) => {
+            if (settled) return;
+            if (error) fail(`Performance engine input failed: ${error.message}`);
+            else {
+              written = true;
+              completeWhenWritten();
+            }
+          });
+          writeReturned = true;
+          completeWhenWritten();
+        } catch (error) {
+          fail(`Performance engine input failed: ${String(error)}`);
+        }
       }
+      beforeDispatch?.addEventListener("abort", withdraw, { once: true });
+      if (beforeDispatch?.aborted) withdraw();
+      // A fresh compact process must identify its protocol before it can receive map bytes.
+      else if (session.ready) writeInput(input);
     });
   }
 
-  private acquire(): NativeSession {
+  private acquire(protocol: NativeSession["protocol"]): NativeSession {
+    if (this.idle && this.idle.protocol !== protocol) this.retire(this.idle);
     if (this.idle) {
       const session = this.idle;
       this.idle = undefined;
@@ -210,8 +278,9 @@ export class PerformanceWorker {
       session.idleTimeout = undefined;
       return session;
     }
-    const child = spawn(this.executable(), [], { windowsHide: true, stdio: "pipe" });
-    const session: NativeSession = { child, alive: true, completed: 0, errorOutput: "" };
+    const flags = {viewer:[],map:["--library-compact"],timeline:["--library-timeline"]}[protocol];
+    const child = spawn(this.executable(), flags, { windowsHide: true, stdio: "pipe" });
+    const session: NativeSession = { child, alive: true, completed: 0, protocol, ready: protocol === "viewer", errorOutput: "" };
     let release!:()=>void;const drained=new Promise<void>(resolve=>{release=resolve;});this.owned.set(session,drained);
     const released=()=>{this.owned.delete(session);release();};child.once("close",released);
     const fail = (error: string) => {

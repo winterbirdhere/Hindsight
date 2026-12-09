@@ -7,57 +7,32 @@ import { frontendAPI } from "../../api";
 import { useAnalysisApp } from "../../providers/TheaterProvider";
 import { REWIND_COLORS, REWIND_FOCUS_RING, REWIND_FONTS } from "../../styles/tokens";
 import { checkOsuFolder, OsuFolderChecks, osuFolderReady } from "../../services/setup/osu-folder-checks";
+import { detectOsuFolder } from "../../services/setup/osu-folder-detect";
+import { readOsuFolderSummary, type OsuFolderSummary } from "../../services/setup/osu-folder-summary";
+import { readSplashLogo } from "../splash/splash-logo-handoff";
+import { SetupBackdrop } from "./SetupBackdrop";
 import { SetupHelp } from "./SetupHelp";
+import { SetupResultRows } from "./SetupResultRows";
+import { GLIDE_MS, SetupWelcomeLogo } from "./SetupWelcomeLogo";
 
 const CHECK_DELAY_MS = 200;
+/** Without a splash hand-off the logo plays its intro in place; the words follow shortly after. */
+const CONTENT_DELAY_MS = 200;
+const CONTENT_STAGGER_MS = 70;
+const FORM_WIDTH = 480;
 
 interface CheckResult {
   path: string;
   checks: OsuFolderChecks;
 }
 
-function CheckIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style={{ flex: "none" }}>
-      <polyline points="2,6.5 5,9 10,3" fill="none" stroke={REWIND_COLORS.judgement100} strokeWidth="1.6" />
-    </svg>
-  );
+interface SummaryResult {
+  path: string;
+  summary: OsuFolderSummary;
 }
 
-function CrossIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style={{ flex: "none" }}>
-      <path d="M3 3 L9 9 M9 3 L3 9" fill="none" stroke={REWIND_COLORS.judgementMiss} strokeWidth="1.6" />
-    </svg>
-  );
-}
-
-/** A 4 px dot in the 12 px icon slot: information, neither a pass nor a failure. */
-function NeutralDot() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style={{ flex: "none" }}>
-      <circle cx="6" cy="6" r="2" fill="#6a675f" />
-    </svg>
-  );
-}
-
-function CheckRow({ ok, neutral = false, children }: { ok: boolean; neutral?: boolean; children: React.ReactNode }) {
-  return (
-    <Box
-      component="span"
-      sx={{
-        display: "flex",
-        alignItems: "center",
-        gap: "8px",
-        fontSize: 12.5,
-        color: neutral ? "#a8a59e" : ok ? REWIND_COLORS.textMuted : "#ffb3bd",
-      }}
-    >
-      {neutral ? <NeutralDot /> : ok ? <CheckIcon /> : <CrossIcon />}
-      {children}
-    </Box>
-  );
-}
+/** "found": detection filled in the field; "missing": it found nothing; "off": still looking, or the player took over. */
+type Detection = "off" | "found" | "missing";
 
 async function userNameOrEmpty(): Promise<string> {
   try {
@@ -67,32 +42,64 @@ async function userNameOrEmpty(): Promise<string> {
   }
 }
 
+/** Fades a block up into place once the logo has landed; no movement under reduced motion. */
+const contentIn = (delayMs: number) => ({
+  animation: `setupContentIn 400ms ease-out ${delayMs}ms both`,
+  "@keyframes setupContentIn": {
+    from: { opacity: 0, transform: "translateY(8px)" },
+    to: { opacity: 1, transform: "none" },
+  },
+  "@media (prefers-reduced-motion: reduce)": { animation: "none" },
+});
+
 export function SetupScreen() {
   const [path, setPath] = useState("");
   const [result, setResult] = useState<CheckResult | null>(null);
+  const [summary, setSummary] = useState<SummaryResult | null>(null);
+  const [detection, setDetection] = useState<Detection>("off");
   const [helpOpen, setHelpOpen] = useState(false);
+  // Read once: the splash's logo is only offered for a moment after it leaves.
+  const [handoff] = useState(() => readSplashLogo());
   const helpButton = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
   const analyzer = useAnalysisApp();
-  // Every text change and every started check takes a new number; only the newest check may publish its result.
+  // Every text change and every started check takes a new number; only the newest check may publish its result,
+  // and only its summary may follow it.
   const newest = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mounted = useRef(true);
+  // Set by the first edit or Browse: detection must never overwrite what the player entered.
+  const edited = useRef(false);
 
-  const runCheck = useCallback(async (candidate: string) => {
-    const request = ++newest.current;
-    const checks = await checkOsuFolder(candidate, await userNameOrEmpty());
-    if (mounted.current && request === newest.current) setResult({ path: candidate, checks });
+  const loadSummary = useCallback(async (request: number, candidate: string, checks: OsuFolderChecks, user: string) => {
+    if (!checks.songs && !checks.replays) return;
+    const next = await readOsuFolderSummary(candidate, checks, user);
+    if (mounted.current && request === newest.current) setSummary({ path: candidate, summary: next });
   }, []);
+
+  const runCheck = useCallback(
+    async (candidate: string) => {
+      const request = ++newest.current;
+      const user = await userNameOrEmpty();
+      const checks = await checkOsuFolder(candidate, user);
+      if (!mounted.current || request !== newest.current) return;
+      setResult({ path: candidate, checks });
+      await loadSummary(request, candidate, checks, user);
+    },
+    [loadSummary],
+  );
 
   const changePath = useCallback(
     (next: string, immediately: boolean) => {
       if (!mounted.current) return;
+      edited.current = true;
+      setDetection("off");
       clearTimeout(timer.current);
       timer.current = undefined;
       ++newest.current;
       setPath(next);
       setResult(null);
+      setSummary(null);
       // Only the trimmed text is ever checked or saved; the field keeps what the user typed.
       const candidate = next.trim();
       if (candidate === "") return;
@@ -110,6 +117,29 @@ export function SetupScreen() {
     };
   }, []);
 
+  // Look for osu! in the background; the screen never waits for it.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const user = await userNameOrEmpty();
+      if (cancelled || edited.current) return;
+      const found = await detectOsuFolder(user).catch(() => undefined);
+      if (cancelled || !mounted.current || edited.current) return;
+      if (!found) {
+        setDetection("missing");
+        return;
+      }
+      const request = ++newest.current;
+      setPath(found.folder);
+      setResult({ path: found.folder, checks: found.checks });
+      setDetection("found");
+      await loadSummary(request, found.folder, found.checks, user);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadSummary]);
+
   const browse = useCallback(() => {
     void frontendAPI.selectDirectory(path.trim()).then((selected: string | null) => {
       if (selected !== null) changePath(selected, true);
@@ -118,14 +148,24 @@ export function SetupScreen() {
 
   const trimmedPath = path.trim();
   const current = result !== null && result.path === trimmedPath ? result.checks : null;
+  const currentSummary = summary !== null && summary.path === trimmedPath ? summary.summary : undefined;
   const ready = current !== null && osuFolderReady(current);
   const invalid = current !== null && !ready;
+  const playerName = ready ? currentSummary?.playerName?.trim() : undefined;
 
   const confirm = useCallback(() => {
     if (!ready) return;
     analyzer.osuFolderService.setOsuFolder(trimmedPath);
     navigate("/app/analyzer");
   }, [analyzer.osuFolderService, navigate, trimmedPath, ready]);
+
+  const contentStart = handoff ? GLIDE_MS : CONTENT_DELAY_MS;
+  const statusLine =
+    detection === "found"
+      ? "Found your osu! folder."
+      : detection === "missing"
+        ? "Couldn't find osu! automatically. Choose its folder."
+        : "";
 
   return (
     <Box
@@ -137,43 +177,69 @@ export function SetupScreen() {
         }
       }}
       sx={{
+        position: "relative",
         height: "100vh",
         boxSizing: "border-box",
-        p: "24px",
         overflowY: "auto",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        bgcolor: REWIND_COLORS.bg,
+        background: [
+          "radial-gradient(circle at 50% 34%, rgba(255,122,160,.13), transparent 34%)",
+          "radial-gradient(circle at 50% 120%, rgba(90,120,255,.08), transparent 50%)",
+          REWIND_COLORS.stage,
+        ].join(", "),
         color: REWIND_COLORS.textPrimary,
         fontFamily: REWIND_FONTS.ui,
         fontSize: 13,
         lineHeight: 1.4,
       }}
     >
+      <SetupBackdrop />
       <Box
         sx={{
-          width: "100%",
-          maxWidth: 440,
-          my: "auto",
-          flexShrink: 0,
+          position: "relative",
           display: "flex",
           flexDirection: "column",
-          gap: "18px",
+          alignItems: "center",
+          p: "70px 24px 40px",
         }}
       >
-        <Box sx={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-          <Box component="h1" sx={{ m: 0, fontSize: 22, fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.01em" }}>
-            Where is osu! installed?
-          </Box>
-          <Box component="span" sx={{ fontSize: 13.5, color: REWIND_COLORS.textSecondary, textWrap: "pretty" }}>
-            Hindsight reads beatmaps from Songs and can watch Replays for new plays. Scans leave your files unchanged.
-            Deleting a local score or replay file requires your confirmation.
-          </Box>
+        <SetupWelcomeLogo handoff={handoff} />
+
+        <Box
+          component="h1"
+          sx={{
+            m: "34px 0 8px",
+            fontSize: 30,
+            fontWeight: 600,
+            lineHeight: 1.2,
+            letterSpacing: "-0.03em",
+            textAlign: "center",
+            ...contentIn(contentStart),
+          }}
+        >
+          {playerName ? `Welcome, ${playerName}` : "Welcome to Hindsight"}
+        </Box>
+        <Box
+          component="p"
+          sx={{
+            m: "0 0 26px",
+            fontSize: 14,
+            color: REWIND_COLORS.textTertiary,
+            textAlign: "center",
+            ...contentIn(contentStart + CONTENT_STAGGER_MS),
+          }}
+        >
+          {ready ? "Your replays, played back and explained." : "Let's find your osu! folder first."}
         </Box>
 
-        {/* One column with no gap of its own: the checks add their 18 px only while rows are shown. */}
-        <Box sx={{ display: "flex", flexDirection: "column" }}>
+        <Box sx={{ width: "100%", maxWidth: FORM_WIDTH, ...contentIn(contentStart + 2 * CONTENT_STAGGER_MS) }}>
+          {/* The line's space is always kept so the form doesn't jump when detection answers. */}
+          <Box
+            aria-live="polite"
+            sx={{ m: "0 0 10px", minHeight: "18px", fontSize: 13, color: REWIND_COLORS.textTertiary }}
+          >
+            {statusLine}
+          </Box>
+
           <Box sx={{ display: "flex", alignItems: "center", gap: "8px" }}>
             <Box
               component="input"
@@ -191,19 +257,22 @@ export function SetupScreen() {
               sx={{
                 flex: 1,
                 minWidth: 0,
-                height: 36,
+                height: 38,
                 boxSizing: "border-box",
                 p: "0 12px",
                 border: 0,
                 borderRadius: "6px",
+                outline: "none",
                 bgcolor: REWIND_COLORS.inset,
                 boxShadow: `inset 0 0 0 1px ${invalid ? REWIND_COLORS.judgementMiss : "rgba(255,255,255,0.14)"}`,
                 color: REWIND_COLORS.textPrimary,
-                fontFamily: REWIND_FONTS.mono,
-                fontSize: 13,
+                fontFamily: REWIND_FONTS.ui,
+                fontSize: 13.5,
                 textOverflow: "ellipsis",
                 "&::placeholder": { color: REWIND_COLORS.textDim, opacity: 1 },
-                "&:focus-visible": REWIND_FOCUS_RING,
+                "&:focus": {
+                  boxShadow: `inset 0 0 0 1px ${invalid ? REWIND_COLORS.judgementMiss : "rgba(255,255,255,0.36)"}`,
+                },
               }}
             />
             <Box
@@ -211,7 +280,7 @@ export function SetupScreen() {
               type="button"
               onClick={browse}
               sx={{
-                height: 32,
+                height: 38,
                 p: "0 14px",
                 border: 0,
                 borderRadius: "6px",
@@ -232,85 +301,64 @@ export function SetupScreen() {
           </Box>
 
           {/* Always mounted so assistive technology announces the rows when they appear. */}
-          <Box
-            role="status"
-            sx={{ display: "flex", flexDirection: "column", gap: "6px", mt: current === null ? 0 : "18px" }}
-          >
-            {current !== null && (
-              <>
-                <CheckRow ok={current.songs}>{current.songs ? "Songs folder found" : "No Songs folder here"}</CheckRow>
-                {/* Replays is optional: replay files can still be opened without the folder. */}
-                <CheckRow ok={current.replays} neutral={!current.replays}>
-                  {current.replays
-                    ? "Replays folder found"
-                    : "No Replays folder here. You can still open replay files."}
-                </CheckRow>
-                {!current.core && <CheckRow ok={false}>osu!.db, scores.db or the Skins folder is missing</CheckRow>}
-              </>
-            )}
-          </Box>
-        </Box>
+          <Box role="status">{current !== null && <SetupResultRows checks={current} summary={currentSummary} />}</Box>
 
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: "8px",
-            mt: "6px",
-            pt: "18px",
-            boxShadow: `inset 0 1px 0 ${REWIND_COLORS.hairline}`,
-          }}
-        >
-          <Box
-            component="button"
-            type="button"
-            ref={helpButton}
-            aria-expanded={helpOpen}
-            aria-controls={helpOpen ? "setup-help" : undefined}
-            onClick={() => setHelpOpen((open) => !open)}
-            sx={{
-              p: 0,
-              border: 0,
-              background: "none",
-              cursor: "pointer",
-              fontFamily: REWIND_FONTS.ui,
-              fontSize: 13,
-              color: REWIND_COLORS.accentSoft,
-              textDecoration: "none",
-              "&:hover": { color: REWIND_COLORS.white, textDecoration: "underline" },
-              "&:focus-visible": REWIND_FOCUS_RING,
-            }}
-          >
-            Setup help
+          <Box sx={{ display: "flex", alignItems: "center", gap: "12px", mt: "24px" }}>
+            <Box
+              component="button"
+              type="button"
+              ref={helpButton}
+              aria-expanded={helpOpen}
+              aria-controls={helpOpen ? "setup-help" : undefined}
+              onClick={() => setHelpOpen((open) => !open)}
+              sx={{
+                p: 0,
+                border: 0,
+                background: "none",
+                cursor: "pointer",
+                fontFamily: REWIND_FONTS.ui,
+                fontSize: 13,
+                color: REWIND_COLORS.accentSoft,
+                textDecoration: "none",
+                "&:hover": { color: REWIND_COLORS.white, textDecoration: "underline" },
+                "&:focus-visible": REWIND_FOCUS_RING,
+              }}
+            >
+              Setup help
+            </Box>
+            <Box sx={{ flex: 1 }} />
+            <Box
+              component="button"
+              type="button"
+              disabled={!ready}
+              onClick={confirm}
+              sx={{
+                height: 38,
+                p: "0 18px",
+                border: 0,
+                borderRadius: "6px",
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+                bgcolor: "#f2f1ee",
+                color: "#17181c",
+                fontFamily: REWIND_FONTS.ui,
+                fontSize: 14,
+                fontWeight: 600,
+                transition: "background-color .15s, box-shadow .3s",
+                "&:hover:not(:disabled)": { bgcolor: REWIND_COLORS.white, boxShadow: "0 0 0 5px rgba(255,255,255,.06)" },
+                "&:focus-visible": REWIND_FOCUS_RING,
+                "&:disabled": { bgcolor: "#25262c", color: REWIND_COLORS.textQuaternary, cursor: "default" },
+              }}
+            >
+              Let&apos;s go
+            </Box>
           </Box>
-          <Box sx={{ flex: 1 }} />
-          <Box
-            component="button"
-            type="button"
-            disabled={!ready}
-            onClick={confirm}
-            sx={{
-              height: 36,
-              p: "0 16px",
-              border: 0,
-              borderRadius: "6px",
-              cursor: "pointer",
-              whiteSpace: "nowrap",
-              bgcolor: "#f2f1ee",
-              color: "#17181c",
-              fontFamily: REWIND_FONTS.ui,
-              fontSize: 13.5,
-              fontWeight: 600,
-              boxShadow: "inset 0 1px 0 rgba(255,255,255,0.4), 0 2px 8px rgba(0,0,0,0.4)",
-              "&:hover": { bgcolor: REWIND_COLORS.white },
-              "&:focus-visible": REWIND_FOCUS_RING,
-              "&:disabled": { opacity: 0.4, cursor: "default", bgcolor: "#f2f1ee" },
-            }}
-          >
-            Continue
-          </Box>
+          {helpOpen && (
+            <Box sx={{ mt: "18px" }}>
+              <SetupHelp />
+            </Box>
+          )}
         </Box>
-        {helpOpen && <SetupHelp />}
       </Box>
     </Box>
   );

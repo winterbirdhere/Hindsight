@@ -4,6 +4,7 @@ import type {
   LibraryCollectionPage,
   LibraryFacetField,
   LibraryFacetPage,
+  LibraryNavigationCounts,
   LibraryFilterField,
   LibraryMembershipPage,
   LibraryQuery,
@@ -12,6 +13,7 @@ import type {
   LibraryQueryBandPage,
   LibraryQueryPage,
 } from "../../../../../shared/library-query";
+import type { LibraryMostReplayedMap } from "../../../../../shared/library-welcome";
 import type {
   LibraryImportSummary,
   LibraryChangedEvent,
@@ -25,7 +27,7 @@ import type { LibraryReplayOpenError, LibraryViewResources, LibraryDeletionOpera
 import type { LibraryDeletionRequest, LibraryDeletionResult, LibraryDeletionPendingPage } from "../../../../../shared/library-deletion";
 import { LibraryExactMapUnavailableError } from "./library-replay-resources";
 import { LibraryQueryClient, libraryQueryErrorCode } from "./library-query-client";
-import { LibraryViewState } from "./library-view-state";
+import { LibraryViewState, libraryMeQuery } from "./library-view-state";
 import type { LibraryPreferences } from "./library-preferences";
 import { retainLibraryPassiveResourceSnapshot, selectLibraryPassiveResourceSnapshot } from "./library-passive-resource-client";
 
@@ -91,6 +93,7 @@ const facets = new Set<LibraryFilterField>([
   "mapper",
   "grade",
   "result",
+  "submission",
   "player",
   "playedon",
   "source",
@@ -112,6 +115,8 @@ function deletionIdentity(item?: LibraryQueryItem): Pick<LibraryDeletionOperatio
 // LibraryChangeRelay prefixes the utility's decimal resource counter with its
 // decimal owner generation. Unknown tokens cannot establish owner continuity.
 const resourceOwner = (revision?: string) => revision?.match(/^(\d+):\d+$/)?.[1];
+const navigationReadPending = (reason: unknown) =>
+  ["library-query-updating", "library-query-invalidated"].includes(libraryQueryErrorCode(reason) ?? "");
 
 /** Root-lifetime UI owner. Indexed reads and explicit mutations have separate paths; notifications
  * only refresh a visible library, with one refresh in flight and one coalesced pending refresh. */
@@ -134,10 +139,14 @@ export class LibraryUiCoordinator {
   private closed = false;
   private refreshTimer?: ReturnType<typeof setTimeout>;
   private refreshRunning = false;
+  private interactiveRead?: object;
   private dirty = false;
   private ready = true;
   private revisionRetryUsed = false;
   private auxiliarySequence = 0;
+  private navigationSequence = 0;
+  private navigationPending = false;
+  private navigationError?: string;
   private statusSequence = 0;
   private statusDirty = false;
   private statusReading = false;
@@ -203,6 +212,9 @@ export class LibraryUiCoordinator {
           }
           this.statusSequence++;
           const owner = resourceOwner(event.resourceRevision);
+          const previousOwner = resourceOwner(this.resourceRevision);
+          if ((!event.ready && event.resourceRevision === undefined) || (previousOwner !== undefined && owner !== previousOwner))
+            this.resetNavigation();
           const continuous = owner !== undefined && owner === resourceOwner(this.resourceRevision);
           if (!continuous) this.resourceReadyOwner = undefined;
           if (!event.ready || event.resourceRevision === undefined || event.resourceRevision !== this.resourceRevision) this.clearOpenError();
@@ -277,6 +289,14 @@ export class LibraryUiCoordinator {
   private patch(patch: Partial<LibraryUiSnapshot>): void {
     if (!this.closed) this.state$.next({ ...this.snapshot(), ...patch });
   }
+  private resetNavigation(): void {
+    this.auxiliarySequence++;
+    this.navigationSequence++;
+    this.navigationPending = true;
+    const error = this.snapshot().error === this.navigationError ? undefined : this.snapshot().error;
+    this.navigationError = undefined;
+    this.patch({ error, scopeCounts: {}, sourceCounts: undefined, countsRevision: undefined, collections: { items: [], total: 0 } });
+  }
   private report(error: unknown): void {
     if (libraryQueryErrorCode(error) === "library-query-updating") this.patch({ updating: true, error: undefined });
     else this.patch({ error: message(error) });
@@ -295,6 +315,7 @@ export class LibraryUiCoordinator {
       !this.ready ||
       this.view.snapshot().route !== "library" ||
       this.refreshRunning ||
+      this.interactiveRead ||
       this.refreshTimer !== undefined
     )
       return;
@@ -314,7 +335,8 @@ export class LibraryUiCoordinator {
     this.scheduleRefresh();
   }
   private async refreshVisible(): Promise<void> {
-    if (this.closed || !this.ready || this.view.snapshot().route !== "library") return;
+    if (this.closed || !this.ready || this.interactiveRead || this.view.snapshot().route !== "library") return;
+    const query = this.view.snapshot().query, navigation = this.openSequence;
     this.dirty = false;
     this.refreshRunning = true;
     try {
@@ -323,10 +345,14 @@ export class LibraryUiCoordinator {
       if (refreshDisplayResources) this.invalidateResources(false);
       this.artworkDirty = false;
       await this.view.refreshPreservingWindow();
+      if (!this.ownsVisibleQuery(query, navigation)) return;
       if (this.ready && this.view.snapshot().loadingMore) await this.view.resumePendingAppend();
+      if (!this.ownsVisibleQuery(query, navigation)) return;
       await this.refreshAuxiliary();
+      if (!this.ownsVisibleQuery(query, navigation)) return;
       const selected = this.view.snapshot().selectedId;
       if (selected) await this.refreshSelected(selected, true);
+      if (!this.ownsVisibleQuery(query, navigation) || this.view.snapshot().selectedId !== selected) return;
       const owner = resourceOwner(resourceRevision);
       // Finish this admitted same-owner pass even if unrelated indexing advanced
       // the global counter; the existing dirty bit schedules one follow-up.
@@ -341,7 +367,9 @@ export class LibraryUiCoordinator {
   }
   async enterLibrary(): Promise<void> {
     if (!this.canNavigate()) return;
-    this.openSequence++;
+    const navigation = ++this.openSequence;
+    this.interactiveRead = undefined;
+    this.auxiliarySequence++;
     this.revisionRetryUsed = false;
     if (this.dirty) {
       this.invalidateResources(false);
@@ -351,8 +379,11 @@ export class LibraryUiCoordinator {
     this.options.navigate("/app/library");
     void this.readDeletionPending();
     this.dirty = false;
+    const query = this.view.snapshot().query;
     await this.view.returnToLibrary();
+    if (!this.ownsVisibleQuery(query, navigation) || this.interactiveRead) return;
     await this.refreshAuxiliary();
+    if (!this.ownsVisibleQuery(query, navigation)) return;
     const selected = this.view.snapshot().selectedId;
     if (selected) await this.refreshSelected(selected, false);
   }
@@ -364,16 +395,34 @@ export class LibraryUiCoordinator {
   }
   async commitQuery(query: LibraryQuery): Promise<void> {
     if (this.closed) return;
+    const navigation = this.openSequence, owner = {};
+    this.interactiveRead = owner;
     this.revisionRetryUsed = false;
     this.auxiliarySequence++;
     this.patch({ bands: { items: [] } });
-    await this.view.commitQuery(query);
-    if (this.snapshot().countsRevision !== this.view.snapshot().page?.revision) await this.refreshAuxiliary();
-    else await this.refreshBands();
-    if (!this.view.snapshot().selectedId) {
-      this.selectedSequence++;
-      this.patch({ sameMap: undefined });
+    try {
+      const pending = this.view.commitQuery(query);
+      const committed = this.view.snapshot().query;
+      await pending;
+      if (this.interactiveRead !== owner || !this.ownsVisibleQuery(committed, navigation) || !this.view.snapshot().page) return;
+      if (this.snapshot().countsRevision !== this.view.snapshot().page?.revision) await this.refreshAuxiliary();
+      else await this.refreshBands();
+      if (this.interactiveRead === owner && !this.view.snapshot().selectedId) {
+        this.selectedSequence++;
+        this.patch({ sameMap: undefined });
+      }
+    } finally {
+      this.finishInteractiveRead(owner);
     }
+  }
+  private finishInteractiveRead(owner: object): void {
+    if (this.interactiveRead !== owner) return;
+    this.interactiveRead = undefined;
+    if (this.dirty) this.scheduleRefresh();
+  }
+  private ownsVisibleQuery(query: LibraryQuery, navigation = this.openSequence): boolean {
+    return !this.closed && navigation === this.openSequence && this.view.snapshot().route === "library" &&
+      this.view.snapshot().query === query;
   }
   async select(id: string | null): Promise<void> {
     if (id === this.view.snapshot().selectedId && this.view.snapshot().selected) return;
@@ -476,17 +525,17 @@ export class LibraryUiCoordinator {
   }
   private async refreshAuxiliary(): Promise<void> {
     const sequence = ++this.auxiliarySequence, statusSequence = ++this.statusSequence;
+    const query = this.view.snapshot().query;
     this.statusDirty = false;
     const results = await Promise.allSettled([
       this.transport.request({ method: "status" }),
       this.transport.request({ method: "analysis-settings" }),
-      this.query.collections({ limit: 100 }),
-      this.query.bands(this.view.snapshot().query, { limit: 100 }),
-      this.readCounts(),
+      this.query.bands(query, { limit: 100 }),
+      this.refreshNavigation(),
       this.transport.request({ method: "query-player-names" }),
     ]);
-    if (this.closed || sequence !== this.auxiliarySequence) return;
-    const [status, analysis, collections, bands, counts, names] = results,
+    if (sequence !== this.auxiliarySequence || !this.ownsVisibleQuery(query)) return;
+    const [status, analysis, bands, , names] = results,
       sources = { ...this.snapshot().sources };
     if (statusSequence === this.statusSequence) {
       if (this.sourceError?.owner !== "action")
@@ -500,119 +549,133 @@ export class LibraryUiCoordinator {
     } else if (this.sourceError?.owner !== "action")
       this.sourceError = { owner: "auxiliary", message: message(analysis.reason) };
     sources.error = this.sourceError?.message;
-    const matchingCollections =
-      collections.status === "fulfilled" && collections.value && this.matchesPageRevision(collections.value);
     const matchingBands = bands.status === "fulfilled" && bands.value && this.matchesPageRevision(bands.value);
-    const matchingCounts =
-      counts.status === "fulfilled" && counts.value.coherent && this.matchesPageRevision(counts.value);
     this.patch({
       sources,
       myNames:
         names.status === "fulfilled"
           ? { ...(names.value as LibraryPlayerNames), loading: false }
           : { ...this.snapshot().myNames, loading: false, error: message(names.reason) },
-      collections: matchingCollections && collections.value ? collections.value : { items: [], total: 0 },
       bands: matchingBands && bands.value ? bands.value : { items: [] },
-      scopeCounts: matchingCounts ? counts.value.scopeCounts : {},
-      sourceCounts: matchingCounts ? counts.value.sourceCounts : undefined,
-      countsRevision: matchingCounts ? counts.value.revision : undefined,
-      updating: !matchingCollections || !matchingBands || !matchingCounts || !this.ready,
+      updating: this.navigationPending || !matchingBands || !this.ready,
     });
-    if (
-      (collections.status === "fulfilled" && collections.value && !matchingCollections) ||
-      (bands.status === "fulfilled" && bands.value && !matchingBands) ||
-      (counts.status === "fulfilled" && !matchingCounts)
-    )
-      this.refreshRevisionMismatch();
-    if (collections.status === "rejected") this.report(collections.reason);
+    if (bands.status === "fulfilled" && bands.value && !matchingBands)
+      await this.repairBands(query);
+    if (sequence !== this.auxiliarySequence || !this.ownsVisibleQuery(query)) return;
+    if (bands.status === "fulfilled" && bands.value && !matchingBands) this.refreshRevisionMismatch();
     if (bands.status === "rejected") this.report(bands.reason);
-    if (counts.status === "rejected") this.report(counts.reason);
   }
-  private async readCounts(): Promise<
-    Pick<LibraryUiSnapshot, "scopeCounts" | "sourceCounts"> & { revision?: string; coherent: boolean }
-  > {
-    const kinds = ["all", "recent", "favourites"] as const;
-    const [pages, facet] = await Promise.all([
-      Promise.all(
-        kinds.map(
-          (kind) =>
-            this.transport.request({
-              method: "query-page",
-              query: { scope: { kind }, limit: 1 },
-            }) as Promise<LibraryQueryPage>,
-        ),
-      ),
-      this.transport.request({
-        method: "query-facets",
-        field: "source",
-        query: {},
-        options: { limit: 100 },
-      }) as Promise<LibraryFacetPage>,
-    ]);
-    const scopeCounts = Object.fromEntries(kinds.map((kind, index) => [kind, pages[index].total])),
-      sourceCounts = Object.fromEntries(
-        (["stable", "replays", "lazer", "imported"] as const).map((kind) => [
-          kind,
-          facet.items.find((item) => item.value === kind)?.count ?? 0,
-        ]),
-      );
-    return {
-      scopeCounts,
-      sourceCounts,
-      revision: facet.revision,
-      coherent: pages.every((page) => page.revision === facet.revision),
+  private async refreshNavigation(): Promise<void> {
+    // Counts and the collection directory describe the entire library. Publish either
+    // read when it settles, even if the active search or its PP bands are still loading.
+    const sequence = ++this.navigationSequence, navigation = this.openSequence;
+    const current = () => !this.closed && sequence === this.navigationSequence && navigation === this.openSequence &&
+      this.view.snapshot().route === "library";
+    if (!current()) return;
+    const read = async (result: Promise<Partial<LibraryUiSnapshot> | undefined>, unavailable: Partial<LibraryUiSnapshot>) => {
+      try {
+        const patch = await result;
+        if (patch && current()) this.patch(patch);
+        return undefined;
+      } catch (error) {
+        if (current() && !navigationReadPending(error)) this.patch(unavailable);
+        return error;
+      }
     };
+    const counts = this.transport.request({ method: "query-navigation-counts" }).then(raw => {
+      const { revision, scopeCounts, sourceCounts } = raw as LibraryNavigationCounts;
+      return { countsRevision: revision, scopeCounts, sourceCounts };
+    });
+    const collections = this.query.collections({ limit: 100 }).then(page => {
+      if (!page) return;
+      const previous = this.snapshot().collections;
+      // An ordinary refresh of the same directory cannot discard a user-expanded tail.
+      if (page.revision !== undefined && previous.revision === page.revision && previous.items.length > page.items.length) return;
+      return { collections: page };
+    });
+    const errors = await Promise.all([
+      read(counts, { scopeCounts: {}, sourceCounts: undefined, countsRevision: undefined }),
+      read(collections, { collections: { items: [], total: 0 } }),
+    ]);
+    if (!current()) return;
+    this.navigationPending = errors.some(navigationReadPending);
+    if (this.navigationPending) this.refreshRevisionMismatch();
+    const terminal = errors.find(error => error !== undefined && !navigationReadPending(error));
+    if (terminal !== undefined) {
+      this.navigationError = message(terminal);
+      this.report(terminal);
+    } else if (this.navigationError !== undefined) {
+      if (this.snapshot().error === this.navigationError) this.patch({ error: undefined });
+      this.navigationError = undefined;
+    }
   }
   private async refreshBands(): Promise<void> {
     // A commit installs a fresh normalized query before awaiting its rows/reveal.
     // Equal database revisions alone cannot qualify a response from the old query.
-    const query = this.view.snapshot().query;
+    const query = this.view.snapshot().query, navigation = this.openSequence;
     try {
       const bands = await this.query.bands(query, { limit: 100 });
-      if (this.closed || this.view.snapshot().query !== query) return;
+      if (!this.ownsVisibleQuery(query, navigation)) return;
       if (bands && this.matchesPageRevision(bands)) this.patch({ bands });
       else if (bands) {
-        this.patch({ bands: { items: [] } });
-        this.refreshRevisionMismatch();
+        this.patch({ bands: { items: [] }, updating: true });
+        await this.repairBands(query);
       }
     } catch (error) {
-      if (!this.closed && this.view.snapshot().query === query) this.report(error);
+      if (this.ownsVisibleQuery(query, navigation)) this.report(error);
     }
   }
-  async loadMoreBands(): Promise<void> {
-    const previous = this.snapshot().bands;
-    if (!previous.next) return;
-    const query = this.view.snapshot().query;
+  private async repairBands(query: LibraryQuery): Promise<void> {
+    const navigation = this.openSequence;
     try {
-      const page = await this.query.bands(query, { limit: 100, cursor: previous.next });
-      if (this.closed || this.view.snapshot().query !== query) return;
+      const bands = await this.view.repairPageBands();
+      if (bands && this.ownsVisibleQuery(query, navigation) && this.matchesPageRevision(bands)) {
+        this.patch({ bands, updating: !this.ready || this.navigationPending });
+      }
+    } catch (error) {
+      if (this.ownsVisibleQuery(query, navigation)) this.report(error);
+    }
+  }
+  async loadMoreBands(next = this.snapshot().bands.next, query = this.view.snapshot().query): Promise<void> {
+    const previous = this.snapshot().bands, navigation = this.openSequence;
+    if (!next || previous.next !== next || !this.ownsVisibleQuery(query) || !this.matchesPageRevision(previous)) return;
+    try {
+      const page = await this.query.bands(query, { limit: 100, cursor: next });
+      if (!this.ownsVisibleQuery(query, navigation)) return;
       if (page && page.revision === previous.revision && this.matchesPageRevision(page))
         this.patch({ bands: { ...page, items: [...previous.items, ...page.items] } });
       else if (page) {
         this.patch({ bands: { items: [] } });
-        this.refreshRevisionMismatch();
+        await this.repairBands(query);
       }
     } catch (error) {
-      if (!this.closed && this.view.snapshot().query === query) this.report(error);
+      if (this.ownsVisibleQuery(query, navigation)) this.report(error);
     }
   }
-  async jumpBand(key: string): Promise<void> {
-    const band = this.snapshot().bands.items.find((item) => item.key === key);
-    if (band) await this.view.reveal(band.anchorId);
+  async jumpBand(key: string, renderedBands = this.snapshot().bands.items, query = this.view.snapshot().query): Promise<void> {
+    const band = renderedBands.find((item) => item.key === key);
+    if (!band || !this.ownsVisibleQuery(query)) return;
+    const owner = {};
+    this.interactiveRead = owner;
+    try { await this.view.reveal(band.anchorId); }
+    finally { this.finishInteractiveRead(owner); }
   }
   async loadMoreCollections(): Promise<void> {
     const previous = this.snapshot().collections;
     if (!previous.next) return;
+    const navigation = this.openSequence;
     try {
       const page = await this.query.collections({ limit: 100, after: previous.next });
-      if (page && page.revision === previous.revision && this.matchesPageRevision(page))
+      if (navigation !== this.openSequence || this.view.snapshot().route !== "library" || this.snapshot().collections !== previous) return;
+      if (page && page.revision === previous.revision)
         this.patch({ collections: { ...page, items: [...previous.items, ...page.items] } });
       else if (page) {
-        this.patch({ collections: { items: [], total: 0 } });
         this.refreshRevisionMismatch();
       }
     } catch (error) {
-      this.report(error);
+      if (navigation !== this.openSequence || this.view.snapshot().route !== "library" || this.snapshot().collections !== previous) return;
+      if (navigationReadPending(error)) this.refreshRevisionMismatch();
+      else this.report(error);
     }
   }
   async membershipTarget(id: string | null): Promise<void> {
@@ -669,14 +732,18 @@ export class LibraryUiCoordinator {
   }
   private async refreshSelected(id: string, refreshDetail: boolean): Promise<void> {
     const sequence = ++this.selectedSequence;
+    const navigation = this.openSequence;
+    const current = () => !this.closed && navigation === this.openSequence && sequence === this.selectedSequence &&
+      this.view.snapshot().route === "library" && this.view.snapshot().selectedId === id;
     if (refreshDetail) await this.view.refreshSelectedDetail();
+    if (!current()) return;
     try {
       const sameMap = await this.query.sameMap(id, { sort: "pp", direction: "desc", limit: 16 });
-      if (this.closed || sequence !== this.selectedSequence || this.view.snapshot().selectedId !== id) return;
+      if (!current()) return;
       this.patch({ sameMap });
       await this.refreshResources();
     } catch (error) {
-      if (sequence === this.selectedSequence) this.report(error);
+      if (current()) this.report(error);
     }
   }
   visibleReplays(ids: string[]): void {
@@ -820,7 +887,7 @@ export class LibraryUiCoordinator {
       return;
     }
     if (action.type === "reopen") {
-      if (current) {
+      if (current && current.result?.state !== "complete") {
         this.patch({ deletion: { ...current, open: true } });
         if (current.result && !current.phase) await this.readDeletionIdentity(current.result, this.deletionSequence);
       }
@@ -913,7 +980,7 @@ export class LibraryUiCoordinator {
       const result = await response;
       if (this.closed || sequence !== this.deletionSequence) return;
       this.rememberDeletion(result);
-      const open = this.snapshot().deletion?.open ?? false;
+      const open = result.state !== "complete" && Boolean(this.snapshot().deletion?.open);
       if ((result.state === "complete" || result.sourceDeletionComplete) && [result.replayId, operation.replayId].includes(this.view.snapshot().selectedId ?? "")) {
         this.view.closePanel([]);
         this.selectedSequence++;
@@ -980,9 +1047,47 @@ export class LibraryUiCoordinator {
     );
     return saved;
   }
+  /** Welcome suggestions: the most-played names across the whole Library. */
+  welcomeTopNames(limit = 4): Promise<LibraryFacetPage | undefined> {
+    return this.query.welcomeFacets("player", { limit, order: "count" });
+  }
+  /** Replays recorded under a typed name, matched ignoring capitals as Me matches. Undefined when the read was superseded. */
+  async welcomeNameCount(name: string): Promise<number | undefined> {
+    const page = await this.query.welcomeNameFacets("player", { search: name, limit: 100, order: "count" });
+    if (!page) return undefined;
+    const wanted = name.toLocaleLowerCase();
+    return page.items.filter(item => item.value.toLocaleLowerCase() === wanted).reduce((sum, item) => sum + item.count, 0);
+  }
+  async welcomeMostReplayedMaps(limit = 8): Promise<LibraryMostReplayedMap[]> {
+    return (await this.query.mostReplayedMaps(limit))?.items ?? [];
+  }
+  /** Names aren't saved yet, so this filters by the picked names themselves, not Me. */
+  async welcomeBestPlays(names: string[], limit = 8): Promise<LibraryQueryItem[]> {
+    if (!names.length) return [];
+    const page = await this.query.welcomePage({ filters: [{ field: "player", values: names }], sort: "pp", direction: "desc", limit });
+    return page?.items ?? [];
+  }
+  welcomeArt(ids: string[]): void {
+    this.visibleReplays(ids);
+  }
+  /**
+   * Save: store the names (a failure rejects and leaves the welcome open), turn on Me as first-time setup does,
+   * Saved names are what keep the welcome away afterwards. Skip remembers a confirmed skip, the only thing stored.
+   */
+  async finishWelcome(result: { kind: "saved"; names: string[] } | { kind: "skipped" }): Promise<void> {
+    if (this.closed) return;
+    if (result.kind === "skipped") {
+      this.view.skipWelcome();
+      return;
+    }
+    await this.saveMyNames(result.names);
+    // The query switches to Me at once; its page keeps loading behind the welcome's exit.
+    await this.commitQuery(libraryMeQuery(this.view.snapshot().query));
+  }
   async sourceAction(input: LibraryRequest): Promise<LibraryImportSummary | undefined> {
     try {
       const result = await this.transport.request(input);
+      if (input.method === "source-enabled") this.resetNavigation();
       this.sourceError = undefined;
       this.patch({ sources: { ...this.snapshot().sources, error: undefined } });
       await this.refreshAuxiliary();

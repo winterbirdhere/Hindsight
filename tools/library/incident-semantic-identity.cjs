@@ -32,11 +32,13 @@ const storeImports = ['node:sqlite','crypto','@rewind/osu-performance/protocol',
   './library-performance-context','./library-preparation-store','./library-source-binding','./library-source-metrics',
   '../../../../shared/library-analysis','./library-timeline-target','./library-fc-target',
   './library-current-replay-authority','./library-query-readiness','./library-analysis-activity','./library-resource-changes',
-  '../../../../shared/replay-library-metrics','./library-deletion-store','./library-content-identity'];
+  '../../../../shared/replay-library-metrics','./library-deletion-store','./library-content-identity','./library-native-map-catalogue',
+  './library-score-submission'];
 const storeQueryEdges = {
   './library-query': 'Passive reader creation only; no C producer or admission decision.',
   './library-query-projection': 'Derived scalar cache, query evidence revision and query-only Unicode player fold registration; callbacks invoke Store-owned admission methods whose full source is hashed. Recorded admission SQL is traversed independently through library-recorded-evidence.',
   './library-query-invalidation': 'Bounded dirty/scope queues; not a C classifier, evidence or target producer.',
+  './library-score-submission': 'Store migrates the submission tables and retains source score IDs for filtering. The query projection hashes the classifier and its backfill. Metric admission and publication do not read these tables.',
   './library-query-readiness': 'Read-only committed-queue/schema inspection for passive query readiness and source-only notification proof; no metric/admission writes. Store callers and semantic-dirty guards remain fully hashed.',
   './library-analysis-activity': 'Connection-local TEMP display/status counters and triggers observing existing intent/eligibility rows; writes only its TEMP projection, never admits work or publishes metrics/query evidence. Store construction/call sites remain fully hashed; recorded admission evidence is independently traversed through library-recorded-evidence.',
 };
@@ -48,7 +50,7 @@ const storeBindings = ['DatabaseSync','randomUUID','PERFORMANCE_ENGINE_VERSION',
   'LIBRARY_NUMERIC_PROJECTION_VERSION,LIBRARY_REPLAY_PARSER_VERSION,LIBRARY_RESOURCE_PREPARATION_VERSION',
   'libraryTimelineTarget','libraryFcTarget','LibraryCurrentReplayAuthorities,currentReplayDescriptor','libraryQueryReadiness','LibraryAnalysisActivityStore','LibraryResourceChangesJournal',
   'libraryRxTimingCertificate,LIBRARY_RX_TIMING_EVIDENCE_KEYS','LibraryDeletionStore',
-  'contentIdentityKey,contentIdentityNativeMatches,validatedContentIdentity'];
+  'contentIdentityKey,contentIdentityNativeMatches,validatedContentIdentity','LibraryNativeMapCatalogue','LibraryScoreSubmissionIndex'];
 const configs = ['package.json', 'yarn.lock', 'tsconfig.base.json',
   'apps/desktop/frontend/tsconfig.json', 'apps/desktop/frontend/tsconfig.app.json',
   'apps/desktop/main/tsconfig.json', 'apps/desktop/main/tsconfig.app.json',

@@ -7,9 +7,11 @@ import { LibraryNumericalRecipeStore } from "./library-numerical-recipe-store";
 import { numericalModsHash, numericalProfileKey, validateNumericalRecipe } from "./library-numerical-profile";
 import { LibraryIncidentRecipeStore } from "./library-incidents-store";
 import { LibraryQueryProjection, registerLibraryPlayerFold, LIBRARY_FILTER_EVIDENCE_REVISION } from "./library-query-projection";
+import { LibraryScoreSubmissionIndex } from "./library-score-submission";
 import { LibraryQueryInvalidation, LibraryQueryInvalidationScope } from "./library-query-invalidation";
 import { LibraryResourceChangesJournal } from "./library-resource-changes";
 import { LibrarySourceAdmission } from "./library-source-admission";
+import { LibraryNativeMapCatalogue } from "./library-native-map-catalogue";
 import { LibraryQueryReader } from "./library-query";
 import { libraryKnownNonstandardSql } from "./library-recorded-evidence";
 import { libraryQueryReadiness } from "./library-query-readiness";
@@ -80,6 +82,7 @@ export interface LibraryOpenLocation extends LibraryLocationTicket {
   kind: LibrarySourceRegistration["kind"]; directory: string; metadata: Record<string, unknown>;
 }
 export interface LibraryMapTicket {
+  verifiedMapSha256?:string;
   sourceId: string; sourceConfigRevision: number; generation: string; sourceKey: string; md5: string; locator: string;
 }
 export interface LibraryOpenMap extends LibraryMapTicket {
@@ -100,6 +103,7 @@ export class LibraryStore {
   readonly metrics: LibraryMetricStore;
   readonly preparations: LibraryPreparationStore;
   readonly performanceCache: LibraryPerformanceCache;
+  readonly nativeMaps: LibraryNativeMapCatalogue;
   readonly incidents:LibraryIncidentRecipeStore;
   readonly deletions:LibraryDeletionStore;
   private readonly numericalRecipes: LibraryNumericalRecipeStore;
@@ -124,9 +128,11 @@ export class LibraryStore {
 
   constructor(path: string, private readonly sessionId: string, private readonly sourceOrigin: LibrarySourceOriginLookup = () => undefined) {
     this.db = new DatabaseSync(path, { enableForeignKeyConstraints: true, enableDoubleQuotedStringLiterals: false });
+    this.nativeMaps=new LibraryNativeMapCatalogue(this.db,work=>this.transaction(work),
+      (id,generation)=>this.queueMapGarbage(id,generation),()=>this.touchSourceMapRevisionInTransaction());
     try {
       const version = Number(this.db.prepare("PRAGMA user_version").get()?.user_version);
-      if (version > 29) throw new Error("Unsupported library database version");
+      if (version > 31) throw new Error("Unsupported library database version");
       registerLibraryPlayerFold(this.db);
       // Give indexed library scans a 64 MiB pager-cache target on this connection only.
       // SQLite allocates on demand; this is not a process memory cap or a persisted database default.
@@ -230,6 +236,7 @@ export class LibraryStore {
         CREATE INDEX content_identity_key ON content_identity_certificates(identity_key,verified_session);
         CREATE TABLE content_identity_groups(replay_id TEXT PRIMARY KEY REFERENCES replays(id),preferred_sha256 TEXT NOT NULL REFERENCES contents(sha256));
         PRAGMA user_version=29;`));
+      if(version<30)this.transaction(()=>LibraryScoreSubmissionIndex.migrate(this.db));
       if(!this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='content_identity_metric_owners'").get())this.transaction(()=>{
         this.db.exec(`CREATE TABLE content_identity_metric_owners(replay_id TEXT PRIMARY KEY REFERENCES replays(id),owner_id TEXT NOT NULL REFERENCES replays(id));
           INSERT INTO query_projection_dirty(id,flags) SELECT replay_id,1 FROM content_identity_groups WHERE true ON CONFLICT(id) DO UPDATE SET flags=flags|1;`);
@@ -274,6 +281,8 @@ export class LibraryStore {
       this.numericalRecipes = new LibraryNumericalRecipeStore(this.db,this.metrics,this.sourceOrigin);
       this.performanceRecipes = new LibraryPerformanceRecipeStore(this.db,this.metrics,id=>this.performanceDependencies(id));
       this.incidents=new LibraryIncidentRecipeStore(this.db,this.metrics);
+      if(version<31)this.transaction(()=>LibraryPerformanceRecipeStore.migrateStableRelax(this.db,
+        ids=>this.queryProjection!.flushInTransaction(ids.length,ids)),false,false,false);
       this.metrics.recover();
       this.preparations.recover();
       this.deletions.retireBlockedAnalysis();
@@ -303,7 +312,7 @@ export class LibraryStore {
     // disabled sources. Settled scalar rows avoid JSON; only pending evidence falls back.
     return Number(this.db.prepare(`SELECT count(*) AS n FROM replays r
       LEFT JOIN query_projection q ON q.id=r.id LEFT JOIN query_projection_dirty d ON d.id=r.id
-      WHERE r.merged_into IS NULL AND NOT EXISTS(SELECT 1 FROM deleted_replays x WHERE x.replay_id=r.id) AND CASE WHEN q.filter_evidence_revision IN ('recorded-filter-evidence-v2',?) AND (d.id IS NULL OR (d.flags & 1)=0)
+      WHERE r.merged_into IS NULL AND NOT EXISTS(SELECT 1 FROM deleted_replays x WHERE x.replay_id=r.id) AND CASE WHEN q.filter_evidence_revision IN ('recorded-filter-evidence-v2','result-filter-evidence-v3',?) AND (d.id IS NULL OR (d.flags & 1)=0)
       THEN q.standard_excluded=0 ELSE NOT ${libraryKnownNonstandardSql("r.id","r.metadata")} END`).get(LIBRARY_FILTER_EVIDENCE_REVISION)?.n);
   }
   sourceEnabled(sourceId: string): boolean { return this.db.prepare("SELECT enabled*configured AS enabled FROM sources WHERE id=?").get(sourceId)?.enabled === 1; }
@@ -381,7 +390,9 @@ export class LibraryStore {
     if(!this.incidentIdentityPending())return{updated:0,pending:false};
     if(this.queryProjectionPending())return{updated:0,pending:this.incidentIdentityPending()};
     const projection=this.queryProjection;if(!projection)throw Error("Query projection is not initialized");
-    return this.transaction(()=>projection.maintainIdentityInTransaction(),false);
+    const {updated,pending,publish}=this.transaction(()=>projection.maintainIdentityInTransaction(),false,false);
+    if(publish!==false)this.libraryChanged?.();
+    return{updated,pending};
   }
   sourceAdmissionPending():number {return this.sourceAdmission?.pendingCount()??0;}
   maintainSourceAdmission():{processed:number;pending:number} {
@@ -538,9 +549,11 @@ export class LibraryStore {
       if(this.db.prepare("SELECT 1 FROM map_scans WHERE source_id=? AND pending_generation=?").get(sourceId,generation))this.clearPendingMap(sourceId);
     },false);
   }
-  finishMapScan(sourceId: string, generation: string, reuseEquivalentCatalog = false): void {
+  finishMapScan(sourceId: string, generation: string, reuseEquivalentCatalog = false, recoveryCursor?: string): void {
     this.transaction(() => {
       this.mapScan(sourceId, generation);
+      if(recoveryCursor!==undefined)this.db.prepare(`INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value
+        WHERE value IS NOT excluded.value`).run("stable-map-recovery-cursor:"+sourceId,recoveryCursor);
       const old=this.db.prepare("SELECT current_generation FROM map_scans WHERE source_id=?").get(sourceId)?.current_generation;
       if (reuseEquivalentCatalog === true && typeof old === "string") {
         // Compare indexed rows in both directions without materializing a catalog in JS.
@@ -561,10 +574,56 @@ export class LibraryStore {
   mapCandidates(md5: string, limit = 64): { items: LibraryMapCandidate[]; truncated: boolean } {
     if (!/^[a-f\d]{32}$/.test(md5) || !Number.isInteger(limit) || limit < 1 || limit > 256) throw new Error("Invalid map query");
     const rows = this.db.prepare(`SELECT m.* FROM maps m JOIN map_scans g ON g.source_id=m.source_id AND g.current_generation=m.generation
-      JOIN sources s ON s.id=m.source_id WHERE s.enabled=1 AND s.configured=1 AND m.md5=? ORDER BY m.source_id,m.source_key LIMIT ?`).all(md5, limit + 1);
+      JOIN sources s ON s.id=m.source_id WHERE s.enabled=1 AND s.configured=1 AND m.md5=?
+      AND NOT(m.locator IS NULL AND m.source_key='stable-repair:'||m.md5) ORDER BY m.source_id,m.source_key LIMIT ?`).all(md5, limit + 1);
     return { items: rows.slice(0, limit).map(row => ({ sourceId: String(row.source_id), generation: String(row.generation), sourceKey: String(row.source_key), md5: String(row.md5),
       locator: row.locator === null ? null : String(row.locator), state: row.state as LibraryMapCandidate["state"], metadata: JSON.parse(String(row.metadata)) })),
       truncated: rows.length > limit };
+  }
+
+  /** Only prior checked alternate paths and failed preparations need a Stable file probe. */
+  stableMapRecoveryInputs(sourceId:string) {
+    const prior=this.db.prepare(`SELECT m.md5,m.locator,m.metadata FROM map_scans g JOIN maps m ON
+      m.source_id=g.source_id AND m.generation=g.current_generation WHERE g.source_id=? AND
+      m.source_key>='stable-repair:' AND m.source_key<'stable-repair;' ORDER BY m.source_key`).iterate(sourceId);
+    const previous=new Map<string,{locator:string;songsRoot:string;stamp:unknown;active:boolean}>();
+    for(const row of prior){
+      const metadata=JSON.parse(String(row.metadata));
+      previous.set(String(row.md5),{locator:String(row.locator??metadata.stableRepairPath),songsRoot:String(metadata.songsRoot),stamp:metadata.stableRepairStamp,
+        active:row.locator!==null||metadata.stableNominalVerified===true});
+    }
+    const key="stable-map-recovery-cursor:"+sourceId;
+    const saved=this.db.prepare("SELECT value FROM settings WHERE key=?").get(key);
+    const cursor:{after?:Parameters<LibraryNativeMapCatalogue["failurePage"]>[0];prior?:string}=saved?JSON.parse(String(saved.value)):{};
+    const ordered=[...previous.keys()],pivot=ordered.findIndex(md5=>md5>(cursor.prior??""));
+    const checkPrevious=new Set(ordered.length?[ordered[Math.max(0,pivot)]]:[]);
+    const hashes=new Set<string>();
+    const declared=this.db.prepare(`SELECT m.metadata FROM maps m JOIN map_scans g
+      ON g.source_id=m.source_id AND g.current_generation=m.generation WHERE m.source_id=? AND m.md5=?
+      AND locator IS NOT NULL AND m.source_key NOT GLOB 'stable-repair:*' LIMIT 8`);
+    const families = new Set<string>();
+    // Advance past the chosen replay even when no match exists. One new chart has its own
+    // entire probe/byte budget. Previously located maps cannot exclude a new discovery.
+    let after=cursor.after;
+    let mapReadFailed=false;
+    for(let page=0;page<8;page++){
+      const failures=this.nativeMaps.failurePage(after,true);let found=false;
+      for(const entry of failures.entries??[]){
+        if(previous.get(entry.md5)?.active)continue;
+        const declarations=declared.all(sourceId,entry.md5);if(!declarations.length)continue;
+        for(const row of declarations){
+          const map=JSON.parse(String(row.metadata)).map;
+          if(map?.artist&&map.title)families.add(JSON.stringify([map.artist,map.title]));
+        }
+        hashes.add(entry.md5);after=entry.after;found=true;
+        mapReadFailed=failures.entries!.some(other=>other.md5===entry.md5&&other.mapReadFailed);
+        break;
+      }
+      if(found)break;
+      after=failures.next;if(!after)break;
+    }
+    const next=JSON.stringify({...(after?{after}:{}),...(checkPrevious.size?{prior:[...checkPrevious].pop()}:{})});
+    return {hashes,previous,checkPrevious,families,mapReadFailed,cursor:next==="{}"&&!saved?undefined:next};
   }
 
   private assertNoRebuild(sourceId: string): void {
@@ -788,7 +847,7 @@ export class LibraryStore {
         typeof after.sourceKey !== "string" || after.sourceKey.length > 32768)) throw new Error("Invalid selected map cursor");
     const rows = this.db.prepare(`SELECT m.*,s.config_revision,s.kind,s.directory FROM maps m
       JOIN map_scans g ON g.source_id=m.source_id AND g.current_generation=m.generation JOIN sources s ON s.id=m.source_id
-      WHERE m.md5=? AND m.locator IS NOT NULL AND m.state='unverified' AND s.enabled=1 AND s.configured=1
+      WHERE s.kind='stable' AND m.md5=? AND m.locator IS NOT NULL AND m.state='unverified' AND s.enabled=1 AND s.configured=1
       AND (m.source_id,m.source_key)>(?,?) ORDER BY m.source_id,m.source_key LIMIT ?`)
       .all(md5, after?.sourceId ?? "", after?.sourceKey ?? "", limit + 1);
     const items: LibraryOpenMap[] = []; let pageBytes = 0;
@@ -813,6 +872,7 @@ export class LibraryStore {
     return this.transaction(()=>this.commitLocationRefreshInTransaction(ticket,observation,undefined,false));
   }
   private commitLocationRefreshInTransaction(ticket: LibraryLocationTicket, observation: LibraryLocationRefresh, map?: LibraryMapTicket,admit=true): LibraryLocationRefreshResult {
+      if(map&&!this.nativeMaps.ticketCurrent(map.sourceId,map.generation,map.sourceKey,map.verifiedMapSha256,true))return{state:"stale"};
       if (map && !this.db.prepare(`SELECT 1 FROM maps m JOIN map_scans g ON g.source_id=m.source_id AND g.current_generation=m.generation
         JOIN sources s ON s.id=m.source_id WHERE m.source_id=? AND m.generation=? AND m.source_key=? AND m.md5=? AND m.locator=?
         AND s.config_revision=? AND s.configured=1 AND s.enabled=1`).get(map.sourceId, map.generation, map.sourceKey, map.md5, map.locator, map.sourceConfigRevision))
@@ -838,6 +898,7 @@ export class LibraryStore {
     const descriptor=currentReplayDescriptor(input),binding=descriptor.input.binding;
     if(!observation.available||observation.sha256!==binding.replaySha256||map&&map.md5!==binding.mapMd5)
       throw new Error("Current replay resource identity mismatch");
+    if(map&&!this.nativeMaps.ticketCurrent(map.sourceId,map.generation,map.sourceKey,binding.mapSha256,true))return{state:"stale"};
     if(!binding.exactMapAndProfile)return{state:"stale"};
     const stale={};
     try {
@@ -934,7 +995,7 @@ export class LibraryStore {
       WHERE r.merged_into IS NULL AND l.replay_id=? AND l.source_id=? AND l.source_key=? AND l.locator=? AND l.sha256 IS ? AND l.revision=?
       AND s.config_revision=? AND s.enabled=1 AND s.configured=1`).get(location.replayId,location.sourceId,location.sourceKey,location.locator,
         location.sha256,location.locationRevision,location.sourceConfigRevision))return false;
-    return !map||!!this.db.prepare(`SELECT 1 FROM maps m JOIN map_scans g ON g.source_id=m.source_id AND g.current_generation=m.generation
+    return !map||this.nativeMaps.ticketCurrent(map.sourceId,map.generation,map.sourceKey)&&!!this.db.prepare(`SELECT 1 FROM maps m JOIN map_scans g ON g.source_id=m.source_id AND g.current_generation=m.generation
       JOIN sources s ON s.id=m.source_id WHERE m.source_id=? AND m.generation=? AND m.source_key=? AND m.md5=? AND m.locator=?
       AND s.config_revision=? AND s.configured=1 AND s.enabled=1`).get(map.sourceId,map.generation,map.sourceKey,map.md5,map.locator,map.sourceConfigRevision);
   }
@@ -1076,6 +1137,7 @@ export class LibraryStore {
       if(evidence.headerMd5&&evidence.sourceMd5&&evidence.headerMd5!==evidence.sourceMd5||(evidence.headerMd5??evidence.sourceMd5)!==map.md5)return{state:"stale"};
       if(map.ticket){
         const t=map.ticket;
+        if(!this.nativeMaps.ticketCurrent(t.sourceId,t.generation,t.sourceKey,map.sha256,true))return{state:"stale"};
         if(t.md5!==map.md5||!this.db.prepare(`SELECT 1 FROM maps m JOIN map_scans g ON g.source_id=m.source_id AND g.current_generation=m.generation
           JOIN sources s ON s.id=m.source_id WHERE m.source_id=? AND m.generation=? AND m.source_key=? AND m.md5=? AND m.locator=?
           AND s.config_revision=? AND s.configured=1 AND s.enabled=1`).get(t.sourceId,t.generation,t.sourceKey,t.md5,t.locator,t.sourceConfigRevision))return{state:"stale"};
@@ -1367,6 +1429,10 @@ export class LibraryStore {
         revision=locations.revision+CASE WHEN locations.replay_id IS NOT excluded.replay_id OR locations.locator IS NOT excluded.locator
           OR locations.sha256 IS NOT excluded.sha256 OR locations.available IS NOT excluded.available OR locations.metadata IS NOT excluded.metadata THEN 1 ELSE 0 END`)
         .run(sourceId, sourceKey, id, locator, observedHash, generation, Number(observation.available), retainedMetadata);
+      if(source.kind==="lazer"&&LibraryScoreSubmissionIndex.observeNative(this.db,sourceId,sourceKey,priorMetadata?String(observedHash):undefined,observation.metadata)){
+        this.db.prepare("INSERT INTO query_projection_dirty(id,flags) VALUES(?,8) ON CONFLICT(id) DO UPDATE SET flags=flags|8").run(id);
+        this.db.exec("UPDATE query_projection_state SET revision=revision+1 WHERE id=1");
+      }
       if (explicit) {
         this.db.prepare("UPDATE counters SET value=value+1 WHERE key='explicit-publication'").run();
         this.db.prepare("UPDATE locations SET explicit_sequence=(SELECT value FROM counters WHERE key='explicit-publication') WHERE source_id=? AND source_key=?")

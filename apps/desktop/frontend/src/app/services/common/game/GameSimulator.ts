@@ -501,6 +501,12 @@ export class GameSimulator {
   private currentInfo: GameplayInfo = defaultGameplayInfo;
   private currentPlaybackTime = 0;
   private scoringEndTime = 0;
+  private scoringFailureEndpoint?: { basis: "health-derived" | "aggregate-inferred"; timeMs: number };
+
+  /** Source-qualified cutoff, in beatmap milliseconds, before any post-fail animation. */
+  getScoringFailureEndpoint(): Readonly<{ basis: "health-derived" | "aggregate-inferred"; timeMs: number }> | undefined {
+    return this.scoringFailureEndpoint;
+  }
   private primaryBeatmap?: Beatmap;
   private primaryReplay?: OsuReplay;
   private timingStatsCache?: {
@@ -661,6 +667,8 @@ export class GameSimulator {
     const scoring = scoringReplayFrames(beatmap, replay);
     const { frames: scoringFrames, endTime: scoringEndTime, domain } = scoring;
     this.scoringEndTime = scoringEndTime;
+    this.scoringFailureEndpoint = domain.endpointBasis === "recorded-end" ? undefined :
+      { basis: domain.endpointBasis, timeMs: scoringEndTime };
     const sourceProfile = isLazerReplay(replay) ? "lazer" : "stable";
     const capture = this.prepareMissCapture(beatmap, replay, domain, options);
     let sourceTrace: ReplayTrace | undefined;
@@ -1117,6 +1125,10 @@ export class GameSimulator {
 
   /** Display-ready timing from the same immutable prefixes used by the classic HUD. */
   getCurrentTimingStats(): { ur: string; bias: string } {
+    return this.getTimingStatsAt(this.currentPlaybackTime);
+  }
+
+  getTimingStatsAt(timeMs: number): { ur: string; bias: string } {
     if (!this.primaryBeatmap || !this.currentState) return { ur: "—", bias: "—" };
     const hits = this.hits;
     const rate = this.primaryBeatmap.gameClockRate;
@@ -1137,7 +1149,7 @@ export class GameSimulator {
         index: new TimingHitIndex(hits, rate, ruleset === "lazer" ? 1 : rate),
       };
     }
-    const count = cache.index.sampleCount(cache.index.prefixEnd(this.currentPlaybackTime));
+    const count = cache.index.sampleCount(cache.index.prefixEnd(timeMs));
     if (count === 0) return { ur: "—", bias: "—" };
     const bias = cache.index.mean(count);
     return {
@@ -1343,6 +1355,7 @@ export class GameSimulator {
     this.lazerHits = [];
     this.currentPlaybackTime = 0;
     this.scoringEndTime = 0;
+    this.scoringFailureEndpoint = undefined;
   }
 
   private validateSimulation(

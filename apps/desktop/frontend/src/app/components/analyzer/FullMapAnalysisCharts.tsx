@@ -12,6 +12,7 @@ import {
 } from "react";
 import type { FullMapMarks } from "../../services/analysis/full-map-analysis-view-model";
 import { REWIND_COLORS, REWIND_FONTS } from "../../styles/tokens";
+import { FullMapCursorHead } from "./FullMapCursorHead";
 import { TIMELINE_MARKS } from "./timeline-markers";
 
 export const FULL_MAP_TIMING_COLORS = { EARLY: "#6fcadd", LATE: "#d990aa" } as const;
@@ -196,6 +197,7 @@ interface ChartTooltipLine {
 interface ChartTooltipProps {
   id: string;
   lines: readonly ChartTooltipLine[];
+  marker?: "dot" | "cursor-head";
   accessibleLabel: string;
   point: Point;
   plotLeft: number;
@@ -300,19 +302,19 @@ function useTimeChartFrame(laneHeight = 0) {
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
-    const measure = () => {
-      const bounds = element.getBoundingClientRect();
-      if (!Number.isFinite(bounds.width) || !Number.isFinite(bounds.height) || bounds.width <= 0 || bounds.height <= 0)
-        return;
-      setSize((previous) =>
-        Math.abs(previous.width - bounds.width) > 0.1 || Math.abs(previous.height - bounds.height) > 0.1
-          ? { width: bounds.width, height: bounds.height }
-          : previous,
-      );
+    // The SVG uses page units. A bounding rect includes the page zoom and is only for pointer coordinates.
+    const setFrame = (width: number, height: number) => {
+      if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+      setSize(previous => Math.abs(previous.width - width) > 0.1 || Math.abs(previous.height - height) > 0.1
+        ? { width, height }
+        : previous);
     };
+    const measure = () => setFrame(element.clientWidth, element.clientHeight);
     measure();
     if (typeof ResizeObserver !== "undefined") {
-      const observer = new ResizeObserver(measure);
+      const observer = new ResizeObserver(([entry]) => {
+        if (entry) setFrame(entry.contentRect.width, entry.contentRect.height);
+      });
       observer.observe(element);
       return () => observer.disconnect();
     }
@@ -551,6 +553,7 @@ function ChartTooltip({
   plotTop,
   plotBottom,
   color = UR_TRACE,
+  marker = "dot",
 }: ChartTooltipProps) {
   const content = lines.reduce((widest, line) => Math.max(widest, tooltipLineWidth(line)), 0);
   const tooltipWidth = Math.min(content + TIP_PAD_X * 2, plotRight - plotLeft);
@@ -579,7 +582,11 @@ function ChartTooltip({
         strokeOpacity={0.72}
         vectorEffect="non-scaling-stroke"
       />
-      <circle cx={point.x} cy={point.y} r={3} fill={PLOT_BACKGROUND} stroke={color} strokeWidth={1.5} />
+      {marker === "cursor-head" ? (
+        <FullMapCursorHead cx={point.x} cy={point.y} r={5} />
+      ) : (
+        <circle cx={point.x} cy={point.y} r={3} fill={PLOT_BACKGROUND} stroke={color} strokeWidth={1.5} />
+      )}
       <rect
         x={tooltipX}
         y={tooltipY}
@@ -1595,8 +1602,8 @@ export function AverageUrOverTimeChart({
         y={plotTop}
         width={plotRight - plotLeft}
         height={plotBottom - plotTop}
-        rx={PLOT_RADIUS}
-        fill={PLOT_BACKGROUND}
+        rx={isAverageMode ? PLOT_RADIUS : 0}
+        fill={isAverageMode ? PLOT_BACKGROUND : "transparent"}
       />
       {urTicks.map((value, index) => {
         const y = yForUr(value);
@@ -1768,6 +1775,7 @@ export function AverageUrOverTimeChart({
       ) : null}
       {activePoint && activePlottedPoint ? (
         <ChartTooltip
+          marker="cursor-head"
           id={tooltipId}
           lines={[
             {

@@ -9,10 +9,28 @@ export const LIBRARY_SORTS = {
   title: { label: "Title", direction: "asc" }, date: { label: "Date played", direction: "desc" },
 } as const;
 export type LibrarySort = keyof typeof LIBRARY_SORTS;
-export const LIBRARY_FILTER_FIELDS = ["stars", "mods", "acc", "miss", "pp", "played", "bpm", "len", "status", "mapper", "grade", "result", "player", "playedon", "ur", "bias", "source", "collection", "review", "astate"] as const;
+export const LIBRARY_FILTER_FIELDS = ["stars", "mods", "acc", "miss", "pp", "played", "bpm", "len", "status", "mapper", "grade", "result", "player", "playedon", "ur", "bias", "source", "collection", "review", "astate", "submission"] as const;
 export type LibraryFilterField = typeof LIBRARY_FILTER_FIELDS[number];
-export type LibraryFacetField = "status" | "mapper" | "grade" | "result" | "player" | "playedon" | "source" | "collection" | "review" | "astate";
+export type LibraryFacetField = "status" | "mapper" | "grade" | "result" | "player" | "playedon" | "source" | "collection" | "review" | "astate" | "submission";
+export type LibraryScoreSubmission = "online" | "offline" | "unknown";
 export type LibraryRecordingClient = "stable" | "lazer" | "unknown";
+export type LibraryComboTier = "pfc" | "fc" | "none";
+/** The verified score and map opened in the viewer, in the recording's scoring profile. */
+export interface LibraryComboIdentity {
+  replaySha256: string;
+  mapSha256: string;
+  mapMd5: string;
+  ruleset: "stable" | "lazer" | "lazer-classic";
+  replayId?: string;
+}
+export interface LibraryComboScore {
+  comboTier: LibraryComboTier;
+  comboReason?: LibraryComboReason;
+  combo: number | null;
+  misses: number | null;
+  mapMaxCombo: number | null;
+}
+export type LibraryComboReason = "score-max" | "recorded-flag" | "analysis" | "failed" | "conflict" | "misses" | "breaks" | "unanalysed" | "unknown";
 export type LibraryFilter =
   | { field: "stars"; basis: "map" | "replay"; min: number | null; max: number | null }
   | { field: "bpm" | "len" | "pp" | "bias"; min: number | null; max: number | null }
@@ -34,6 +52,8 @@ export interface LibraryQueryItem {
   status: string | null; completion: string | null; recordingClient: LibraryRecordingClient; fullCombo: boolean | null; perfectCombo: boolean | null;
   /** A fully qualified current analysis FC. Result includes it under Passed and FC while completion retains recorded provenance. */
   reconstructedFullCombo?: boolean;
+  /** Present on current Library responses. These fields also drive Result membership. */
+  comboTier?: LibraryComboTier; comboReason?: LibraryComboReason;
   favourite: boolean; review: string; isNew: boolean; sourceKinds: string[]; collectionIds: string[]; collectionCount: number;
   analysis: LibraryAnalysisState; analysisError: string | null; available: boolean;
   values: Record<Exclude<LibrarySort, "title"> | "mapStars" | "bias" | "incidents" | "sliderBreaks", number | null>;
@@ -42,8 +62,14 @@ export interface LibraryQueryItem {
 export interface LibraryResultExcluded { unknownOutcome: number; missingBreakEvidence: number }
 export interface LibraryQueryPage { items: LibraryQueryItem[]; total: number; analysisExcluded: number; resultExcluded?: LibraryResultExcluded; revision?: string; next?: string }
 export interface LibraryQueryPreview { count: number; analysisExcluded: number; resultExcluded?: LibraryResultExcluded }
+export interface LibraryNavigationCounts {
+  revision: string;
+  scopeCounts: Record<"all" | "recent" | "favourites", number>;
+  sourceCounts: Record<"stable" | "replays" | "lazer" | "imported", number>;
+}
 export interface LibraryFacetPage { items: { value: string; count: number; label?: string; parentId?: string | null; parentLabel?: string | null }[]; revision?: string; next?: string }
 export interface LibraryCollectionCount { id: string; name: string; parentId: string | null; paletteIndex: number; sequence: number; count: number; childCount?:number }
+export interface LibraryQueryPageWithBands { page: LibraryQueryPage; pageStart: number; anchorFound?: boolean; bands: LibraryQueryBandPage }
 export interface LibraryQueryBandPage { items: { key: string; label: string; count: number; anchorId: string }[]; revision?: string; next?: string }
 export type LibraryQueryReveal = { state: "found"; position: number; page: LibraryQueryPage } | { state: "not-found" };
 /** Bounded anchored page in ordinary query order; before is an upper bound on predecessors. */
@@ -64,7 +90,7 @@ export interface LibrarySnapshotReference { snapshotId: string; total: number; p
 export interface LibrarySnapshotNeighbors extends LibrarySnapshotReference { items: { id: string; position: number }[] }
 export const LIBRARY_QUERY_MAX_RESPONSE_BYTES = 1024 * 1024;
 
-const multi = new Set<string>(["status", "mapper", "grade", "result", "player", "playedon", "source", "collection", "review", "astate"]);
+const multi = new Set<string>(["status", "mapper", "grade", "result", "player", "playedon", "source", "collection", "review", "astate", "submission"]);
 const plain = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const date = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value;
@@ -75,8 +101,8 @@ export function validateLibraryFilter(input: unknown): asserts input is LibraryF
   const field = String(input.field);
   if (multi.has(field)) {
     if (!Array.isArray(input.values) || (!input.values.length && field !== "grade" && !(field === "player" && input.me === true)) || input.values.length > 100 || input.values.some(v => typeof v !== "string" || !v.length || v.length > 65536) || new Set(input.values).size !== input.values.length) fail();
-    if (field === "player" && input.me !== undefined && typeof input.me !== "boolean" || field === "result" && input.values.length !== 1) fail();
-    const enums: Record<string, string[]> = { result: ["passed", "fc", "failed", "unknown"], playedon: ["stable", "lazer", "unknown"], source: ["stable", "replays", "lazer", "imported"], review: ["not-reviewed", "reviewed", "needs-another-look"], astate: ["analysed", "none", "active", "failed"], grade: ["SS", "SSH", "S", "SH", "A", "B", "C", "D", "F"], status: ["ranked", "loved", "qualified", "graveyard", "approved", "pending", "wip"] };
+    if (field === "player" && input.me !== undefined && typeof input.me !== "boolean" || (field === "result" || field === "submission") && input.values.length !== 1) fail();
+    const enums: Record<string, string[]> = { result: ["passed", "fc", "pfc", "failed", "unknown"], submission: ["online", "offline", "unknown"], playedon: ["stable", "lazer", "unknown"], source: ["stable", "replays", "lazer", "imported"], review: ["not-reviewed", "reviewed", "needs-another-look"], astate: ["analysed", "none", "active", "failed"], grade: ["SS", "SSH", "S", "SH", "A", "B", "C", "D", "F"], status: ["ranked", "loved", "qualified", "graveyard", "approved", "pending", "wip"] };
     if (enums[field] && input.values.some(v => !enums[field].includes(v as string))) fail();
   } else if (field === "mods") {
     if (typeof input.mode !== "string" || !["includes", "exactly", "excludes"].includes(input.mode) || !Array.isArray(input.mods) || input.mods.length > 32 || input.mods.some(v => typeof v !== "string" || !/^[A-Z0-9]{1,8}$/.test(v)) || new Set(input.mods).size !== input.mods.length) fail();
@@ -105,7 +131,7 @@ export function validateLibraryQuery(input: unknown): asserts input is LibraryQu
   if (input.cursor !== undefined && (typeof input.cursor !== "string" || input.cursor.length > 131072)) throw new Error("Invalid library cursor");
   if (input.scope !== undefined && (!plain(input.scope) || !["all", "recent", "favourites", "collection"].includes(String(input.scope.kind)) || input.scope.kind === "collection" && (typeof input.scope.id !== "string" || !input.scope.id.length || input.scope.id.length > 512))) throw new Error("Invalid library scope");
   if (input.filters !== undefined) {
-    if (!Array.isArray(input.filters) || input.filters.length > 20) fail();
+    if (!Array.isArray(input.filters) || input.filters.length > LIBRARY_FILTER_FIELDS.length) fail();
     const seen = new Set<string>();
     for (const filter of input.filters) { validateLibraryFilter(filter); if (seen.has(filter.field)) fail(); seen.add(filter.field); }
   }

@@ -35,13 +35,14 @@ const locationTicket = (value: unknown): value is LibraryLocationTicket => recor
   text(value.sourceKey, 32768) && text(value.locator, 32768) && (value.sha256 === null || hash(value.sha256, 64)) &&
   revision(value.locationRevision) && revision(value.sourceConfigRevision);
 const mapTicket = (value: unknown): value is LibraryMapTicket => record(value) && text(value.sourceId) && text(value.generation) &&
-  text(value.sourceKey, 32768) && text(value.locator, 32768) && hash(value.md5, 32) && revision(value.sourceConfigRevision);
+  text(value.sourceKey, 32768) && text(value.locator, 32768) && hash(value.md5, 32) && revision(value.sourceConfigRevision) &&
+  (value.verifiedMapSha256===undefined || hash(value.verifiedMapSha256,64));
 const refresh = (value: unknown): value is LibraryLocationRefresh => record(value) && (value.sha256 === null || hash(value.sha256, 64)) &&
   typeof value.available === "boolean" && (!value.available || value.sha256 !== null) && record(value.metadata) &&
   Buffer.byteLength(JSON.stringify(value.metadata)) <= 64 * 1024 && (value.locator === undefined || text(value.locator, 32768));
 
 const locationKeys=["replayId","sourceId","sourceKey","locator","sha256","locationRevision","sourceConfigRevision","incidentEpochs"];
-const mapKeys=["sourceId","generation","sourceKey","locator","md5","sourceConfigRevision"];
+const mapKeys=["sourceId","generation","sourceKey","locator","md5","sourceConfigRevision","verifiedMapSha256"];
 function currentLocation(value:unknown,open=false):LibraryLocationTicket {
   if(!locationTicket(value)||!keys(value as unknown as Record<string,unknown>,[...locationKeys,...(open?["kind","directory","metadata","analysisRequiresNative"]:[])]))
     throw new Error("Invalid current replay location");
@@ -60,7 +61,8 @@ function currentMap(value:unknown,open=false):LibraryMapTicket {
   const item=value as LibraryMapTicket&Record<string,unknown>;
   if(["kind","directory","metadata"].some(key=>key in item)&&(!open||!text(item.kind)||!["stable","replays","lazer","imported"].includes(item.kind)||
     !absolute(item.directory)||!record(item.metadata)||Buffer.byteLength(JSON.stringify(item.metadata))>64*1024))throw new Error("Invalid current replay open map");
-  return{sourceId:item.sourceId,generation:item.generation,sourceKey:item.sourceKey,locator:item.locator,md5:item.md5,sourceConfigRevision:item.sourceConfigRevision};
+  return{sourceId:item.sourceId,generation:item.generation,sourceKey:item.sourceKey,locator:item.locator,md5:item.md5,sourceConfigRevision:item.sourceConfigRevision,
+    ...(hash(item.verifiedMapSha256,64)?{verifiedMapSha256:item.verifiedMapSha256}:{})};
 }
 function currentBinding(value:unknown,completion=false):void {
   if(!record(value)||!keys(value,["replaySha256","mapSha256","mapMd5","exactMapAndProfile",...(completion?["sourceCompletion"]:[])])||
@@ -180,7 +182,7 @@ export class LibraryUtilityServer {
     try {
       if (value.version !== 1 || !text(value.method) || !record(value.args) || Buffer.byteLength(JSON.stringify(value)) > 2 * 1024 * 1024)
         throw new Error("Invalid library request");
-      if (this.pending.has(id) || this.pending.size >= 64 || (this.pending.size >= 32 && !["stop", "rebuild-stop", "close", "viewer-demand",
+      if (this.pending.has(id) || this.pending.size >= 64 || (this.pending.size >= 32 && !["stop", "rebuild-stop", "close", "viewer-demand", "cancel-native-map-lookup",
         "current-replay-bind","current-replay-store-publish","current-replay-store-release","analysis-settings","query-snapshot-release",
         "metric-settings", "metric-release", "metric-commit", "metric-numerical-handoff", "metric-timeline-handoff", "metric-fc-handoff", "metric-fail", "preparation-release", "preparation-commit", "performance-commit", "preparation-fail", "analysis-resources-confirm", "analysis-dirty-ack"].includes(value.method)))
         throw new Error("Library request queue is busy");
@@ -288,6 +290,30 @@ export class LibraryUtilityServer {
     if(method==="performance-context"){
       if(!record(args.ticket))throw new Error("Invalid performance context ticket");
       return this.service.performanceContext(args.ticket as unknown as LibraryPreparationTicket);
+    }
+    if(method==="resolve-native-map" || method==="cancel-native-map-lookup"){
+      const cancel=method==="cancel-native-map-lookup";
+      if(!keys(args,cancel?["lookupId"]:["md5","lookupId"]) || typeof args.lookupId!=="string" ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(args.lookupId))
+        throw new Error("Invalid native chart lookup identifier");
+      if(cancel)return this.service.cancelNativeMapLookup(args.lookupId);
+      if(!hash(args.md5,32))throw new Error("Invalid native chart lookup");
+      return this.service.resolveNativeMap(args.md5,args.lookupId);
+    }
+    if (method === "prepare-native-map-lookup" || (method === "prepare-map" && args.cachedNativeOnly !== undefined)) {
+      const cached = method === "prepare-map";
+      if (!keys(args,cached ? ["md5","cachedNativeOnly"] : ["md5"]) || !hash(args.md5,32) || (cached && args.cachedNativeOnly !== true))
+        throw new Error("Invalid native chart lookup");
+      if(cached)return this.service.prepareCachedNativeMap(args.md5);
+      return this.service.prepareNativeMapLookup(args.md5);
+    }
+    if(method==="commit-native-map-lookup"){
+      if(!keys(args,["claimId","result"]) || !text(args.claimId) || !record(args.result))throw new Error("Invalid foreground chart observation");
+      return this.service.commitNativeMapLookup(args.claimId,args.result);
+    }
+    if(method==="release-native-map-lookup"){
+      if(!keys(args,["claimId"]) || !text(args.claimId))throw new Error("Invalid foreground chart release");
+      this.service.releaseNativeMapLookup(args.claimId);return null;
     }
     if (method === "prepare-open" || method === "prepare-map") {
       if(args.analysis !== undefined && typeof args.analysis !== "boolean") throw new Error("Invalid analysis resource policy");

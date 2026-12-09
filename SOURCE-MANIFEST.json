@@ -2,15 +2,16 @@
   "ok": true,
   "version": 1,
   "kind": "source",
-  "sourceDigest": "7d48ddd69d327e0ff11c9b2eee1b61ce32c6a3180a824077762c9a6bd3ed9c57",
+  "sourceDigest": "87db8346872f9344d126bc53fbd6fbff92565203f59205ad35e3c4db6241ad3e",
   "sourceDigestDefinition": "SHA-256 over the compact UTF-8 JSON files array in listed order",
-  "planSha256": "11350d65edf362f4a29a922969dab2253a0f3f4e709ce60743965e765278551e",
+  "planSha256": "bf35cbd50b59b0d831af3587ba03f1213420e503360f3444b1e90704e4583b1f",
   "plan": {
     "format": "Hindsight source inventory",
-    "version": "0.1.0",
+    "version": "0.9.0",
     "platform": "Windows x64",
     "testData": "Public upstream sources and generated test inputs"
   },
+  "matchingInstallerSha256": "79f7958d318d6fc29493fa9072c3c2e3f96a96ab0dd43aaf5beb6c8e9d7f5a73",
   "files": [
     {
       "file": ".editorconfig",
@@ -24,8 +25,8 @@
     },
     {
       "file": ".gitattributes",
-      "bytes": 1052,
-      "sha256": "ec924c996735a29f399c30a32b7d9b08ee2d27621edfd20a6cab5297c7155bb4"
+      "bytes": 1196,
+      "sha256": "6a527dfa3623ca8f06cfc3843d26ac892fd1c10c29752019b54ffc8d46a39b7a"
     },
     {
       "file": ".github/workflows/build-release.yml",
@@ -59,8 +60,8 @@
     },
     {
       "file": "apps/desktop/DEVELOPMENT.md",
-      "bytes": 4741,
-      "sha256": "3cc6567fe686dbb5958049ba5c608b20abc51fd997bea142461e191ed1bbbe5e"
+      "bytes": 5037,
+      "sha256": "f0310923cf53a03c3ed76aec798348ed655f1833264cbd6570839ac2e30b48d5"
     },
     {
       "file": "apps/desktop/frontend/.babelrc",
@@ -114,8 +115,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/api.ts",
-      "bytes": 3308,
-      "sha256": "33d4379e782cf51f31a3406c5b2ce8d42c977772cbdbc722ea6fadcd35598e94"
+      "bytes": 3677,
+      "sha256": "8cbf3dfd14abf35c0fee8fcb3cf05280977f7871872298be36dda07c31283e51"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/BaseAudioSettingsPanel.tsx",
@@ -183,39 +184,64 @@
       "sha256": "da16c4c96ac5b8f62716ab5cf659750c0700f9753fda6fe111b5307d0891cdea"
     },
     {
+      "file": "apps/desktop/frontend/src/app/components/analyzer/full-map-art.ts",
+      "bytes": 595,
+      "sha256": "d45673ad8cd70a70086b45dfea26169f1312259c64bb095b2e2f8e56f6ab1db9"
+    },
+    {
       "file": "apps/desktop/frontend/src/app/components/analyzer/full-map-error-causes.ts",
       "bytes": 6396,
       "sha256": "f14f331ae47d33f41600a64251277073b8ad4b168ed3f8bbe3d91fd1c2130280"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/full-map-format.ts",
-      "bytes": 3238,
-      "sha256": "51f2ac6c40c1118e32f9206f7216126b0b98aa9793b1e630c18924a6a26a0c9e"
+      "bytes": 3609,
+      "sha256": "b899d3777e738dc0d99b55602c5aa8f3e352047e702905b1d1b806f6fa61536a"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/analyzer/full-map-scale.ts",
+      "bytes": 1236,
+      "sha256": "28dcf9b8ba8cfac51eeb610f07e202a8043ab8ea4be7ca567a443219f1da1a59"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/full-map-styles.tsx",
-      "bytes": 6927,
-      "sha256": "2649f9ea92e911a5348653cd44c3ea9de5b14fa667e283f2b8e835c3ea4a815e"
+      "bytes": 6899,
+      "sha256": "10bb631dddd80038335cd4bef9e27c6bd312bc8522a93a707b10a5d488a76ef6"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/FullMapAimPanel.tsx",
-      "bytes": 11326,
-      "sha256": "a4a8d549df7f55d5fc2ec4b9dc376e91aac7f8aad0b84f9ee03f2372f83ad9ad"
+      "bytes": 11275,
+      "sha256": "bc87a3f9820b8f26e6fbd67928a342e20d107eeddbd43747b8bc091da0b6eff1"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/FullMapAnalysisCharts.tsx",
-      "bytes": 71329,
-      "sha256": "e7a800484677f56346f77284f518ce0a33b331bd1ebcfef982bb3c771b6d4179"
+      "bytes": 69854,
+      "sha256": "02c96696f893f0777c652e6074c0bdbf35d3e33ab09efe5c8ce0e1e97d827c5d"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/FullMapAnalysisDialog.tsx",
-      "bytes": 21180,
-      "sha256": "7f6e38e5bca685a4be28cc24f3257ffc396d16d68a811fc4ad4299c4e5536891"
+      "bytes": 14426,
+      "sha256": "b8890faa78572a8a8198a00be26f4016f52016fee5ab89f0bfbcab82ba60c5b7"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/analyzer/FullMapBackdrop.tsx",
+      "bytes": 3314,
+      "sha256": "16fb052874a7de071971cc7655e11be3bb13c53706687426bc2f2bc7e3d3e358"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/analyzer/FullMapCursorHead.tsx",
+      "bytes": 756,
+      "sha256": "9ef52a2d39db4dcc2ffc7c7665ee07d32edb916dd5e712b9738b4dc8cba1c668"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/FullMapErrorCauses.tsx",
-      "bytes": 9728,
-      "sha256": "15b1454c01c0aa3539df9b26432a99173ab93d29d6bc4de05012ddc7c8284e68"
+      "bytes": 9256,
+      "sha256": "c70023f815835d6d6c2344f615c549c84b10ea968688dfdca5880a33aa40d03c"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/analyzer/FullMapHero.tsx",
+      "bytes": 10551,
+      "sha256": "112a860742a9a18bb3180b90ab771a3b2e4724a6d9f39f6eec56eb906fac85e2"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/FullMapHoverCard.tsx",
@@ -224,18 +250,18 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/FullMapJudgements.tsx",
-      "bytes": 13708,
-      "sha256": "36909e7fe92c1c9273ebf2d1da73581d151b2d3cd94db1f575a136d530d118e6"
+      "bytes": 11096,
+      "sha256": "236e230da559f52ef6024d550d4d9a1a1681f38f9db87105ed164c5be6a85112"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/FullMapPerformanceSummary.tsx",
-      "bytes": 7226,
-      "sha256": "bd744bc74622aecc76884f6547ab4bacb2b1c51eb8e89c727bd702ef628cb3e6"
+      "bytes": 7959,
+      "sha256": "c6b629c1df278e9cfaf7e1609d558a8e6d5d683893a73559ddc22d272a8fc2f5"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/FullMapTimingDistribution.tsx",
-      "bytes": 12956,
-      "sha256": "6c0cc2d29f97fda09834757c85aac4b3be1894fbd2bded522169c5550c993453"
+      "bytes": 14463,
+      "sha256": "02c26c7daa919cc29240af1e9079f003ce11f84d8c51fa77710cd546728da87b"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/GameCanvas.tsx",
@@ -294,8 +320,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/IncidentsList.tsx",
-      "bytes": 12721,
-      "sha256": "fa07efba8aabe9b7d08dd93c2940ce2287aeb9402944aa346cf058ebc0b3fb98"
+      "bytes": 13165,
+      "sha256": "15b7e08ea86e598d2395a7c2559cb21deb88d696be516e196e74b75b52174720"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/Inspector.tsx",
@@ -349,8 +375,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/ReplayActions.tsx",
-      "bytes": 20514,
-      "sha256": "d86c9dfebf9f7f72a077981ccdbc1cb9b426f8280fbee6ab8c21bc51bc4f1d30"
+      "bytes": 23002,
+      "sha256": "536b19aab913fd4cbebf25f586bfd6254f07a55320334e3e1509372a5a900992"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/ReplayComparisonDialog.tsx",
@@ -359,8 +385,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/ReplayModIcons.tsx",
-      "bytes": 2217,
-      "sha256": "588840604065708d84da8f9014c8d7941d4b8974acaeadf32118f53ca97e651d"
+      "bytes": 2499,
+      "sha256": "33be54d164ba4ebd766206dddb9c46ffd52cc09dc3e09c2eef6cbb31cc4baf20"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/ReplayResultNotice.tsx",
@@ -399,8 +425,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/StatsOverlay.tsx",
-      "bytes": 5053,
-      "sha256": "1ae3e380bb068bc5349b0e84aa4aed138540b857895c0037bc257419e70dbd6c"
+      "bytes": 5039,
+      "sha256": "31076a620fdc8e3c2ca453a66e7d45d894cc001652446db6b86ea1ccfac0c818"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/timeline-markers.ts",
@@ -419,8 +445,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/export/ExportPanel.tsx",
-      "bytes": 31940,
-      "sha256": "673df13c19b1777ec1ef3f8e8966b78e8dcaee5757a620273278557063247821"
+      "bytes": 39724,
+      "sha256": "8c09dfb3e36077fe58255780b3d937963acb55a4a4b82a7806bf4b6b69fa3a8c"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/export/ExportProgress.tsx",
@@ -433,14 +459,49 @@
       "sha256": "8b4f0f72dea975f3c7837c2dffa21dd9fd526e3ab12816fe2b944320010b5d6b"
     },
     {
+      "file": "apps/desktop/frontend/src/app/components/library-welcome/LibraryWelcome.tsx",
+      "bytes": 17474,
+      "sha256": "71658c13ed6cebdabe1042ddd0c080cbdacf8fd781c8b78d1ad3d0d3c7756560"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/library-welcome/welcome-rules.ts",
+      "bytes": 3401,
+      "sha256": "e847e4e341b0073cfe19056a571dfb7b33b45598f936bc10bb107a9e5a94b23a"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/library-welcome/welcome-style.ts",
+      "bytes": 12563,
+      "sha256": "1becd7d49c4c78a22d8f4b51469e8985d61c09ac8c9444738365d9cacf64859e"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/library-welcome/WelcomeArt.tsx",
+      "bytes": 4560,
+      "sha256": "62a8723d29dec65fdae41110155f9a112fb0ae4bffe909a1af40938c47e9942b"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/library-welcome/WelcomeNames.tsx",
+      "bytes": 4524,
+      "sha256": "abda51fc7f5f21f1d650136ba9f4a8907f8b2e7cc74a7c1c64d5a9ad99401265"
+    },
+    {
       "file": "apps/desktop/frontend/src/app/components/logo/logo-geometry.ts",
-      "bytes": 2313,
-      "sha256": "af6f573f2a749b820fbd3db8a835c5ffcce894a5e4b8fc3277988f7e087c29d5"
+      "bytes": 2320,
+      "sha256": "5ffa548d990fc8f8544e9967d313c3c240a88a23478fe898b631f8346594ac3f"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/logo/RewindLogo.tsx",
-      "bytes": 5562,
-      "sha256": "2ae54c18df4e25754fa132b7baf6ade810c454621211cb3b6df3534b7c346b02"
+      "bytes": 5967,
+      "sha256": "ae5ba6c3e24f2c159d75231ee39616bf9a99d2f376034d255203520e9bf1a73a"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/replay-library/library-filter-date-options.ts",
+      "bytes": 8076,
+      "sha256": "066008fb4f95659566d1da62079387cc2a98abfd132ae1b4da0e219202b03693"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/replay-library/library-filter-panel-style.ts",
+      "bytes": 16722,
+      "sha256": "1c5afd97e6ed559badcffab6eed0f1892eaae0d8c29472ecba6398c18f892320"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/library-list-layout.ts",
@@ -453,19 +514,29 @@
       "sha256": "6deec298208d741c3aae9c1015e14b4273337b4b5e9697818cf9c05b12fe4f90"
     },
     {
+      "file": "apps/desktop/frontend/src/app/components/replay-library/library-rules-badge.ts",
+      "bytes": 2024,
+      "sha256": "c7a9d0e244a1a0b7bc45737e6fcb7ed0ae2a9081b1855b4183c71128c97e5707"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/replay-library/library-score-format.ts",
+      "bytes": 1423,
+      "sha256": "1d4ac8922c59bda6cfaa5a4eb98b92e0857c14c65a98535a447f350d6be79e86"
+    },
+    {
       "file": "apps/desktop/frontend/src/app/components/replay-library/library-view-controls.tsx",
-      "bytes": 9505,
-      "sha256": "8f258fa57abe4b0b2f4cbe60afca32c3a2d768faa6f4d6ac9f0fb87184eef922"
+      "bytes": 10971,
+      "sha256": "b849fae81007150c764339ae633305445aee119182c40ebd81fb0f8fbad37dab"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/library-view-style.ts",
-      "bytes": 23234,
-      "sha256": "93b1cbd03f19107de37c439dbc56dc896a2258fdf293cf48bb5c9f4a2e9a468c"
+      "bytes": 26303,
+      "sha256": "87b044895b9661106a3b62a6a1f7db657118e1489e19d36aa206d41a1c65e212"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/library-view-types.ts",
-      "bytes": 6419,
-      "sha256": "2f899b20f4dedcccd3a7e19c40dd8415a1bb9270b2b85a370fcee234ad35e350"
+      "bytes": 7083,
+      "sha256": "cd61bbc83b7c9ef11a83a38760f6511ee8a5723a823396b4b16c70b23de91225"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/LibraryActivity.tsx",
@@ -473,29 +544,49 @@
       "sha256": "450c94e437a1628beee9e1ff395bfa519bbdcfc1074632cf28efa2b73ed3d0c9"
     },
     {
+      "file": "apps/desktop/frontend/src/app/components/replay-library/LibraryChoiceFilterEditor.tsx",
+      "bytes": 17284,
+      "sha256": "d684aed562998e80776ccdd7853d136e6b4be6e1bf1e2d2ed5e5034da44c08ba"
+    },
+    {
       "file": "apps/desktop/frontend/src/app/components/replay-library/LibraryCollections.tsx",
       "bytes": 13730,
       "sha256": "7b5e65974ef9e1061c244826efea5dd67d3eb9b142628d255eb3da78639ba61f"
     },
     {
+      "file": "apps/desktop/frontend/src/app/components/replay-library/LibraryDateFilterEditor.tsx",
+      "bytes": 9579,
+      "sha256": "bf85ca9befaeb11194db5c5e782fd53d24c28fb0b0fe34ab0516113b1e9dcf82"
+    },
+    {
       "file": "apps/desktop/frontend/src/app/components/replay-library/LibraryDeletion.tsx",
-      "bytes": 18376,
-      "sha256": "2b838768770c8c3e1ffc6fdcb365c771dc625208abd084a866751df2fe6118bb"
+      "bytes": 15086,
+      "sha256": "ed9228a7f64a6b179c52920918bbe0d836a2c93b189f17c622d42861517c4b75"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/LibraryFilters.tsx",
-      "bytes": 48572,
-      "sha256": "071a64e3fbd3a8b90254cdb8cc31ed8fdcc3a0fa425c5e9637cb505b3472538e"
+      "bytes": 42653,
+      "sha256": "3dd02faa75ceefaf81faf10aa96f327a5b4eccd7b99500de38bef70348ed3e03"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/replay-library/LibraryFilterValues.tsx",
+      "bytes": 13623,
+      "sha256": "6a9a1a251120cd2ac6060cc079a3edb2286758334ab697a1dd184c3b6fc64efb"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/LibraryListRow.tsx",
-      "bytes": 4865,
-      "sha256": "51e5d148a1d106c5674b662a117ea903e2967ae967e9c72b04847bcbe18dfd36"
+      "bytes": 4561,
+      "sha256": "3d718b38c5acb4c69f6c9a4d64eddd34fdec64d5bd146cfe68a7e9137f8e4788"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/LibraryReplay.tsx",
-      "bytes": 35197,
-      "sha256": "9b0e8811c3bc198171eb64bd91b6030ec48a8f3b385da426af2e28011f008b06"
+      "bytes": 33738,
+      "sha256": "f644968dfde1a9a4bc4b6329ccdccca2ea418846d883801c289166ab92013fac"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/replay-library/LibrarySameMapPlays.tsx",
+      "bytes": 5080,
+      "sha256": "3b0ef3308f64dc35cf48d99edb8e6047aa66f5d51544ec6b3b9073ab918db357"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/LibrarySources.tsx",
@@ -504,18 +595,18 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/ReplayLibraryView.tsx",
-      "bytes": 70052,
-      "sha256": "b5893cee225111949b9cbdb278b1f9350bf9d521519c90d54f849aefb2295ef3"
+      "bytes": 71538,
+      "sha256": "b3a390c7f567d95ce48c1ca5d811b6d3f642f8d2e82293c7b033528295033d66"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library-host.tsx",
-      "bytes": 14623,
-      "sha256": "9d5c58131822454b0f837bc71734f7fa36c1829b6df7b4b0a566f7f2fe57b205"
+      "bytes": 20178,
+      "sha256": "be8943247649f48e6fb394976de1183299c77d980daa479baf9ed1c8c16e4dbc"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/settings/controls.tsx",
-      "bytes": 20400,
-      "sha256": "6e73f0011a7d413deb033c84fb8bcbf17df756a771d45287e7626e9a9ba1a9f9"
+      "bytes": 20479,
+      "sha256": "2a47bad7088392ec4b29283dc3eb58cc09f2367938a8fc0605f87d5a90c87c6d"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/settings/display-rows.ts",
@@ -529,13 +620,13 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/settings/GeneralTab.tsx",
-      "bytes": 12348,
-      "sha256": "eaa6b2a8166eae7ceda7e4637f7f803929097585950021bccbb7c82a7672a652"
+      "bytes": 12859,
+      "sha256": "ee4e5610cb6bfdee88de746ab6c57c8670247570c6261d4eb3829d87b4fbfc19"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/settings/PlaybackTab.tsx",
-      "bytes": 4179,
-      "sha256": "e4b38042110ee59c23d7d0d43a6a62067501d625d3f941755a795847ad4eca4c"
+      "bytes": 4491,
+      "sha256": "36b9f64c467750e6bc9aef044c3d96a368d376bcfc31fb7c05c20a2f700f1ac1"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/settings/SettingsPanel.tsx",
@@ -569,8 +660,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/hooks/error-navigation.tsx",
-      "bytes": 18370,
-      "sha256": "18649711f0741639592370329852971454ab0e6ed9d7b40778070718f0049f23"
+      "bytes": 18631,
+      "sha256": "72b78305357c75995f0721ae7bcde69f31e2d2aa129e462de6ebb2efa955cc61"
     },
     {
       "file": "apps/desktop/frontend/src/app/hooks/game-clock.ts",
@@ -629,13 +720,18 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/model/OsuReplay.ts",
-      "bytes": 5547,
-      "sha256": "7da463269dcc1414d4cdf9daacfaa32dc7716de8526706694c10ac114b347670"
+      "bytes": 4878,
+      "sha256": "d56894209a211f7144bcdd25531385faed5e0e36e85800452d9a1370501a6852"
     },
     {
       "file": "apps/desktop/frontend/src/app/model/replay-from-source.ts",
-      "bytes": 2592,
-      "sha256": "5c677c2ab36e7ad71b7f87b7b76128bac78120bb408461e73174600ec97da3bb"
+      "bytes": 2906,
+      "sha256": "f43567a6596a5aad05ae5653388a2f3ceaa6fbb7e767d7dd5151bff02bfdae16"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/model/replay-mod-acronyms.ts",
+      "bytes": 1416,
+      "sha256": "de63b7ef16b70c333d59d5e00da8a824ff338207cd2812f8acc057ffbfac07ec"
     },
     {
       "file": "apps/desktop/frontend/src/app/model/Skin.ts",
@@ -678,19 +774,44 @@
       "sha256": "f89bfae08ded02b3f068cf7660f6fdda70483a98798e761e6f10b346abd3b939"
     },
     {
+      "file": "apps/desktop/frontend/src/app/screens/setup/setup-triangles.ts",
+      "bytes": 2353,
+      "sha256": "ac19ca52f542f92e4ba99d42978d5ea8816a1715e53bb9e865e1a55d8edf3838"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/screens/setup/SetupBackdrop.tsx",
+      "bytes": 2604,
+      "sha256": "b44c517765a9d906c74b4a637c45b9456b77519bab29852ba0fa75b4729a360e"
+    },
+    {
       "file": "apps/desktop/frontend/src/app/screens/setup/SetupHelp.tsx",
       "bytes": 2457,
       "sha256": "5ae0b2880e10c0bb26b23582f4efea72c7b8b16278578cbdf77266c8e2baeb86"
     },
     {
+      "file": "apps/desktop/frontend/src/app/screens/setup/SetupResultRows.tsx",
+      "bytes": 4364,
+      "sha256": "cb1516cb4ab1a08cda8097e065dd01d5733df6fc403c2d8dfcd4091a5d97d841"
+    },
+    {
       "file": "apps/desktop/frontend/src/app/screens/setup/SetupScreen.tsx",
-      "bytes": 11073,
-      "sha256": "52039fa0d367946fb4f0f28fdf949e64195f064527a6b57c542634309042441d"
+      "bytes": 13343,
+      "sha256": "483abf46e9c5004eda6150f6404ad3c528c711b97adc8a0153df86b333c4002c"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/screens/setup/SetupWelcomeLogo.tsx",
+      "bytes": 3624,
+      "sha256": "3ce4c8c1ff335e00862993802c831c48d50b35ebafe8a1f4e22873e240115e57"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/screens/splash/splash-logo-handoff.ts",
+      "bytes": 1493,
+      "sha256": "e2d18c33e4ea4de082c1718f64b4e4bb03ee89c43cb72593c5ecd361cbf2e969"
     },
     {
       "file": "apps/desktop/frontend/src/app/screens/splash/SplashScreen.tsx",
-      "bytes": 2592,
-      "sha256": "35671d11e1539f79d6a251db46cf89b58f2ef626bdac34ad1b773274e107bc69"
+      "bytes": 3646,
+      "sha256": "e2e45627ed6da5aceb17f7dd80add23de4dde0ad56984a3832df8cab690bdbe4"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/analysis/aim-consistency.ts",
@@ -719,8 +840,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/analysis/clip-export-settings.ts",
-      "bytes": 4218,
-      "sha256": "f3b11aba17cecac54532dead81ad9748140b7419d15d0ccfdda735a9f35f877b"
+      "bytes": 4769,
+      "sha256": "b060183411dcb385ecdbe168daa33a8092e4690dcbba5576db38afba1424a6e8"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/analysis/createRewindAnalysisApp.ts",
@@ -934,8 +1055,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/beatmap-background.ts",
-      "bytes": 1926,
-      "sha256": "41fa191d71d94eaaf2237c6ff72f9f5d1247696c543af61002d431198670e18e"
+      "bytes": 2408,
+      "sha256": "0e9729bff74acfbefb184e0ffd98953b7464da02b1882acee902cb6d4bdc7ce1"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/beatmap-render.ts",
@@ -969,8 +1090,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/game/GameSimulator.ts",
-      "bytes": 56124,
-      "sha256": "776ef603cb45a0c398d0cf1d82ca29d3db2bb1999390b55ba5dd2572036402e0"
+      "bytes": 56795,
+      "sha256": "fc1698d5ab2fde942a7e315cf54adf6da028ddd0c7c7d0a07b71f3c6fc90845c"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/game/post-failure-misses.ts",
@@ -1079,8 +1200,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/skin.ts",
-      "bytes": 3061,
-      "sha256": "bd3739222bb90149444068b3da6e222aa4ff8123346a8912b6590deba9b4e904"
+      "bytes": 3206,
+      "sha256": "583da08905f8842be1cbe05ab67fb31475786483af3662cfd4a7045fa70bfb90"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/timeline-section.ts",
@@ -1124,8 +1245,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/library/library-analysis-worker.ts",
-      "bytes": 13681,
-      "sha256": "02bcb02c5fe1f7eaca1c6245c47ea3a006f5c277ff104a7b837dfa33c1772949"
+      "bytes": 13841,
+      "sha256": "13c6a9cfd99e7bcb6e44ddf88e05b36d17a08b5a3e04e74160a96572d1e94ee5"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/library/library-analysis.worker.ts",
@@ -1194,13 +1315,13 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/library/library-preferences.ts",
-      "bytes": 1438,
-      "sha256": "ec7c1cc9b3a89ee870b41d9b42ea0563b3b6c6959e4758950b309b424f2c83a2"
+      "bytes": 4167,
+      "sha256": "a1b0816569c6ca6ab26c725343b1acc56b4cf3a6ea949b6a7ec5721571db37d0"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/library/library-query-client.ts",
-      "bytes": 7042,
-      "sha256": "ba22ad1a734fba18dce54b2e5d0141bd37f660270a8b7c3a7559936a545c2a73"
+      "bytes": 8737,
+      "sha256": "37757b8bc769c2170c49c7b51ed2966b119942406f5266613242cc1a6f3fbb97"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/library/library-replay-browser.ts",
@@ -1239,13 +1360,13 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/library/library-ui-coordinator.ts",
-      "bytes": 49909,
-      "sha256": "261612e0ec824877175bb3d9e60bb7031295529c0e6fc145b65e752ba2c83871"
+      "bytes": 56412,
+      "sha256": "d461bc436de2821476d41cfc67db8b69edb8999b4ec4b1025d9cf7a33910ea31"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/library/library-view-state.ts",
-      "bytes": 29376,
-      "sha256": "a4fd0df5e31e4bf6ae477941ae6ee7f051c4c6c92bfada70f4f2681013619dc3"
+      "bytes": 33034,
+      "sha256": "ac918ea0d8b493aab60859dd60271cbbd712d27ac52e8db8aa4239b24cf45180"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/library/LibraryDemandBridge.tsx",
@@ -1269,8 +1390,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/clip-export-types.ts",
-      "bytes": 8515,
-      "sha256": "12161721131223710dfc1adc92e015bc0663965ddd2dcf4fc5cb2df74dcc1489"
+      "bytes": 8831,
+      "sha256": "aa444474e3a71f7e1e085c6d585cb94ae9ec621aa417e58cf88732a4cb6b0d9c"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/clip-frame-chunks.ts",
@@ -1289,18 +1410,93 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/clip-side-panel-canvas.ts",
-      "bytes": 10330,
-      "sha256": "03ce461dd98781fb5088c864443e50c56ad1631b094e656a172b641a25ed621f"
+      "bytes": 10836,
+      "sha256": "df31b144b05a83555ab4d1b6369c9dac53cc52de1e2ca4cf4ae33eaae0f9a8d8"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/ClipExportRenderer.ts",
-      "bytes": 9828,
-      "sha256": "c216431cb845eec104311502b6e9d0c31092ea38212dd17280cecba9743394d2"
+      "bytes": 10914,
+      "sha256": "bef9b0d5316be8999840afdf2a882a145a1016f70db0350ee179867b455efa9d"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/ClipRecorder.ts",
-      "bytes": 18715,
-      "sha256": "ecd19a1aa538ddc66961e313c8fb9731750a31252f9127fb17b563529759723b"
+      "bytes": 30236,
+      "sha256": "89c7e1f6df3e82b51e918edc7946068f355579f2d75cfaa7bb99beaacb9ad323"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/bmfont.ts",
+      "bytes": 6092,
+      "sha256": "d668f83913637463bf703c7c23b8cfa65f9c76f3ba4826818324959e14c4517e"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/end-screen-assets.ts",
+      "bytes": 4117,
+      "sha256": "188a5ee2741edb21606567797c80359ebf747d4a7de190ad9653cf8ed6ff28eb"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/end-screen-background.ts",
+      "bytes": 2305,
+      "sha256": "cc2b96c07cd438172c110d822d6c215f1231b1f7448d5167254e8f999cad294d"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/end-screen-format.ts",
+      "bytes": 7772,
+      "sha256": "fbd26b85ca238e5a0bac9530435087cb378ba4e2815bd8f27ccad862e9dcd3ba"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/end-screen-motion.ts",
+      "bytes": 1463,
+      "sha256": "85f82a851f763e771dee6dd3eebd11a086157ffedd2545e9169cc68d18081884"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/end-screen-plan.ts",
+      "bytes": 3740,
+      "sha256": "b26e3dd4efa1fef242938c7a0f2d112f8c93bd7392f408e29eeefeb00544ac6e"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/end-screen-score.ts",
+      "bytes": 5192,
+      "sha256": "a7945dfa674ca5be7f470121c80157fd588b1f38f6cd7d3e673df81d20f34c1d"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/end-screen-skin.ts",
+      "bytes": 4648,
+      "sha256": "a7700a34b3969f9e89db6a0a628a1c91be081de4e6c6a36847f401e44aea4b90"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/EndScreenRenderer.ts",
+      "bytes": 4744,
+      "sha256": "46f17655602b9ab76e6dd0f9e73148b4768f66e915dcf0c9ce429557c26ce399"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/hindsight-card-assets.ts",
+      "bytes": 1817,
+      "sha256": "92226a74edf393932f679c0ae275a956c76ec1af9409f902579ed1bb7515ac07"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/hindsight-card.ts",
+      "bytes": 25586,
+      "sha256": "dba5ca067fb476d491820b9cd964a9872a8e63d469f4b721c63b2d20a49cb3ed"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/lazer-paint.ts",
+      "bytes": 9659,
+      "sha256": "ff76ca6a1b6f003e7c95335b5bcd75eaf75009d922b3737d10ee4f2188bc3b51"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/lazer-results.ts",
+      "bytes": 16157,
+      "sha256": "204d9579bfb6128fa73c15b4c31ef63a99c66e70c680a1b64d9eb437e59b844d"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/stable-ranking.ts",
+      "bytes": 10919,
+      "sha256": "f6213a643dbc8f4102992436d1bd32fcd4936d1454e9a878e4bc968e89628476"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/replay-cursor-frames.ts",
+      "bytes": 1872,
+      "sha256": "7b94cf76ca1ef582732095edf3451a23ff7cff6a7f17eb57bb6db016e322695f"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/replay-load-state.ts",
@@ -1309,13 +1505,13 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/ReplayManager.ts",
-      "bytes": 1262,
-      "sha256": "d4f73890950ed994f8cd72d9f0e3b07ef0bcda5fcfd585e4d478d811b1238342"
+      "bytes": 1873,
+      "sha256": "71110f5191b9704a520741e412d035c3468e227ad8c1e92610e5c3af5a99254c"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/ScenarioManager.ts",
-      "bytes": 35823,
-      "sha256": "2777301e2b32b8561aa8ad6923e43e96608517de21743c9e59e2553921f1733b"
+      "bytes": 37544,
+      "sha256": "0ffe15e5229ad2c007ce5b4acf17153b2413ac4e2493553a94bdb61286013d59"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/background/BeatmapBackground.ts",
@@ -1324,8 +1520,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/hud/ForegroundHUDPreparer.ts",
-      "bytes": 8848,
-      "sha256": "16f6e7e32e6ff6c9efafeb8498639e9c955fa17887e63862cd2f6886c801bfdf"
+      "bytes": 8931,
+      "sha256": "f5dae12411693435cb0d714415f70c6c995c6c74907648d698499ce86c3fb32e"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/hud/TimingHitIndex.ts",
@@ -1339,8 +1535,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/playfield/CursorPreparer.ts",
-      "bytes": 13226,
-      "sha256": "533fcdc73252830066b8285589c6b3dbbe57c503bd2fd9f84de9d7871b7448ab"
+      "bytes": 13168,
+      "sha256": "9c861751c397fbccf88606bb42e385b38d5e0922bff4207cadfe5620672eff7a"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/playfield/ErrorOutlinePreparer.ts",
@@ -1414,13 +1610,13 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/stage/AnalysisStage.ts",
-      "bytes": 11957,
-      "sha256": "37a496f8878731a5e2cbb3ac7698d3979aa99cebd632d3c83c5ce1143e0c404e"
+      "bytes": 12035,
+      "sha256": "d939c4a7d39a6c6dd8a94e73fff0567f3553c15e84c408bd6de9b6a06286b95a"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/stage/AnalysisStageLayout.ts",
-      "bytes": 2938,
-      "sha256": "6a5fe3860bae7b4d0b1eb3725fb8a4004fac2a83350e5128883e367347cf07f7"
+      "bytes": 4059,
+      "sha256": "aa1b7cefaf24196658bae25b6687494d099d8316d03cb6fa850d40b7968e9ca9"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/stage/stage-frame.ts",
@@ -1443,9 +1639,19 @@
       "sha256": "f3c86cd93830b22425b18116c964f794a7ebadeae60160e6a11f7eb018278b98"
     },
     {
+      "file": "apps/desktop/frontend/src/app/services/setup/osu-folder-detect.ts",
+      "bytes": 3719,
+      "sha256": "8c3b015016de8f22379894a933d40b0eaf4ea4cd80d42260c1ff647b991d9cdd"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/setup/osu-folder-summary.ts",
+      "bytes": 6255,
+      "sha256": "1604418f04835aa41eefecb44c7171fe7ea47f25726394e70bc16d56839a0a1c"
+    },
+    {
       "file": "apps/desktop/frontend/src/app/services/setup/osu-skin-in-use.ts",
-      "bytes": 1354,
-      "sha256": "bf6a03e025cec383470c8372375d0da1d4699063d67222570bce881d7f965396"
+      "bytes": 2068,
+      "sha256": "8d21063380f29dea1cf2eb37971c188e0cf27f15e40343c0f9a525a74359e932"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/startup/startup-steps.ts",
@@ -1463,14 +1669,24 @@
       "sha256": "29d9ff853adc686d8fbea0057ae31282879be419b2e44634806d18340d14eb3d"
     },
     {
+      "file": "apps/desktop/frontend/src/app/styles/combo-tier.ts",
+      "bytes": 833,
+      "sha256": "bcc8b8789d109bd4bcd5767886498e96c3fda40863003962c2e69ca6d74f2d97"
+    },
+    {
       "file": "apps/desktop/frontend/src/app/styles/fonts.ts",
-      "bytes": 1832,
-      "sha256": "0e5776c31187e419a9617dfc9c017e8c4908dc479c4e0625a1a6b6e33bfd5b2a"
+      "bytes": 1991,
+      "sha256": "3328ce28278af0e7acb2e8e3d1c07fbee79c094a060d83591acfaaeef250f478"
     },
     {
       "file": "apps/desktop/frontend/src/app/styles/scrollbar.ts",
       "bytes": 556,
       "sha256": "062be75b2a800c721406f7bd7550b3b51d02da15ed48b64880899511f3ad977e"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/styles/stats-text-shadow.ts",
+      "bytes": 662,
+      "sha256": "c2262e9d85e75bcd7d433d5a5e5c24dbf251230700e32c4f4e1d4f8aa22e67cd"
     },
     {
       "file": "apps/desktop/frontend/src/app/styles/theme.ts",
@@ -1479,8 +1695,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/styles/tokens.ts",
-      "bytes": 2446,
-      "sha256": "13e575ff743bf5ab3dd6815f6f637ff9fb2bf707df5428d11076c1ea7f3b1410"
+      "bytes": 2573,
+      "sha256": "e087209f3a5a9d2e0b7983e877233e499751a321479688165d92a4854ed4732a"
     },
     {
       "file": "apps/desktop/frontend/src/app/utils/constants.ts",
@@ -1584,8 +1800,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/assets/full-map-mod-icons.ts",
-      "bytes": 43917,
-      "sha256": "a9e4e6fd1bcafae6369b3ad18cb2a14b64e86c6f0282044dff2b1014e418e3c8"
+      "bytes": 44478,
+      "sha256": "c9c0623fccfd8c97ba8ba5b21b6d8b59db3705bb6a2555aa94cb2428c0eb46ac"
     },
     {
       "file": "apps/desktop/frontend/src/environments/environment.prod.ts",
@@ -1619,8 +1835,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/styles.css",
-      "bytes": 139,
-      "sha256": "8c25af5743470c3424eb45b2ea5896f12f2228a7acc6bce84e81bd7d2a0e4c4b"
+      "bytes": 563,
+      "sha256": "88d668b12be23aac4c8d98e3816dc217ada1844125ac5d514e1bb383f91758b6"
     },
     {
       "file": "apps/desktop/frontend/test/ajv.spec.ts",
@@ -1644,8 +1860,8 @@
     },
     {
       "file": "apps/desktop/frontend/webpack.config.js",
-      "bytes": 649,
-      "sha256": "0cb670543504b9d46976f8cbf268578787adf1538c7cce2f97d0dc0ab644a023"
+      "bytes": 756,
+      "sha256": "a3b9169666ed5cf482384aa3828aef16333574eefbdf0d771f27c14f19d8b017"
     },
     {
       "file": "apps/desktop/main/.eslintrc.json",
@@ -1694,13 +1910,13 @@
     },
     {
       "file": "apps/desktop/main/src/app/clip-frame-encoder.ts",
-      "bytes": 12559,
-      "sha256": "1bbefd010b27a53dec9e9056777bc5a11a6dfd01d0014e0e9733b8fefd06902e"
+      "bytes": 12945,
+      "sha256": "3b727d0ca0477ac09c8bec33a5904a90fc6a43ac774f6264b70b5b04e6ed8a00"
     },
     {
       "file": "apps/desktop/main/src/app/events.ts",
-      "bytes": 9735,
-      "sha256": "c5f9f190af413de74d9a17f13e3a0ad8ec21d8fd9aa643b2c628d689960ed98c"
+      "bytes": 10205,
+      "sha256": "cc9b10003365906bf2469f9f0bfbac0e4cc87c80db34f24314e734cbb2012935"
     },
     {
       "file": "apps/desktop/main/src/app/external-navigation.ts",
@@ -1709,18 +1925,18 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/import-replays.ts",
-      "bytes": 9268,
-      "sha256": "0a1b5411eb42750436b93526fc3a40d527ec15bc3624a3f0c750678607219cc6"
+      "bytes": 9889,
+      "sha256": "c9275d514b6e2a9504d963a116fbcf3e4c41c119949e47383def1de2cfb73745"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-activity-gate.ts",
-      "bytes": 2205,
-      "sha256": "c029064920cebdfe89160e0ca6c266bd3fa1451571e601777b5d4b044097e78c"
+      "bytes": 2900,
+      "sha256": "3b14adbb542f1ec08af6427a92c329d399825ba1fbe6802796d7082272dd957d"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-aggregate-performance.ts",
-      "bytes": 6063,
-      "sha256": "a80b383a7efeb5a642ebe494476a83c082c39a52d75bdc86f31a776b73039bf8"
+      "bytes": 6496,
+      "sha256": "f22b7c0b2e01edab401bbd7d3a290e21d4642da2644d9b81ed041b66e43eca48"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-analysis-activity.ts",
@@ -1754,8 +1970,8 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-analysis-utility.ts",
-      "bytes": 3196,
-      "sha256": "fe1e2804a786c7aaac65fee9b72d6f8b204242525cbdc359ad7833bf8a6672cc"
+      "bytes": 3581,
+      "sha256": "1efbea524b1b90577ce174cb7ab38b9486cd1e4e80ea038a6bdaefc34af68c55"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-artwork-cache.ts",
@@ -1766,6 +1982,11 @@
       "file": "apps/desktop/main/src/app/library/library-change-relay.ts",
       "bytes": 2180,
       "sha256": "c3aaebdfe697b1802b89c3124b5a3c11ae7d7d63d95204cf7718f14cef539985"
+    },
+    {
+      "file": "apps/desktop/main/src/app/library/library-combo-evidence.ts",
+      "bytes": 7332,
+      "sha256": "4a04312cbc38363785a5eb4398008a3574467833f000ad401d664604ed46dacc"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-content-catchup.ts",
@@ -1849,8 +2070,8 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-ipc.ts",
-      "bytes": 17465,
-      "sha256": "c4cd6e9d19159e113297209d4af3375c02b7a2eb672a35aa1324cff04e53fdbd"
+      "bytes": 18885,
+      "sha256": "b883570d2a86e8e4c899a4220f7cb11a83fcb5bbb50b41f9f92dcd92c3971588"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-lzma-client.ts",
@@ -1879,13 +2100,18 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-native-admission.ts",
-      "bytes": 23736,
-      "sha256": "9a9005146aaac723335abda74d303acbd29cb4fd074ccf92c649616eeb06a109"
+      "bytes": 31932,
+      "sha256": "ec90e2454172257d0763f18226d6379b8b47c38d483970a9fede22919b9633ea"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-native-lane.ts",
       "bytes": 2315,
       "sha256": "ded8321c29dc621f477e71b346c1b40ef7e3719e467412a1af8e1660382c9778"
+    },
+    {
+      "file": "apps/desktop/main/src/app/library/library-native-map-catalogue.ts",
+      "bytes": 13891,
+      "sha256": "ec9030fc5e2755c5546a95ec7ca3251a5cffe2c571cadca535bcfdd9a9fcb23e"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-native-preference.ts",
@@ -1919,8 +2145,8 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-numerical-resources.ts",
-      "bytes": 18217,
-      "sha256": "a714bc1abf21d62ad537c6ac4dcff8dfaa9bd2f1428e21e54487b870113dc4c2"
+      "bytes": 18393,
+      "sha256": "b5f5377e8b3e7771873c36129822533896436639e63dffaf57a30310fb9c3f4c"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-origin-index.ts",
@@ -1934,13 +2160,13 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-passive-resources.ts",
-      "bytes": 14959,
-      "sha256": "f1d4b3e771f30406836e2602b3162b71df27a7db9720c5157e9af9e772c2a004"
+      "bytes": 16119,
+      "sha256": "2584701591d3227adc7194875723141fe453405e50030451437c2ba7a471cd14"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-passive-selector.ts",
-      "bytes": 7886,
-      "sha256": "e4d79ba6085bba042f3c15aba2b74513861154800ef64b16fa07c6540478aaf9"
+      "bytes": 11175,
+      "sha256": "9891802d7fb00bb4cd3c34875454c23d01e40d9411dad378b0bf29efe57602e3"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-performance-cache.ts",
@@ -1959,13 +2185,13 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-performance-map-resource.ts",
-      "bytes": 17247,
-      "sha256": "0b60445f844c28264cad56a44e4ba832b68760e427eb133037ca9dc039ae908d"
+      "bytes": 18109,
+      "sha256": "19dd1897bb83bf9618eab2c95c54ff4220331e9a28fe190b99c3cc750c45a013"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-performance-native.ts",
-      "bytes": 3261,
-      "sha256": "4cafdcfb66b122315ec742dead407c840a24224b3cdab92c13e1690c1afdfbd4"
+      "bytes": 2842,
+      "sha256": "515796a196ae9da52d65f436b1b4ca7d45997e997d41a41f348fdeefc60f36df"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-performance-observation.ts",
@@ -1974,18 +2200,18 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-performance-preparation.ts",
-      "bytes": 12263,
-      "sha256": "9fec708f195efd6aed69093c5ddc5b61d7b6c32009be304ff340c71fd1b3699d"
+      "bytes": 12926,
+      "sha256": "2414db9d6a82047000dab2a9b6742e6f3e3b289bccb4ed00248f3e918902d471"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-performance-producer.ts",
-      "bytes": 11315,
-      "sha256": "eeb28f5c9a1958a28b689b460bb9f26d03e575cae94f384bbe45827da022b257"
+      "bytes": 11577,
+      "sha256": "eb6ca84a8ad3afe1f9be728a6432545382eb45119050c876da5699e8a84bfdc6"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-performance-recipe-store.ts",
-      "bytes": 11553,
-      "sha256": "7e5937051ab71fcef4c5ee3e5800d9cb95e26db89e18f39460dfc85da3d1ab86"
+      "bytes": 18176,
+      "sha256": "abc706e6c16325f969c26590a577fd5aec7dae3740e531550ed8790e319283d0"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-performance-score-resource.ts",
@@ -1994,18 +2220,18 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-performance-score.ts",
-      "bytes": 9638,
-      "sha256": "200c699c40fc6622f7fd55e36ec55700a4e132980a3181fb5fede03e7043b371"
+      "bytes": 10000,
+      "sha256": "e8153e2f5b0dcd25e7fdae1cb242bd915f78c65924c640711ab25d777ec0bb26"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-performance-session-worker.ts",
-      "bytes": 6636,
-      "sha256": "facc8a5183bd3eb1c4f1e77ccab2a6f18c15671e3bd9c7f18413aeace17f5c50"
+      "bytes": 10812,
+      "sha256": "859e8786658364086ae6788b1e8af02c103e0dbe53d12967e9c67cd68a3c1f2b"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-performance-versions.ts",
-      "bytes": 129,
-      "sha256": "f30fa9b7a1f13f85d689d2f841d9715e29dd3aaec14a78c0f5ec2d79a2b7bbe3"
+      "bytes": 209,
+      "sha256": "c5d079e738cc4e0081b5dd0d9a2a9d538a68ff770bf45fa360d941aaadaffb07"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-preparation-api.ts",
@@ -2014,18 +2240,18 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-preparation-store.ts",
-      "bytes": 21654,
-      "sha256": "86a47787f32f6712eb0147d40f3c1ee6814fdef3b37759f74e81de13cdf84ac7"
+      "bytes": 23104,
+      "sha256": "ddae82bdf00a414273c4589ce232a6aa2a6bb2aee086f7ba8148d5e2198ac21b"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-process-client.ts",
-      "bytes": 18252,
-      "sha256": "2425c7569fdd6355ac0a8924dca635af69f9da8d1aad5962666c09ec47b5ff4e"
+      "bytes": 19527,
+      "sha256": "0c74eea3672c1e8687afccf6c5d12de86930755f946c0d3f9db79d185fa2a2ae"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-query-api.ts",
-      "bytes": 3452,
-      "sha256": "8b6ea704fc69be6d59cc7cd21bf81e3811ee31112f1a70feb34cb55a84f3b228"
+      "bytes": 3936,
+      "sha256": "b704df523221e90ad37aabe2e85dc2a5f5cac89c195897eff7dcaf903648fc02"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-query-invalidation.ts",
@@ -2034,13 +2260,13 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-query-projection.ts",
-      "bytes": 65245,
-      "sha256": "f5ee18d5997a6259cfee71f0a7706dd8765d5b545ed6e56270702fc5383967e7"
+      "bytes": 69464,
+      "sha256": "895b0c27f3fc7943be7f46a4f44eb0308ea361ea87d3f294f2de678804b64468"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-query-readiness.ts",
-      "bytes": 3696,
-      "sha256": "8ae8ad852c9d75f619046f20619a5a30a14053fcf402fe0cce0de40ec7723be4"
+      "bytes": 3714,
+      "sha256": "6e064ec6a62a2ab195f7eb9467e64460ffa520b5a9fdfe4dc376b83e1edd7a0a"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-query-snapshots.ts",
@@ -2049,8 +2275,8 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-query.ts",
-      "bytes": 61132,
-      "sha256": "8d3d7153297fe7ca70c1a50b37f69eaf73dbd4344d41d2e7366f1f8c91bd0a25"
+      "bytes": 75075,
+      "sha256": "e99ed8f6e3a78e450863437da9da2b3e86bd644e8a390cb02d7eeb7fd7c86d15"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-rebuild-coordinator.ts",
@@ -2059,13 +2285,13 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-recorded-evidence.ts",
-      "bytes": 3892,
-      "sha256": "ba4c60564bd5cebc365c650c4e0773901675898ec30f954c95b415efa03f06a3"
+      "bytes": 5617,
+      "sha256": "e2f947b44af0da4c171fe05480341dba16d8b695361bdb01b921ded55069d60d"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-replay-opener.ts",
-      "bytes": 16085,
-      "sha256": "c7e0fcbe6111ca87986eaa050f396368315803f8281a46156522acd33e0be94c"
+      "bytes": 22572,
+      "sha256": "1caaf794e1b0d5340c8937616e9f605287d146adc2e7709cbfc857b99dd43383"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-resource-changes.ts",
@@ -2075,7 +2301,7 @@
     {
       "file": "apps/desktop/main/src/app/library/library-resource-errors.ts",
       "bytes": 168,
-      "sha256": "8c56f54bbc5705a40a3d3ab6a17217f4ac54ec52fd75bacd031fd1c31e3f8a6f"
+      "sha256": "c64a81a995493c0bf83ac07e394c75c41f951934c8215471b09aacf541508f2d"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-resource-ipc.ts",
@@ -2084,18 +2310,18 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-resource-reader.ts",
-      "bytes": 2598,
-      "sha256": "c9aaec228e92bbe73beff68f2d09f2e6a8ea72cbee4189a63a46a115be1e1dfe"
+      "bytes": 5511,
+      "sha256": "c61374cdccf26bbcfe0d00d3dfc7ba37996e7aefea594da1f2d1e67b306d7458"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-resource-server.ts",
-      "bytes": 23919,
-      "sha256": "d9fde34667d32bae15189d6064e2de57cac31f0d2d5bc5a6390f3463fe4cd600"
+      "bytes": 25907,
+      "sha256": "aaa52d043e3d1acccf384fbbd9c5aabfc3e9f2d79b4c87cd85fc4216e90970f3"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-resource-sessions.ts",
-      "bytes": 20885,
-      "sha256": "8ffa0a132b2fc43d59a620c8ddf996318e22fc9f27c7c299d772ef18863889bf"
+      "bytes": 21598,
+      "sha256": "b106b0a80ebadf6d3d78e62f97409219ce5b3edf393037126d2ae776aff38cb2"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-resource-utility.ts",
@@ -2109,8 +2335,8 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-scan-coordinator.ts",
-      "bytes": 14869,
-      "sha256": "b761463fe99f1b0cf774e77d2bdfc2389e09176f53cd0508635a1c2cf439568a"
+      "bytes": 14947,
+      "sha256": "1d52b3e574d7a569e019f2327fff9ac15f8fa222a6b6ec85f21e69af875f56a7"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-scheduler.ts",
@@ -2118,14 +2344,19 @@
       "sha256": "812a4a49af278ebf48a155b7040136b4a2eadfefc85788585237c92dd453ee2e"
     },
     {
+      "file": "apps/desktop/main/src/app/library/library-score-submission.ts",
+      "bytes": 7626,
+      "sha256": "724f249405d58cdff7577c5762bc27381821e8a8931c22efc34acd0406fe566d"
+    },
+    {
       "file": "apps/desktop/main/src/app/library/library-selected-resources.ts",
-      "bytes": 11450,
-      "sha256": "81125cd8411a5a644a8659871b398c9bb4528165fa36c476fcc836332c0d7d5f"
+      "bytes": 14397,
+      "sha256": "4f88ec1a908432687bf4cab9fa75ac90289f37ec29df72351d4ef26c8d2806b6"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-service.ts",
-      "bytes": 31626,
-      "sha256": "6fec4d4db16d776cba38d4b2897c4aa5e20b58fa6ac5e48176e99c152bd3bd1e"
+      "bytes": 43285,
+      "sha256": "3fb666ee2304b673ff57cef04087ce978ac9b4be18ab686a1ebf89001b818c15"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-source-admission.ts",
@@ -2169,8 +2400,8 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-source-native-deletion.ts",
-      "bytes": 12523,
-      "sha256": "77e8576a3ae5b0438cde806bfaaeb5673dadfec795407a57cf9c83502da7b695"
+      "bytes": 12604,
+      "sha256": "27e50ed5173c668f53b93e8b657edc1a6f3f920fd83195a905107fbcedfabbcd"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-source-process-identity.ts",
@@ -2204,8 +2435,8 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-store.ts",
-      "bytes": 156521,
-      "sha256": "95415c220599660f4183b8b4b216a5a45b7a1c6d38dd73731aaa3ccb73d7686c"
+      "bytes": 161482,
+      "sha256": "50c9d9b4dbe597e315da776ee39aa84b53b58571155fc5655ae7f13e6a32a8c7"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-timeline-target.ts",
@@ -2224,8 +2455,8 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-utility-server.ts",
-      "bytes": 30040,
-      "sha256": "551be9ece6a211d7a219ce3ee074a2b155044458b276017256cb0c975715eae2"
+      "bytes": 31903,
+      "sha256": "f68dc9d981d0b05e3dea231f497137c9c6610b792f3b3cad8d7bba048a3860fa"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-utility.ts",
@@ -2239,28 +2470,33 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/sources/imported-source.ts",
-      "bytes": 2315,
-      "sha256": "8241e45ad2a3348f54fffbcc454f057550aa89e030d26c350a9865cbfe7d694d"
+      "bytes": 2536,
+      "sha256": "7f760ff8e03e927bfd5ecebd807da9ae47858c78c2295ffa37fd958a756f8ad9"
     },
     {
       "file": "apps/desktop/main/src/app/library/sources/lazer-scan.ts",
-      "bytes": 5240,
-      "sha256": "c9a21b33744dda6f4847de2c9b0f6a0c2219319d61b13af8675e844780d27569"
+      "bytes": 5462,
+      "sha256": "32f9a9163f52f858d770f1276ac5dab9f2b894c06dc6dbf7efbab76b36fea965"
     },
     {
       "file": "apps/desktop/main/src/app/library/sources/lazer-source.ts",
-      "bytes": 19001,
-      "sha256": "4a2bb1d613de2a50fba77358beeaf87e42c33d1db5370e72ab81ddb0efdf1c7c"
+      "bytes": 25068,
+      "sha256": "cf055820c035d8e01d1f72624c452b0a59b281ff671a6db57a94b3f07f1ee6de"
     },
     {
       "file": "apps/desktop/main/src/app/library/sources/replay-file.ts",
-      "bytes": 6904,
-      "sha256": "0993d6698583caea26f035a85712b9d4c60505e7dfaab5c27e20807f77be6f80"
+      "bytes": 12016,
+      "sha256": "0c24271a33bd4e2961074e4eb449b2335a90aa5d37100b64f139ad4b862b9b7c"
+    },
+    {
+      "file": "apps/desktop/main/src/app/library/sources/replay-submission.ts",
+      "bytes": 4325,
+      "sha256": "9fd2a3a2252c37327f0230bb4fccd5a763040466cdd35e5f776512fde95a7842"
     },
     {
       "file": "apps/desktop/main/src/app/library/sources/replays-folder-source.ts",
-      "bytes": 5691,
-      "sha256": "89946920e67b9254a5e67c27770038b52d7cd17a6f7169abd00cfb6447e0c5ef"
+      "bytes": 5965,
+      "sha256": "3eb16c77445aafd9117b9faea072584e68fa0804ad6337642e6b277863afaccc"
     },
     {
       "file": "apps/desktop/main/src/app/library/sources/source-file.ts",
@@ -2268,19 +2504,44 @@
       "sha256": "2d80b7bbbc24940327866206ab872d7185140fbfcba95405044d1c059db1789b"
     },
     {
+      "file": "apps/desktop/main/src/app/library/sources/stable-map-recovery.ts",
+      "bytes": 9035,
+      "sha256": "a841339863fed8a9d08bc52a70de085a8f884901895f2940981b7ff35eabb23d"
+    },
+    {
       "file": "apps/desktop/main/src/app/library/sources/stable-maps-source.ts",
-      "bytes": 4593,
-      "sha256": "7542e0c61e16e5fa4b9d8cd9a0a64207309fb1565cfe9318768d200fea9fd915"
+      "bytes": 5097,
+      "sha256": "d2239883d6fce4a21e3fe765f568a59d789149459d55f1e0e28f020aef6ba9c3"
     },
     {
       "file": "apps/desktop/main/src/app/library/sources/stable-scores-source.ts",
-      "bytes": 4317,
-      "sha256": "0ff070db4fb2daab66d30d9b58ca388d0e14dd78eec345bfe0e8dea8b3a5c18e"
+      "bytes": 5120,
+      "sha256": "b1cd940e89dc7caff6cad49961388e8507e6c6f1dd25f14870b44836288a4fb2"
+    },
+    {
+      "file": "apps/desktop/main/src/app/osu-client-assets/binary.ts",
+      "bytes": 535,
+      "sha256": "ae88452780bdd8020388e0c948efe7ca572ca3ee08a87e848332fc85c8c9c167"
+    },
+    {
+      "file": "apps/desktop/main/src/app/osu-client-assets/dotnet-resources.ts",
+      "bytes": 3133,
+      "sha256": "0c685b45059cd7b40f0b86917fdda59f1421ac9e2ef50dbf8d11f403e5dd164f"
+    },
+    {
+      "file": "apps/desktop/main/src/app/osu-client-assets/osu-client-assets.ts",
+      "bytes": 7785,
+      "sha256": "6407c79b74e014ba6a09591736fc2acd6c4f7f90de1124c52ad64d072a827d54"
+    },
+    {
+      "file": "apps/desktop/main/src/app/osu-client-assets/pe-metadata.ts",
+      "bytes": 7045,
+      "sha256": "0df24be9f557fc670f5367819b7dd637ee1f49dbc3fcded752c94b84e91a5da7"
     },
     {
       "file": "apps/desktop/main/src/app/performance-worker.ts",
-      "bytes": 14104,
-      "sha256": "f23f244a7b86b991a4950763ca811ca169e5bd306dcec8160fad9e85a70721eb"
+      "bytes": 17915,
+      "sha256": "1f32d03e930eba8e9e89d9066fe382825c7a6ccfaa413e14322f1d400dbe1d79"
     },
     {
       "file": "apps/desktop/main/src/app/quit-barrier.ts",
@@ -2334,8 +2595,8 @@
     },
     {
       "file": "apps/desktop/main/src/index.ts",
-      "bytes": 6926,
-      "sha256": "e12cf3c689c2eac71c2712657a30a1154d4af06830517a628857df4735dd7702"
+      "bytes": 6948,
+      "sha256": "740ed405cc7e13de7f506eab6df5fc49e99a7678c2498d51e521317bfac04197"
     },
     {
       "file": "apps/desktop/main/tsconfig.app.json",
@@ -2369,8 +2630,8 @@
     },
     {
       "file": "apps/desktop/shared/clip-export.ts",
-      "bytes": 794,
-      "sha256": "3bde6067015c44b5ea56882dfab397bd088d1a4756da554c055c7673cd49131a"
+      "bytes": 826,
+      "sha256": "54bbfe5edc65e22280f49dbf5b40d19e3635e2ca9d2ac630fdda06835827b6b7"
     },
     {
       "file": "apps/desktop/shared/library-analysis-gate.ts",
@@ -2400,7 +2661,7 @@
     {
       "file": "apps/desktop/shared/library-incident-semantic-revision.ts",
       "bytes": 362,
-      "sha256": "f9705a8d7a70f432e1e5f02efeee2a5db863d3bc7d9696013fce341740dc66bc"
+      "sha256": "0d2964f01e26e206fea2cf0943ceaf3f4e363d341994b44448e6f5c3416e1a70"
     },
     {
       "file": "apps/desktop/shared/library-incidents.ts",
@@ -2413,19 +2674,24 @@
       "sha256": "2756fde332783bfdd1848c464164dbbf408f03e1cdce23a5120bdbd5ce8ec0d3"
     },
     {
+      "file": "apps/desktop/shared/library-mod-filter.ts",
+      "bytes": 265,
+      "sha256": "248338d6e1cc2a45f8e38cb960511b16d0f15c7b269b03f146f14e4af4d1ab9c"
+    },
+    {
       "file": "apps/desktop/shared/library-passive-resources.ts",
       "bytes": 824,
       "sha256": "5fcb154abe9f011ac430f5a1c87a3c0a900d43504f3c4fb70afdce9d317565e8"
     },
     {
       "file": "apps/desktop/shared/library-query.ts",
-      "bytes": 17198,
-      "sha256": "39cb0284f8461590eaee101905a095c342dd1efa88c0757f747bb59575f04dc2"
+      "bytes": 18578,
+      "sha256": "39ee0c009994d5d4c5bfd5da351d1f5dde0db7a908868d4fe892a77a3b7bd3fb"
     },
     {
       "file": "apps/desktop/shared/library-replay-data.ts",
-      "bytes": 811,
-      "sha256": "e402366012478ead1026f178d3997f02d433324c76eed14c33ba33ba5ad8dea1"
+      "bytes": 857,
+      "sha256": "973c3db1711f23414af82ad16ba5d97a1795dfc9f52ddb7bc8cc2126a78ec710"
     },
     {
       "file": "apps/desktop/shared/library-resource-changes.ts",
@@ -2434,8 +2700,18 @@
     },
     {
       "file": "apps/desktop/shared/library-resources.ts",
-      "bytes": 2161,
-      "sha256": "9018cd6022b372f4fe3c1afb13c828029af0f9b6b1d12a2b7d1db687b73e50d4"
+      "bytes": 2223,
+      "sha256": "645233169f876ff1482f85dc3f5a23879fab6e86ec3d09dd4a45ef1c70387577"
+    },
+    {
+      "file": "apps/desktop/shared/library-welcome.ts",
+      "bytes": 719,
+      "sha256": "9bb5439b1312753c6ce198d4716adfba66f3cf40622901df5370a938a0b7fbc2"
+    },
+    {
+      "file": "apps/desktop/shared/osu-client-assets.ts",
+      "bytes": 231,
+      "sha256": "131a68b709250f64f421ae91517f789ed3a898cbe77f683fb0c8cf977cf63dcd"
     },
     {
       "file": "apps/desktop/shared/replay-grade.ts",
@@ -2449,8 +2725,8 @@
     },
     {
       "file": "apps/desktop/shared/replay-library.ts",
-      "bytes": 7689,
-      "sha256": "e394380ae5f8f3db7ab6c19b69255350c78c2f1159cb39f0d705ff2a339db6cb"
+      "bytes": 8051,
+      "sha256": "ea41b7108472e56197969cdc22be103c58a8e222d34ee04c0b6ce7adee1b98e8"
     },
     {
       "file": "apps/web/backend/.eslintrc.json",
@@ -2609,8 +2885,8 @@
     },
     {
       "file": "ASSET-LICENSING.md",
-      "bytes": 2409,
-      "sha256": "f4a710837c14fb9e10a3e0d121887cf576718881c5f91f1132f8d59fb423d857"
+      "bytes": 2584,
+      "sha256": "c20f8636460cafff915996e7120e07e213966ff2d3d51e9b475e6fee68822f56"
     },
     {
       "file": "babel.config.json",
@@ -2624,13 +2900,18 @@
     },
     {
       "file": "CONTRIBUTION.md",
-      "bytes": 4786,
-      "sha256": "7ef960e4c23f406c72c3e614ec53852271e05f79278fb75cf2e9b43b693ed1ce"
+      "bytes": 4913,
+      "sha256": "991968d4936723bffd1846d345719c49f17a0a21afed00f16eb497df4515bc30"
     },
     {
       "file": "DATA-AND-BACKUP.md",
       "bytes": 3109,
       "sha256": "9cdbf767fd2dc65014988dc43765b36d67dbaa57459caa77dd2ea76bf479e64f"
+    },
+    {
+      "file": "docs/design/library-rules-badge/lz-symbol.svg",
+      "bytes": 243,
+      "sha256": "6a20f745cd31349b1b32ff4ebae9756f5278344b928b1d6fec2f21fa33917095"
     },
     {
       "file": "electron-builder.json",
@@ -2644,13 +2925,18 @@
     },
     {
       "file": "engine/README.md",
-      "bytes": 5029,
-      "sha256": "589c1b1bf741b8e27e75e1ff4d9cdf1c6bcdf121e6e76fde23bead7ed10165a3"
+      "bytes": 5557,
+      "sha256": "8ad7f047bd471f4fa654a3385ee637cad566eeea51807124ec9ce8de3129cf89"
     },
     {
       "file": "engine/RewindPerformance/LibraryClientProcessAdmission.cs",
       "bytes": 1415,
       "sha256": "993042c55ff712cc96c4a13d96bc1fb7d2f9e872bca366a59a154939d0fe25ce"
+    },
+    {
+      "file": "engine/RewindPerformance/LibraryCompactProtocol.cs",
+      "bytes": 5598,
+      "sha256": "276e40f96803e2e4507be7786f6f791ae2e92e160061d196abdf195df856a391"
     },
     {
       "file": "engine/RewindPerformance/LibraryFileMutation.cs",
@@ -2679,8 +2965,8 @@
     },
     {
       "file": "engine/RewindPerformance/LibrarySourceDeletion.cs",
-      "bytes": 34111,
-      "sha256": "ca36056f9dd4867c14baef280926618d34c6837d484d7e1e7728d937709337f7"
+      "bytes": 34361,
+      "sha256": "dcaa222a01415be981705176eb73de9d07a7dd44318d81cbc5ef74c5396adce7"
     },
     {
       "file": "engine/RewindPerformance/LibrarySourceDeletionProtocol.cs",
@@ -2689,13 +2975,13 @@
     },
     {
       "file": "engine/RewindPerformance/LibrarySourceProtocol.cs",
-      "bytes": 5918,
-      "sha256": "59da5c0a78a0d39038f81de8cb24744ccbe4b03310096bcfd04375969486af15"
+      "bytes": 6733,
+      "sha256": "735260c1fc51d3dfe750515bbb1c57107ef43f4321fb9709497939ccdd585ee2"
     },
     {
       "file": "engine/RewindPerformance/LibrarySourceReader.cs",
-      "bytes": 29512,
-      "sha256": "f782dccac04d6bfe8bc023c9e76617772675be7406a0574fa592711aed2a6916"
+      "bytes": 34816,
+      "sha256": "d66635ff06ea07b62aaecc9227b82ca94a0cb6aa480dfc67bda43b3539038c38"
     },
     {
       "file": "engine/RewindPerformance/LibrarySourceReadGuard.cs",
@@ -2706,6 +2992,11 @@
       "file": "engine/RewindPerformance/LibrarySourceStamp.cs",
       "bytes": 1880,
       "sha256": "a62c22ebe8af68c9b2d4d12fce2909b1fa8a9ca36cd7709c390cf4ac517622ca"
+    },
+    {
+      "file": "engine/RewindPerformance/LibraryTimelineWire.cs",
+      "bytes": 3043,
+      "sha256": "4917ec29c2ab908495b72e1ee7a5e2a7edc6de985291ffe01403830ded6bce4e"
     },
     {
       "file": "engine/RewindPerformance/LibraryWatchProtocol.cs",
@@ -3444,18 +3735,18 @@
     },
     {
       "file": "engine/RewindPerformance/PerformanceEngine.cs",
-      "bytes": 21255,
-      "sha256": "c48292e82209c3b9498647a711d35515fc762ad4724c937ee665576eb2729dae"
+      "bytes": 23538,
+      "sha256": "3accdb37c22987d8a4f6918303559ae579943b391c2ef92e098619f991901c3e"
     },
     {
       "file": "engine/RewindPerformance/Program.cs",
-      "bytes": 2574,
-      "sha256": "98a9d9f188bb8b5482613e80be0b7d3a05ec376a0742e3553461c332aeca7d53"
+      "bytes": 2867,
+      "sha256": "6c4af9c24b922b3abeb734b3bf68df5c5f18c6ac211305c09aff6aba9358e8bd"
     },
     {
       "file": "engine/RewindPerformance/Protocol.cs",
-      "bytes": 3048,
-      "sha256": "2efb695d6de8a86d539056117ff3a67436ebc75cfac3cdc417adc49a7ef9f485"
+      "bytes": 3187,
+      "sha256": "105b81e4d5d7f8fd682db6000e68801925bd8710cb60bba447cd8a80cc388a7b"
     },
     {
       "file": "engine/RewindPerformance/RewindPerformance.csproj",
@@ -3494,8 +3785,8 @@
     },
     {
       "file": "KNOWN-LIMITATIONS.md",
-      "bytes": 2141,
-      "sha256": "bb45f237961155077395fec65c74330ef4db3d7f695c887a3aa1e88fca8af212"
+      "bytes": 2274,
+      "sha256": "4308808292bde07502adda0c92dffe4438a0d217a21006cb66d62c6111b55202"
     },
     {
       "file": "libs/@types/node-osr/index.d.ts",
@@ -3884,8 +4175,8 @@
     },
     {
       "file": "libs/osu/core/src/gameplay/GameplayInfo.ts",
-      "bytes": 8739,
-      "sha256": "f4390bd251a51bdaa3f87385b253c0b3c31d5b5bc684fc0b85dfab186f20a284"
+      "bytes": 8123,
+      "sha256": "3dd0c91eb80124cc59c9f4c6dceea8db487e0c4cb04a0023da462c1252226e87"
     },
     {
       "file": "libs/osu/core/src/gameplay/GameState.ts",
@@ -3901,6 +4192,11 @@
       "file": "libs/osu/core/src/gameplay/GameStateTimeMachine.ts",
       "bytes": 6260,
       "sha256": "060c315a655e8abc795b68c6f904d10fd6d6705e2396ee392ba3c172e05e956d"
+    },
+    {
+      "file": "libs/osu/core/src/gameplay/LazerAccuracy.ts",
+      "bytes": 890,
+      "sha256": "64f176f659d644f4cf4fa9f679a1c88313cf46a502014398a95b41920c4f0f05"
     },
     {
       "file": "libs/osu/core/src/gameplay/LazerGameStateEvaluator.ts",
@@ -4005,7 +4301,7 @@
     {
       "file": "libs/osu/core/src/gameplay/trace/TraceModelRevision.ts",
       "bytes": 184,
-      "sha256": "a7a105b64803c49f514871aaa433ca25546b450f8994eeb50896bbb4207404fb"
+      "sha256": "573fb5ccc150a71907dacd0cacd74e3992497e48069f569c155d0829e38886f0"
     },
     {
       "file": "libs/osu/core/src/gameplay/Verdicts.ts",
@@ -4189,8 +4485,8 @@
     },
     {
       "file": "libs/osu/core/tsconfig.lib.json",
-      "bytes": 298,
-      "sha256": "319b8d9d90955fa2a2088f943530e4bb6daf3c9a0066f33948a3abe47cba8493"
+      "bytes": 349,
+      "sha256": "394a621801ce9d54ec96165c4ef1f12cc2dd93aa327edf0bec3ade6c2afb59c6"
     },
     {
       "file": "libs/osu/core/tsconfig.spec.json",
@@ -4864,8 +5160,8 @@
     },
     {
       "file": "libs/osu-pixi/classic-components/src/hud/OsuClassicAccuracy.ts",
-      "bytes": 2050,
-      "sha256": "17265a5f663f66cf0e0cea6800f76bd169c47796bc5399093090acedc030608e"
+      "bytes": 6317,
+      "sha256": "404b937f66e7b93ccc8c35fa15c17ee5915f367d3bd58db6389d4f091015aa08"
     },
     {
       "file": "libs/osu-pixi/classic-components/src/hud/OsuClassicJudgement.ts",
@@ -4974,8 +5270,8 @@
     },
     {
       "file": "libs/osu-pixi/rewind/src/lib/AnalysisCursor.ts",
-      "bytes": 3562,
-      "sha256": "64bb9ce462e00f5d83a8bbf94972b4eeaeb3d7f1c1f77fa9efec8e224b7c2b16"
+      "bytes": 3680,
+      "sha256": "03b246ce99b0e013f4b7d0d627a5b0eb48ee41099c3eb686bd1f7133021ab4f0"
     },
     {
       "file": "libs/osu-pixi/rewind/tsconfig.json",
@@ -5005,17 +5301,17 @@
     {
       "file": "package.json",
       "bytes": 5992,
-      "sha256": "f6a247dbf8534d06b3630a33759c453220963cb39db56f753e924d0d912540a7"
+      "sha256": "de8c414b1e81de0237d3db6481963bc4db92986925b012c55999f1e1863125c9"
     },
     {
       "file": "PREVIEW-NOTES.md",
-      "bytes": 1544,
-      "sha256": "6a949e31e173db1891c21c507c2c4642ba16be0951480ce1f16d2526348b7e25"
+      "bytes": 2599,
+      "sha256": "90c7dd4dc6209414e2ef4045598c61bae6e53fbd4534a2646ddc930dd828a1c9"
     },
     {
       "file": "README.md",
-      "bytes": 2914,
-      "sha256": "b47b219626644e3d5cd79117040dda9317f74d942e0b35cb4ab9910408effa3b"
+      "bytes": 2992,
+      "sha256": "4ff84a64f848e8b0a97cdda795777d0d659dc0d34bc6f8ba5f31661530e8ae30"
     },
     {
       "file": "resources/clip-media/README.md",
@@ -5314,18 +5610,23 @@
     },
     {
       "file": "tools/library/incident-semantic-identity.cjs",
-      "bytes": 22220,
-      "sha256": "315e2a3793a16683593d5d91a925d486283b4d7b8f7424c06de1dc61a3d24ab4"
+      "bytes": 22579,
+      "sha256": "ba1914608d196b582d0dde77f8e9073089ad6b001cdfb74d4747f54b1c5a8783"
     },
     {
       "file": "tools/library/incident-semantic-identity.json",
-      "bytes": 180716,
-      "sha256": "a151789bf5a022feb811f0f74281d8d04f2e4e89b5b47afd000b4b70116560c3"
+      "bytes": 189688,
+      "sha256": "3a65b81486eda55d156ad3dd5c48f2609e3f330e6566a086d2211d23f1c559a2"
     },
     {
       "file": "tools/library/incident-semantic-identity.spec.cjs",
-      "bytes": 14642,
-      "sha256": "650110997add090f5111b859f4a2afbd6ede296dd42d1873aedfce1beef6f290"
+      "bytes": 15794,
+      "sha256": "2c844a64b9ba691096e70610bb834ecc2617a200f3548d951530a84074c8cc39"
+    },
+    {
+      "file": "tools/library/trace-model-identity.cjs",
+      "bytes": 2798,
+      "sha256": "6d86a9e98cb6443535e4bb572a8bb82b730f6f65e1cb65185b0948a9524ecc0a"
     },
     {
       "file": "tools/maintenance/jest-asset-transformer.cjs",
@@ -5399,13 +5700,18 @@
     },
     {
       "file": "tools/performance/build-engine.ps1",
-      "bytes": 6269,
-      "sha256": "3fc8de3da1426f9bd59a1487c2fa598052c9010cfc76a3fbdd4459ce001dd50c"
+      "bytes": 8109,
+      "sha256": "5e15508f04c9230d3bcc77a98a2612cee36ed896db170de38b67d2e1161d59aa"
     },
     {
       "file": "tools/performance/fetch-runtime-packages.mjs",
       "bytes": 2194,
       "sha256": "a950b71131f88c7d264155c910627409a5b07e2a0d22a810a990cf32c8d268e8"
+    },
+    {
+      "file": "tools/performance/managed-publish.targets",
+      "bytes": 447,
+      "sha256": "675c58d45047b98247f0bfea9ab72c8ff6d3de7daf9c3a3e6c65aba4c8dc774a"
     },
     {
       "file": "tools/performance/realm-no-conversion/before/shared_realm_cs.cpp",
@@ -6013,14 +6319,14 @@
       "sha256": "38627d70ef935ea258e419f7cf9bd60c5e2ddf5b6733547e21d069e8b9c7f3d7"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_asinh_t.h",
-      "bytes": 8376,
-      "sha256": "e554e964800177aff2fd9aaacb5be394fc1c96e87f61e48db2b241634df175dd"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_asinh.c",
       "bytes": 46435,
       "sha256": "ca91af9bc63ae2862e98b918ae4033d09471607f659f4bbb968e77fc5878df8f"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_asinh_t.h",
+      "bytes": 8376,
+      "sha256": "e554e964800177aff2fd9aaacb5be394fc1c96e87f61e48db2b241634df175dd"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_bessel_x.h",
@@ -6033,6 +6339,11 @@
       "sha256": "0ae2496b140a942623d51deebc459eacd9c4dabf5f2ce8f8b92253a26b18db84"
     },
     {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_cbrt.c",
+      "bytes": 30151,
+      "sha256": "0fad7d428caac4adbdab956dd373d3fb6f950973f4cf03bca2f8e3725dfbcb98"
+    },
+    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_cbrt_t_table.c",
       "bytes": 5686,
       "sha256": "fd87d2b2aba93bb03e7e17e05df5004fcf7162171959ac6a669d70c6164ec00f"
@@ -6043,14 +6354,14 @@
       "sha256": "d97dc4f897e7c459ead8bbb4054b2cd323bd5b5620f600248701e06da4d254b1"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_cbrt.c",
-      "bytes": 30151,
-      "sha256": "0fad7d428caac4adbdab956dd373d3fb6f950973f4cf03bca2f8e3725dfbcb98"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_cons_x.h",
       "bytes": 2861,
       "sha256": "843b25b137361f0ceaa99550ff6236087f255733c884cbe0c374be2fe1227224"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_erf.c",
+      "bytes": 40131,
+      "sha256": "1aa12bedaeba2a23096eb5a9bf6f99dc9a3a26e5245cd06075355f3706b8d877"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_erf_t.h",
@@ -6063,16 +6374,6 @@
       "sha256": "abb2f1ba6d2c4a2041776abbbd95f2e79188c3902c66061d79373e282410436a"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_erf.c",
-      "bytes": 40131,
-      "sha256": "1aa12bedaeba2a23096eb5a9bf6f99dc9a3a26e5245cd06075355f3706b8d877"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_error_codes_enum.h",
-      "bytes": 8630,
-      "sha256": "617b49b977cb98ea55698ed568f7b83bd084bddbd2b82dd5166ce0057342aa0b"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_error_codes.c",
       "bytes": 22208,
       "sha256": "e04aafd35bbcd3be2da7b2448ea24d21714368e8d17fd83b9d65e55fcb4efbf9"
@@ -6081,6 +6382,11 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_error_codes.h",
       "bytes": 7613,
       "sha256": "06f47a7e9b333828695db05214509bad8e5fc8d79f09c4afc4f5a62ddf220204"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_error_codes_enum.h",
+      "bytes": 8630,
+      "sha256": "617b49b977cb98ea55698ed568f7b83bd084bddbd2b82dd5166ce0057342aa0b"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_exception.c",
@@ -6093,14 +6399,14 @@
       "sha256": "322c1eda54d5f70bcf3dff97adfae9fb071133e555519ccff3dddfb993491d84"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_exp_x.h",
-      "bytes": 9684,
-      "sha256": "333743f388b3865afa76169a7902ab4a48a1c4f615bc49d981c2daf2a4f0907c"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_exp.c",
       "bytes": 19771,
       "sha256": "3ba471eaeaf3abaedeb2feab786b19c0e230a926b06a6199ae915aad191d8f16"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_exp_x.h",
+      "bytes": 9684,
+      "sha256": "333743f388b3865afa76169a7902ab4a48a1c4f615bc49d981c2daf2a4f0907c"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_expm1.c",
@@ -6143,6 +6449,11 @@
       "sha256": "2c4fcabfdedf51aac19290bba6dc547c63354cc08edd16a131d6c9c1f68c002c"
     },
     {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_lgamma.c",
+      "bytes": 22767,
+      "sha256": "b799aaa07ec14131579c922c1b5e3fac820a0d0ddeb35b2066a1377c9b6e9296"
+    },
+    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_lgamma_t.h",
       "bytes": 3839,
       "sha256": "5a2cfb82a17072b4fd59738bc14c1df84053dc8008ec85156e9066169267d296"
@@ -6151,21 +6462,6 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_lgamma_x.h",
       "bytes": 7095,
       "sha256": "023edad9d75d5a70e008b796f2dcf94873e706a509b8500bb4709b47bcebbb0c"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_lgamma.c",
-      "bytes": 22767,
-      "sha256": "b799aaa07ec14131579c922c1b5e3fac820a0d0ddeb35b2066a1377c9b6e9296"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_log_t.h",
-      "bytes": 23321,
-      "sha256": "2b262d8ca02cd88fd2c57efd752b9ed054785749359ad2f843a31b62541bc1a2"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_log_x.h",
-      "bytes": 5388,
-      "sha256": "185a6842f4bc266c9b947ea606c7290860c3430d7de7666acd979e4c5c8ad3ad"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_log.c",
@@ -6178,6 +6474,16 @@
       "sha256": "c931fbfadba440e167afe30c578c8fd1d702725b203512e271c27f27f844eace"
     },
     {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_log_t.h",
+      "bytes": 23321,
+      "sha256": "2b262d8ca02cd88fd2c57efd752b9ed054785749359ad2f843a31b62541bc1a2"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_log_x.h",
+      "bytes": 5388,
+      "sha256": "185a6842f4bc266c9b947ea606c7290860c3430d7de7666acd979e4c5c8ad3ad"
+    },
+    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_mod_x.h",
       "bytes": 4800,
       "sha256": "15250e4fc6dcf05209a4db9a37665ee268a41a1db5a2231a25f1f09f3164cb5a"
@@ -6186,6 +6492,11 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_names.h",
       "bytes": 60409,
       "sha256": "da3e84e684635bc03f77e773bbef8ba4d1e960e3a3617f445ca65f9e2a842f9d"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_pow.h",
+      "bytes": 6141,
+      "sha256": "f71ae9b525dddc2a96501680c705f79634aaf0506ea7766676b06044360deab5"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_pow_cons.c",
@@ -6201,11 +6512,6 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_pow_x.h",
       "bytes": 8261,
       "sha256": "dfdf7ed384a99ab6b5c7122421c80beaef5b9727ef69221f791379cb1e41fb66"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_pow.h",
-      "bytes": 6141,
-      "sha256": "f71ae9b525dddc2a96501680c705f79634aaf0506ea7766676b06044360deab5"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_powi_x.h",
@@ -6228,14 +6534,14 @@
       "sha256": "5624d5fce9c4108ced0d7fadf38496f10ce1a989e2ab5f8130120b06f438f785"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_sqrt_x.h",
-      "bytes": 3994,
-      "sha256": "1d152cf0221c4a71524a3e61290d6ec2f6ced7ac27f8e98840a22787f63bb04c"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_sqrt.c",
       "bytes": 33687,
       "sha256": "7f92436c6681279d3f00544c40afb7bc61dbed863a78e5f645dbd5ab61a1856e"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_sqrt_x.h",
+      "bytes": 3994,
+      "sha256": "1d152cf0221c4a71524a3e61290d6ec2f6ced7ac27f8e98840a22787f63bb04c"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_tgamma.c",
@@ -6251,6 +6557,11 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_trig_x.h",
       "bytes": 8848,
       "sha256": "390831000f54b37f725ebe2d00072ee22b648e7c38e9afe782c0e8e3df8454c2"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_ux.h",
+      "bytes": 35337,
+      "sha256": "3878795d35b7a38caacddcced566d96a947325351f08e37a4f52471bb4000157"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_ux_32_64.h",
@@ -6323,14 +6634,14 @@
       "sha256": "b85c92fbb7d3a2db2a7eda3e72e90c9f5f6fc3d3b596b7016031cbec2ae7c06a"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_ux_ops_64.c",
-      "bytes": 30757,
-      "sha256": "0b440f75ba173ceb6d5fcc4ebcbcaf12d7be9cfa5f73b4a91cfa0364d9f12930"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_ux_ops.c",
       "bytes": 30814,
       "sha256": "b390ac8e2f306f6d2d6a1947106ba8f55017286a7904f8a830f190c2729458cb"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_ux_ops_64.c",
+      "bytes": 30757,
+      "sha256": "0b440f75ba173ceb6d5fcc4ebcbcaf12d7be9cfa5f73b4a91cfa0364d9f12930"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_ux_pow.c",
@@ -6356,11 +6667,6 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_ux_trig.c",
       "bytes": 43368,
       "sha256": "d83385f3b216b181488a55d6b5f6306820d992915eac9979b0d7cd940fea35ab"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/dpml_ux.h",
-      "bytes": 35337,
-      "sha256": "3878795d35b7a38caacddcced566d96a947325351f08e37a4f52471bb4000157"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/float128/endian.h",
@@ -6493,14 +6799,14 @@
       "sha256": "b1854ca3f336db4bd412f34d4e67a03cd92b677179d89389b7988e11b384eac3"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/RUNWINDOWS_nmake.bat",
-      "bytes": 151,
-      "sha256": "d2959246795d1f23af017c465bd276d98e00d33d820f834f286ea45d66332904"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/RUNWINDOWS.bat",
       "bytes": 123,
       "sha256": "559f3a4fc558799d45c09a64aeec512d8eeeec31658c065c9ce0fb21b6aa684b"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/RUNWINDOWS_nmake.bat",
+      "bytes": 151,
+      "sha256": "d2959246795d1f23af017c465bd276d98e00d33d820f834f286ea45d66332904"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/RUNWINDOWSINTEL64.bat",
@@ -6513,124 +6819,14 @@
       "sha256": "7dd107bf865464e707b1253262ff32335b306b538483955ede84c7132daf7ebf"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_b2d.h",
-      "bytes": 176682,
-      "sha256": "757888a53890f4efdb874cc4ca1f90d3f040047b05ace1c22848db8548f2fe24"
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid128.c",
+      "bytes": 159838,
+      "sha256": "e665b18320bb6a525547c0178d59595c615b3b0b84776f634c1784a8d2132490"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_binarydecimal.c",
-      "bytes": 6563375,
-      "sha256": "de7064d4328418858c083744816fb813c079c97c2fac18f9002498374df46809"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_conf.h",
-      "bytes": 89817,
-      "sha256": "9a9e238f3b7fda7c602edbde66f20b9a147e931ada2dfd1bc32ce8eda9a68127"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_convert_data.c",
-      "bytes": 38272,
-      "sha256": "bd1dcef694dc140b6e6751a687b5ba062fe04b56e0684368e0ef73355c0a493a"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_decimal_data.c",
-      "bytes": 36389,
-      "sha256": "ba345d2ea5638c4738b3f84edca4ad2ff675612aa2b09041652ccca9b19477c4"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_decimal_globals.c",
-      "bytes": 3631,
-      "sha256": "18164f1b24e9d29031c03018583eb416d5bf54d850f2f43294d098e66e4b7a9a"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_div_macros.h",
-      "bytes": 15152,
-      "sha256": "a1910040595fb254448aa585f9087814e7f20519ab39017b9f20a1a1dcd54e2d"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_dpd.c",
-      "bytes": 16498,
-      "sha256": "34a4c5ff0cad8e45c3ada4925657f0d883cd804f1d6efdb01bf74ffd66e364a8"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_feclearexcept.c",
-      "bytes": 2085,
-      "sha256": "74d1f5e680f929b27b31cf12dc5ba4a1e4fe5c1fbcd8e9cfa531ec0433ff15e1"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_fegetexceptflag.c",
-      "bytes": 2377,
-      "sha256": "945b5b02c828148a04cddc6cdf084a6803d5defafd5d66ad8b53ddef99e7033d"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_feraiseexcept.c",
-      "bytes": 2710,
-      "sha256": "3115d26185e3990adf9d250d0463dd5975c751aa83e5a20cdc6a35869ced6968"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_fesetexceptflag.c",
-      "bytes": 2331,
-      "sha256": "492758c41514412b7f0609cded1bfe4f56adc684f53d79b936eb9fe2fe55a556"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_fetestexcept.c",
-      "bytes": 1953,
-      "sha256": "d365e167360c31dfe6977f75e10d6cf21f625a7552871fd326fb39d5074327b4"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_flag_operations.c",
-      "bytes": 15066,
-      "sha256": "3daff623b861d94c2f96102f3adc2748d6d38c6ff2495df113ab2be5fa39e8f2"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_from_int.c",
-      "bytes": 28898,
-      "sha256": "24e54cbcbe96c15c23c78f9fd0695cbf2c0fcf6c61c4cd746cd754212fab5743"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_functions.h",
-      "bytes": 315644,
-      "sha256": "f1eaa00ab3c888a7c39e8e4d79b1bd414730695f0786d3586afd190ddfbf9198"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_gcc_intrinsics.h",
-      "bytes": 10651,
-      "sha256": "0809abd8da4dc40f693eb7f62e5de3eaa9af1c7dca40be41fa4a653e0a954f8b"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_inline_add.h",
-      "bytes": 39361,
-      "sha256": "d21b761d036ddd47e0f0e0da623e6130c21d976ee8297bcb33d06b873643124f"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_internal.h",
-      "bytes": 97295,
-      "sha256": "fcea1cc7ef524bddf97f9d90e7199f78256448ea2abfbd1b89fb6213985132a1"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_round.c",
-      "bytes": 42342,
-      "sha256": "cfeae1885fd5e0202f6857f28045cff5d5e6157798561daeee8ff405694a54d2"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_sqrt_macros.h",
-      "bytes": 9393,
-      "sha256": "bd10d049a1740ec4599ee4691ba05eedbd0956181251f4a375d96655594378e2"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_strtod.h",
-      "bytes": 6857,
-      "sha256": "3ac7079f8f3ee3ad02558e356dee270fae0fe117feeeb687bbb12845de11a7ea"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_trans.h",
-      "bytes": 19274,
-      "sha256": "6f9a63915a8660e983b0b1bec24a805d03b045739ccbf91ba5354707160cf7ce"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_wrap_names.h",
-      "bytes": 30087,
-      "sha256": "80045361f7f8f854c2ee4c172f59f22d57e2c9ced18337b4d9dc2382fe917a2d"
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid128_2_str.h",
+      "bytes": 2132,
+      "sha256": "c81d61a648eb2fbb16a3406660d90d17d534e8b7eb55235c11209bed6206c8b9"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid128_2_str_macros.h",
@@ -6641,11 +6837,6 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid128_2_str_tables.c",
       "bytes": 32709,
       "sha256": "fb711aa86fc2ed8f32acb0fd5c5e9399d42fb0ac59f3261d0cca611da254363d"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid128_2_str.h",
-      "bytes": 2132,
-      "sha256": "c81d61a648eb2fbb16a3406660d90d17d534e8b7eb55235c11209bed6206c8b9"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid128_acos.c",
@@ -6981,11 +7172,6 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid128_to_uint8.c",
       "bytes": 3521,
       "sha256": "129d9be8bb855bd89cdbac13e62381aa71e9eb062f9d734786d1eae3e11ed2a1"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid128.c",
-      "bytes": 159838,
-      "sha256": "e665b18320bb6a525547c0178d59595c615b3b0b84776f634c1784a8d2132490"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid32_acos.c",
@@ -7678,6 +7864,126 @@
       "sha256": "e1f6bed25293f6ddd573bf31338456e1eea3e3e6e8bb155c6d7c61e2a2dca17e"
     },
     {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_b2d.h",
+      "bytes": 176682,
+      "sha256": "757888a53890f4efdb874cc4ca1f90d3f040047b05ace1c22848db8548f2fe24"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_binarydecimal.c",
+      "bytes": 6563375,
+      "sha256": "de7064d4328418858c083744816fb813c079c97c2fac18f9002498374df46809"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_conf.h",
+      "bytes": 89817,
+      "sha256": "9a9e238f3b7fda7c602edbde66f20b9a147e931ada2dfd1bc32ce8eda9a68127"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_convert_data.c",
+      "bytes": 38272,
+      "sha256": "bd1dcef694dc140b6e6751a687b5ba062fe04b56e0684368e0ef73355c0a493a"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_decimal_data.c",
+      "bytes": 36389,
+      "sha256": "ba345d2ea5638c4738b3f84edca4ad2ff675612aa2b09041652ccca9b19477c4"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_decimal_globals.c",
+      "bytes": 3631,
+      "sha256": "18164f1b24e9d29031c03018583eb416d5bf54d850f2f43294d098e66e4b7a9a"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_div_macros.h",
+      "bytes": 15152,
+      "sha256": "a1910040595fb254448aa585f9087814e7f20519ab39017b9f20a1a1dcd54e2d"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_dpd.c",
+      "bytes": 16498,
+      "sha256": "34a4c5ff0cad8e45c3ada4925657f0d883cd804f1d6efdb01bf74ffd66e364a8"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_feclearexcept.c",
+      "bytes": 2085,
+      "sha256": "74d1f5e680f929b27b31cf12dc5ba4a1e4fe5c1fbcd8e9cfa531ec0433ff15e1"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_fegetexceptflag.c",
+      "bytes": 2377,
+      "sha256": "945b5b02c828148a04cddc6cdf084a6803d5defafd5d66ad8b53ddef99e7033d"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_feraiseexcept.c",
+      "bytes": 2710,
+      "sha256": "3115d26185e3990adf9d250d0463dd5975c751aa83e5a20cdc6a35869ced6968"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_fesetexceptflag.c",
+      "bytes": 2331,
+      "sha256": "492758c41514412b7f0609cded1bfe4f56adc684f53d79b936eb9fe2fe55a556"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_fetestexcept.c",
+      "bytes": 1953,
+      "sha256": "d365e167360c31dfe6977f75e10d6cf21f625a7552871fd326fb39d5074327b4"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_flag_operations.c",
+      "bytes": 15066,
+      "sha256": "3daff623b861d94c2f96102f3adc2748d6d38c6ff2495df113ab2be5fa39e8f2"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_from_int.c",
+      "bytes": 28898,
+      "sha256": "24e54cbcbe96c15c23c78f9fd0695cbf2c0fcf6c61c4cd746cd754212fab5743"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_functions.h",
+      "bytes": 315644,
+      "sha256": "f1eaa00ab3c888a7c39e8e4d79b1bd414730695f0786d3586afd190ddfbf9198"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_gcc_intrinsics.h",
+      "bytes": 10651,
+      "sha256": "0809abd8da4dc40f693eb7f62e5de3eaa9af1c7dca40be41fa4a653e0a954f8b"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_inline_add.h",
+      "bytes": 39361,
+      "sha256": "d21b761d036ddd47e0f0e0da623e6130c21d976ee8297bcb33d06b873643124f"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_internal.h",
+      "bytes": 97295,
+      "sha256": "fcea1cc7ef524bddf97f9d90e7199f78256448ea2abfbd1b89fb6213985132a1"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_round.c",
+      "bytes": 42342,
+      "sha256": "cfeae1885fd5e0202f6857f28045cff5d5e6157798561daeee8ff405694a54d2"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_sqrt_macros.h",
+      "bytes": 9393,
+      "sha256": "bd10d049a1740ec4599ee4691ba05eedbd0956181251f4a375d96655594378e2"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_strtod.h",
+      "bytes": 6857,
+      "sha256": "3ac7079f8f3ee3ad02558e356dee270fae0fe117feeeb687bbb12845de11a7ea"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_trans.h",
+      "bytes": 19274,
+      "sha256": "6f9a63915a8660e983b0b1bec24a805d03b045739ccbf91ba5354707160cf7ce"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/bid_wrap_names.h",
+      "bytes": 30087,
+      "sha256": "80045361f7f8f854c2ee4c172f59f22d57e2c9ced18337b4d9dc2382fe917a2d"
+    },
+    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/src/dfp754.h",
       "bytes": 18147,
       "sha256": "cdfa058938a89faae2e35a8e02444aad71099afc151185f0ef4ddb98cb93ac95"
@@ -7713,14 +8019,14 @@
       "sha256": "f40008e6f02baa1f921004741d5baec128110417a9b6258cf36a4f1fb0202138"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/windowsbuild_nmake.bat",
-      "bytes": 4583,
-      "sha256": "3fef9a6cb413803cf9268d60bd1381527b520dbf8b5db618298d08c17f5bdf98"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/windowsbuild.bat",
       "bytes": 4726,
       "sha256": "dc8c7af596bced51b13dc43cb096ce0da6b531ab3f213b4c51d46d0e66d2d19a"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/LIBRARY/windowsbuild_nmake.bat",
+      "bytes": 4583,
+      "sha256": "3fef9a6cb413803cf9268d60bd1381527b520dbf8b5db618298d08c17f5bdf98"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/README",
@@ -7808,14 +8114,14 @@
       "sha256": "e639de46b08f1ea49ef9d940e60dd8c83afa545c01df7c84b7fa54fbb5731e54"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/TESTS/RUNWINDOWS_nmake.bat",
-      "bytes": 277,
-      "sha256": "fe336486a6af7857325eda677d756b84b8e9ed26b9af8a5344b43828e0e6c5a9"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/TESTS/RUNWINDOWS.bat",
       "bytes": 259,
       "sha256": "80af45bd510020afeb379187aa6ec85b6aa11921280717e0550bafc5bc95d5bf"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/TESTS/RUNWINDOWS_nmake.bat",
+      "bytes": 277,
+      "sha256": "fe336486a6af7857325eda677d756b84b8e9ed26b9af8a5344b43828e0e6c5a9"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/TESTS/RUNWINDOWSINTEL64.bat",
@@ -7838,14 +8144,14 @@
       "sha256": "d1d4cd87b0f08bb83df5df319cbfdb6f1502ea009025c818e0bb0c179e0e9c9b"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/TESTS/windowsbuild_nmake.bat",
-      "bytes": 10162,
-      "sha256": "bcc6a6c22f3916800cb5427cb16ac1bbd365d258d8750d1835c4bb125006272c"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/TESTS/windowsbuild.bat",
       "bytes": 10386,
       "sha256": "2556c0964aefcdea3de7751214e5211b18cd2789518ccb889a0270f898df7a71"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/IntelRDFPMathLib20U2/TESTS/windowsbuild_nmake.bat",
+      "bytes": 10162,
+      "sha256": "bcc6a6c22f3916800cb5427cb16ac1bbd365d258d8750d1835c4bb125006272c"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/json/json.hpp",
@@ -7918,6 +8224,11 @@
       "sha256": "838a4ccf46b4d64b92ecc5ff3d4f380cd50ab6d2cbf757fcb46273bfa640b186"
     },
     {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/s2/base/stl_decl.h",
+      "bytes": 1195,
+      "sha256": "ea9fafaf53d74b7bded48931204e678b80ac22212b2cb581e078563dddb34121"
+    },
+    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/s2/base/stl_decl_msvc.h",
       "bytes": 3095,
       "sha256": "462b6dac0bf4323b5072ae138cd7da66336d0d648bcff9b7841e60db06daa6f2"
@@ -7926,11 +8237,6 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/s2/base/stl_decl_osx.h",
       "bytes": 1787,
       "sha256": "924bcff4ac52fec04fea8e716b4a654339429a0a249ff221ca70474d721578cc"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/s2/base/stl_decl.h",
-      "bytes": 1195,
-      "sha256": "ea9fafaf53d74b7bded48931204e678b80ac22212b2cb581e078563dddb34121"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/external/s2/base/template_util.h",
@@ -8298,6 +8604,16 @@
       "sha256": "4c566e59cb35c9d851cb2230d54d7cf017c8a61d9a82a729a0aa75ce4f816e23"
     },
     {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/alloc.cpp",
+      "bytes": 5839,
+      "sha256": "418727381c06cbb934c65a3040e6d99f9cafd09f7086b4a1306287736a2594d9"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/alloc.hpp",
+      "bytes": 19736,
+      "sha256": "70981d21480d4bb93194c330cbfa7ac8340ae21eea0ef5269ac3d01c51fcf85b"
+    },
+    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/alloc_slab.cpp",
       "bytes": 64371,
       "sha256": "952d2c646b6650b36478c3e38af1770a46e4d14ec433230665d8511f9f1054ed"
@@ -8308,14 +8624,14 @@
       "sha256": "001ff30b87ff53b28cd2ee5a111177d769ba9f6993450712609986f83ff3793b"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/alloc.cpp",
-      "bytes": 5839,
-      "sha256": "418727381c06cbb934c65a3040e6d99f9cafd09f7086b4a1306287736a2594d9"
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array.cpp",
+      "bytes": 42973,
+      "sha256": "9d0d6b5044681e3885b6467879798c8e4ef7d318a6a334c644616b11d213f5c1"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/alloc.hpp",
-      "bytes": 19736,
-      "sha256": "70981d21480d4bb93194c330cbfa7ac8340ae21eea0ef5269ac3d01c51fcf85b"
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array.hpp",
+      "bytes": 31446,
+      "sha256": "6402c62a0a9b3e8e47ebd3bb137fa93351dac099fcb29512aca9a7ebb81cc833"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_backlink.cpp",
@@ -8328,14 +8644,14 @@
       "sha256": "838d0c1be66b4d64b1a901797f6149c97b60988f158cc833cbc351d34fbc777e"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_basic_tpl.hpp",
-      "bytes": 6618,
-      "sha256": "8d6096a412f7c3a69d03ea82cc21929bb0b49bb7c437eceeb9dc3a99fb17e7f8"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_basic.hpp",
       "bytes": 6075,
       "sha256": "3fa5ebc699294e4e0aaee6210eac9c5c46f093025ef69015b3ed0cd983c1f294"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_basic_tpl.hpp",
+      "bytes": 6618,
+      "sha256": "8d6096a412f7c3a69d03ea82cc21929bb0b49bb7c437eceeb9dc3a99fb17e7f8"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_binary.cpp",
@@ -8408,11 +8724,6 @@
       "sha256": "a157f48e6f5f929283e0b4f3408bf739782045d94f3cac75addc49571570e862"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_integer_tpl.hpp",
-      "bytes": 4115,
-      "sha256": "588e7066d76643d3a41240baa82d2f624f006c3d6abeb591ae1682245a345f33"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_integer.cpp",
       "bytes": 6617,
       "sha256": "dd4ba79d410cfaef3557fd8c2a03b908cfa65a1062c689cea49946b8c419565a"
@@ -8421,6 +8732,11 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_integer.hpp",
       "bytes": 7475,
       "sha256": "cdf5faf601b6832f394fc0307b79d6e613293831b076e408dc905883ed443f02"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_integer_tpl.hpp",
+      "bytes": 4115,
+      "sha256": "588e7066d76643d3a41240baa82d2f624f006c3d6abeb591ae1682245a345f33"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_key.cpp",
@@ -8453,16 +8769,6 @@
       "sha256": "6175e4b8e7207327a016bc0c9403311a6488e99e90717f6e557d9c9de40f5615"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_string_short.cpp",
-      "bytes": 9887,
-      "sha256": "b5bd3810cb1c815f29697205d8c88cea8e93d235a20c9f5955d39c819ce732f8"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_string_short.hpp",
-      "bytes": 5993,
-      "sha256": "434d8bec19c173bd91e294ad73f3c3619384cf6b025e255900510e6e8b9b8779"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_string.cpp",
       "bytes": 14932,
       "sha256": "fcf148e1e37ac715f2f553642305647aabd09aa5ddccb1f83e841efe47cee4e3"
@@ -8471,6 +8777,16 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_string.hpp",
       "bytes": 4752,
       "sha256": "15ebfce06b7e51686e9bb0aaa07dd1a618ed43868fefccb9dbbcb5f85fac90da"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_string_short.cpp",
+      "bytes": 9887,
+      "sha256": "b5bd3810cb1c815f29697205d8c88cea8e93d235a20c9f5955d39c819ce732f8"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_string_short.hpp",
+      "bytes": 5993,
+      "sha256": "434d8bec19c173bd91e294ad73f3c3619384cf6b025e255900510e6e8b9b8779"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array_timestamp.cpp",
@@ -8508,16 +8824,6 @@
       "sha256": "29acea67aa06c761da36e0d54a15d14aa2a1a8c720b48a17b0b20040b29ed11e"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array.cpp",
-      "bytes": 42973,
-      "sha256": "9d0d6b5044681e3885b6467879798c8e4ef7d318a6a334c644616b11d213f5c1"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/array.hpp",
-      "bytes": 31446,
-      "sha256": "6402c62a0a9b3e8e47ebd3bb137fa93351dac099fcb29512aca9a7ebb81cc833"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/backup_restore.cpp",
       "bytes": 6777,
       "sha256": "4e01a15ba7482fee10536facb5c48caf71ec1e7ffbceeb8601a3a6f273d9eeba"
@@ -8553,16 +8859,6 @@
       "sha256": "dbc29114d05345f402ce8152a6272771ddebc0bde2b3aa69173327e81b7f1084"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/cluster_tree.cpp",
-      "bytes": 48395,
-      "sha256": "cda13751ce997501e658d9058cfc7e2c5ca57a3384e654e335f81b4fc4a850dd"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/cluster_tree.hpp",
-      "bytes": 8307,
-      "sha256": "dde2eae50ebcca6d68241c09678ae5392d7fb20440dc6866bb8905dabb4097e9"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/cluster.cpp",
       "bytes": 54666,
       "sha256": "07905fd0c4488cf5639ff35fbbb757ef965cf8b8c92c0c96f620b9005f85146b"
@@ -8573,19 +8869,19 @@
       "sha256": "94a27424603b129c1b7b4696144677dbce3b659d835fa5a167bd4d115be0fb99"
     },
     {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/cluster_tree.cpp",
+      "bytes": 48395,
+      "sha256": "cda13751ce997501e658d9058cfc7e2c5ca57a3384e654e335f81b4fc4a850dd"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/cluster_tree.hpp",
+      "bytes": 8307,
+      "sha256": "dde2eae50ebcca6d68241c09678ae5392d7fb20440dc6866bb8905dabb4097e9"
+    },
+    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/CMakeLists.txt",
       "bytes": 10943,
       "sha256": "6bd71209d3377b32228bed68c020879723b397da7df57cdb9045e685357d5d01"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/collection_parent.cpp",
-      "bytes": 5955,
-      "sha256": "4589804a724f52cb1da31c99da38273589c38c8a02699df1e57372f00b467924"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/collection_parent.hpp",
-      "bytes": 4952,
-      "sha256": "72a0a600f327a229148f6a1f87d0ed7d474b4641ad99f3fe9b015bc85a3049c2"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/collection.cpp",
@@ -8596,6 +8892,16 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/collection.hpp",
       "bytes": 33388,
       "sha256": "e134b63c0b751320caa5059d61d59f5a52828510cb843a702a02ed6c64ab4fcf"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/collection_parent.cpp",
+      "bytes": 5955,
+      "sha256": "4589804a724f52cb1da31c99da38273589c38c8a02699df1e57372f00b467924"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/collection_parent.hpp",
+      "bytes": 4952,
+      "sha256": "72a0a600f327a229148f6a1f87d0ed7d474b4641ad99f3fe9b015bc85a3049c2"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/column_binary.cpp",
@@ -8623,24 +8929,19 @@
       "sha256": "b86bc0a85eb16a2d27333b56f99736f5108c06ed1d57bed6909fbf8632b19d19"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/column_type_traits.hpp",
-      "bytes": 10365,
-      "sha256": "c6e95b4aa537920b30a1030f707fad381fc8d045e56dcc4ae0d821add304c21d"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/column_type.hpp",
       "bytes": 8271,
       "sha256": "07fd69f3ac924701d8f6077f525c8342f39ab1f2c220e540de8db94e2c1a8eef"
     },
     {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/column_type_traits.hpp",
+      "bytes": 10365,
+      "sha256": "c6e95b4aa537920b30a1030f707fad381fc8d045e56dcc4ae0d821add304c21d"
+    },
+    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/data_type.hpp",
       "bytes": 6546,
       "sha256": "ccf8a74f8c79fd3fe3e76463b5da8cbd7bbd84982fd564ac0e1e8ac171eb6482"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/db_options.hpp",
-      "bytes": 4777,
-      "sha256": "b65e6cf51291db4bcafb09569ba8812903eefdd3339275a78d4e1f2faef1cb7c"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/db.cpp",
@@ -8651,6 +8952,11 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/db.hpp",
       "bytes": 30617,
       "sha256": "b41dede66ef1999e89b3478edf78ab03ea54fe2b477e9b7e2bfbec0d1327dc5f"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/db_options.hpp",
+      "bytes": 4777,
+      "sha256": "b65e6cf51291db4bcafb09569ba8812903eefdd3339275a78d4e1f2faef1cb7c"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/decimal128.cpp",
@@ -8728,11 +9034,6 @@
       "sha256": "ebdccb7a2240b3e0392454ce6cfb67a31b687aab37b92e3f157bdb3bf40a3adc"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/exec/importer_tool.cpp",
-      "bytes": 8078,
-      "sha256": "18e9afe99b565414c1142c8cd3f76e10b9ac93dcbd0a9314c2223479740dbada"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/exec/importer.cpp",
       "bytes": 25625,
       "sha256": "05c8ee68f4c25e2255673145a52792f165be0a2c5def973b2baaea8a33d8c60c"
@@ -8741,6 +9042,16 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/exec/importer.hpp",
       "bytes": 6301,
       "sha256": "ad0eee908f50d6c4d8993ef1054fb37fac37bf4e1f868fad1e4e11c955975969"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/exec/importer_tool.cpp",
+      "bytes": 8078,
+      "sha256": "18e9afe99b565414c1142c8cd3f76e10b9ac93dcbd0a9314c2223479740dbada"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/exec/realm2json.cpp",
+      "bytes": 4513,
+      "sha256": "d6f2453016ce7c116081ed0d50a370260a791e7cab139e7e9cb5e972de1cbd5b"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/exec/realm_browser.cpp",
@@ -8773,11 +9084,6 @@
       "sha256": "5ab9a3ad30fbbca1c023990a2b85245b6187cce14050520119967dd412d73ed4"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/exec/realm2json.cpp",
-      "bytes": 4513,
-      "sha256": "d6f2453016ce7c116081ed0d50a370260a791e7cab139e7e9cb5e972de1cbd5b"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/exec/realmd.cpp",
       "bytes": 1806,
       "sha256": "483999622c3ea13ddcaaf83b87bca23bc70ba84843de059423ce60e35b14b451"
@@ -8793,16 +9099,6 @@
       "sha256": "dd8f8ffce7186aa61f1718e37a3a61ecff1f56c54ec51f8c68cd67e2afddcf81"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/group_writer.cpp",
-      "bytes": 60310,
-      "sha256": "8ac9ad1d93cf03143ae2f027a55cb54e6f4f9f209fe22b24573a8ff5e54e1cdb"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/group_writer.hpp",
-      "bytes": 10950,
-      "sha256": "7c1a4dc0946b9782ed48432a0c78ee87095f9ee592466aeb94ac0ac54d688acd"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/group.cpp",
       "bytes": 61414,
       "sha256": "c738ffd60447f02a30cb00cb78588b07b531272f311273278785e2b0b6f8ca0c"
@@ -8811,6 +9107,16 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/group.hpp",
       "bytes": 51656,
       "sha256": "14781b2d49057c6e6c75061de8c032985ea4fe8e4bffaff83850dd5717c11ffe"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/group_writer.cpp",
+      "bytes": 60310,
+      "sha256": "8ac9ad1d93cf03143ae2f027a55cb54e6f4f9f209fe22b24573a8ff5e54e1cdb"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/group_writer.hpp",
+      "bytes": 10950,
+      "sha256": "7c1a4dc0946b9782ed48432a0c78ee87095f9ee592466aeb94ac0ac54d688acd"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/handover_defs.hpp",
@@ -8933,11 +9239,6 @@
       "sha256": "ed5485661e65c51f3d4ef63e5c02aef0c3da6f64bc785d5cc71a999c27d7f7f0"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/node_header.hpp",
-      "bytes": 8611,
-      "sha256": "989deafe2db9051be01afce2cc225621e351a1bcfa34d4f0b22759d94ae404f3"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/node.cpp",
       "bytes": 6439,
       "sha256": "90ebef9aaf6c2c3e829875a5d0b4de00df36c1fb99caa0e9e7a62764405f3667"
@@ -8948,19 +9249,14 @@
       "sha256": "d678156ee1d1086f95eabe38ef5f5a8916bff2cae0e025235edb0bc2ed7f47f3"
     },
     {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/node_header.hpp",
+      "bytes": 8611,
+      "sha256": "989deafe2db9051be01afce2cc225621e351a1bcfa34d4f0b22759d94ae404f3"
+    },
+    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/null.hpp",
       "bytes": 4616,
       "sha256": "d8130f9fbcee32caa8c5331db1fbcb316f68a329a22e9a87eaf9616e3a4a38af"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/obj_list.cpp",
-      "bytes": 837,
-      "sha256": "110147baddfb5aba045723ec34924014216b5da0ba260c63d36d95ffcb28891a"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/obj_list.hpp",
-      "bytes": 2639,
-      "sha256": "918929f63ac1ea9daed3b5b1256d289f1c46b83e9c4c2b24237e6a41afd75a5e"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/obj.cpp",
@@ -8973,24 +9269,14 @@
       "sha256": "7eacd4880d94ae7f66d9541748c40f9a69f86b543ea8b00af2ced5b2f621892c"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object_converter.cpp",
-      "bytes": 33198,
-      "sha256": "e5f444f796019177bf7ef66bd9bb3f7b47d504591138528273f909365f872b80"
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/obj_list.cpp",
+      "bytes": 837,
+      "sha256": "110147baddfb5aba045723ec34924014216b5da0ba260c63d36d95ffcb28891a"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object_converter.hpp",
-      "bytes": 4018,
-      "sha256": "7e621caf249b9e4c9a7f3d3cd91e32e41e4b90daa3b34b633c829cdd92a14745"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object_id.cpp",
-      "bytes": 4035,
-      "sha256": "4e18f4d02343b828a2e4a6af370b73a1dd7a4829fbe5c89b996181bd547ed148"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object_id.hpp",
-      "bytes": 3054,
-      "sha256": "966253872249ced092351da6e2aeaa115a7721053e4a827ec9b43982c704dfc8"
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/obj_list.hpp",
+      "bytes": 2639,
+      "sha256": "918929f63ac1ea9daed3b5b1256d289f1c46b83e9c4c2b24237e6a41afd75a5e"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object-store/audit.hpp",
@@ -9118,16 +9404,6 @@
       "sha256": "2a2a49ca4d7ee9a05a4637961d47f460d05fde852e7cae3b0f0d41c886803ffd"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object-store/collection_notifications.cpp",
-      "bytes": 2128,
-      "sha256": "c37d612cc4a63e7b4882ba74823ac781788a9ae57ca12164ffbd1f089607350b"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object-store/collection_notifications.hpp",
-      "bytes": 7622,
-      "sha256": "4799a3843371e01ca91d4ad1438d6063202d258d7095d805d677b44bf0a73ef0"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object-store/collection.cpp",
       "bytes": 9049,
       "sha256": "d53e4eb89d4d6bcf5b2aeadfec044afc56cf5d819cef9389c38ad336736d0263"
@@ -9136,6 +9412,16 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object-store/collection.hpp",
       "bytes": 5817,
       "sha256": "0ee17eab28dfb160740aa62ce99381b9f64d4d99bbeeb64d3915d30f75524396"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object-store/collection_notifications.cpp",
+      "bytes": 2128,
+      "sha256": "c37d612cc4a63e7b4882ba74823ac781788a9ae57ca12164ffbd1f089607350b"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object-store/collection_notifications.hpp",
+      "bytes": 7622,
+      "sha256": "4799a3843371e01ca91d4ad1438d6063202d258d7095d805d677b44bf0a73ef0"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object-store/dictionary.cpp",
@@ -9343,6 +9629,16 @@
       "sha256": "b10c4133b2245473b025180f89c43d375ee27a4a3f7b713cee1ae7f7dd823099"
     },
     {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object-store/object.cpp",
+      "bytes": 7788,
+      "sha256": "66a22e16f94ad8d97a274cfd8180784e5873a70c2e663c878b1d00c992abff8f"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object-store/object.hpp",
+      "bytes": 10147,
+      "sha256": "89e9638c5bab58f590178c1b67d374f7ab0fa48ebc6f05045b3f5c68c73ca4b0"
+    },
+    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object-store/object_accessor.hpp",
       "bytes": 27341,
       "sha256": "0a514f104b655e680f909e8f6b49ed8c7bfd86e2fb4094147dd7c64476a84ef1"
@@ -9376,16 +9672,6 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object-store/object_store.hpp",
       "bytes": 6570,
       "sha256": "0132ae11664dba449ad6840b28baf2e175b2cb10a0212c898b416c1efbc092e7"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object-store/object.cpp",
-      "bytes": 7788,
-      "sha256": "66a22e16f94ad8d97a274cfd8180784e5873a70c2e663c878b1d00c992abff8f"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object-store/object.hpp",
-      "bytes": 10147,
-      "sha256": "89e9638c5bab58f590178c1b67d374f7ab0fa48ebc6f05045b3f5c68c73ca4b0"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object-store/placeholder.cpp",
@@ -9528,6 +9814,26 @@
       "sha256": "6298601952b4d74ba06f4d9bbe07d80281c5438ef60d963bc278a53dc3db49fa"
     },
     {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object_converter.cpp",
+      "bytes": 33198,
+      "sha256": "e5f444f796019177bf7ef66bd9bb3f7b47d504591138528273f909365f872b80"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object_converter.hpp",
+      "bytes": 4018,
+      "sha256": "7e621caf249b9e4c9a7f3d3cd91e32e41e4b90daa3b34b633c829cdd92a14745"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object_id.cpp",
+      "bytes": 4035,
+      "sha256": "4e18f4d02343b828a2e4a6af370b73a1dd7a4829fbe5c89b996181bd547ed148"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/object_id.hpp",
+      "bytes": 3054,
+      "sha256": "966253872249ced092351da6e2aeaa115a7721053e4a827ec9b43982c704dfc8"
+    },
+    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/owned_data.hpp",
       "bytes": 2551,
       "sha256": "25ac9903fd00b960f61d5288d4ee535a3d98c43799341af112fe3d71d9baabaf"
@@ -9603,14 +9909,24 @@
       "sha256": "4bc9a21848b35184ce46c25abb0a2800deba9f0bee6eba57215b7fd3a6c3342e"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/query_conditions_tpl.hpp",
-      "bytes": 9150,
-      "sha256": "a8ddef5c8bb35bc8cd75f7c42a743949dc6371d4915f3c753c08217a99a39c5e"
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/query.cpp",
+      "bytes": 64869,
+      "sha256": "b3a220676de1146acd6a14d647f49b91e28d0e8c2c9a6fb3b5325ddbb494e0e2"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/query.hpp",
+      "bytes": 16014,
+      "sha256": "9225fbbb9ac9883d861b3d064f5055f45842626d7af4e8a29a7c5aab7c925a61"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/query_conditions.hpp",
       "bytes": 28584,
       "sha256": "5b5556953d9c3873e931d0adbc6df2b5160bfbb5981325ad7a12388369cfe06c"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/query_conditions_tpl.hpp",
+      "bytes": 9150,
+      "sha256": "a8ddef5c8bb35bc8cd75f7c42a743949dc6371d4915f3c753c08217a99a39c5e"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/query_engine.cpp",
@@ -9646,16 +9962,6 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/query_value.hpp",
       "bytes": 2459,
       "sha256": "271a4849d5004923068acfad4ca59d7cd4c782524d30fd700c1db0d2ef2cb57f"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/query.cpp",
-      "bytes": 64869,
-      "sha256": "b3a220676de1146acd6a14d647f49b91e28d0e8c2c9a6fb3b5325ddbb494e0e2"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/query.hpp",
-      "bytes": 16014,
-      "sha256": "9225fbbb9ac9883d861b3d064f5055f45842626d7af4e8a29a7c5aab7c925a61"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/realm_nmmintrin.h",
@@ -9708,11 +10014,6 @@
       "sha256": "5b05e9e51763ff34e8d5059fe5b64654d66a98c1e12c02292e333cbc4063a667"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/status_with.hpp",
-      "bytes": 5128,
-      "sha256": "04720e47dab08dbe45435f29d4d42af866b47ef561d996d9a2497262aab7e20b"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/status.cpp",
       "bytes": 1483,
       "sha256": "83351eae818cc1e07458388cc5bc8f3f5d1412b435cc42a4f18aa02236735534"
@@ -9723,6 +10024,11 @@
       "sha256": "3bdf192968cf434333e03d26755be4eb596265cd5015ceb78a4cf5d040eb7baf"
     },
     {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/status_with.hpp",
+      "bytes": 5128,
+      "sha256": "04720e47dab08dbe45435f29d4d42af866b47ef561d996d9a2497262aab7e20b"
+    },
+    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/string_data.cpp",
       "bytes": 11858,
       "sha256": "53425db54e1764ddb33c002255419a02f7792057914635e8834dfe494332b989"
@@ -9731,6 +10037,16 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/string_data.hpp",
       "bytes": 13340,
       "sha256": "adf91514ffb9e936680471a0eda8146bceb163f53901122ff5d58c93b49d866b"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/table.cpp",
+      "bytes": 104971,
+      "sha256": "a1ed8a7e5b731a14f60a8a1bb0c1b39701002203930026d3037522338bb2699d"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/table.hpp",
+      "bytes": 48153,
+      "sha256": "f0d6b4b642a85cf564d2c8bbb7e8045931c4003ea41b576329d7010fea5edcbf"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/table_ref.cpp",
@@ -9753,16 +10069,6 @@
       "sha256": "c7c7da624094bce86059219a0f086297ce406b9a7dc7a9a3712fe4ba95af7469"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/table.cpp",
-      "bytes": 104971,
-      "sha256": "a1ed8a7e5b731a14f60a8a1bb0c1b39701002203930026d3037522338bb2699d"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/table.hpp",
-      "bytes": 48153,
-      "sha256": "f0d6b4b642a85cf564d2c8bbb7e8045931c4003ea41b576329d7010fea5edcbf"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/timestamp.hpp",
       "bytes": 7401,
       "sha256": "13fd7819c8e1f67f62f6829930d9efd996b927801eee6f791248482f8da83a6e"
@@ -9783,14 +10089,14 @@
       "sha256": "dfb230a5dcbfcce7182c86f19d8a973ea9b87033db88d625f63afd887e294f13"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/tools/unicode_table_generator.cpp",
-      "bytes": 2368,
-      "sha256": "6894bf81f2c84b4fe9cf5c309d4823a262686e1f5ed3a8c2c6797b14292a9865"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/tools/unicode.cpp",
       "bytes": 17835,
       "sha256": "9b6f631ea43179241078b1f141a69c3f6c17af0447797caeaa4d6f6acc0c765f"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/tools/unicode_table_generator.cpp",
+      "bytes": 2368,
+      "sha256": "6894bf81f2c84b4fe9cf5c309d4823a262686e1f5ed3a8c2c6797b14292a9865"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/transaction.cpp",
@@ -9903,14 +10209,14 @@
       "sha256": "9ea40d2ab6fbdc8426c17cc24ef0f74cc6c4f4ccc6ae554956ce946eb9449bb0"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/buffer_stream.hpp",
-      "bytes": 5641,
-      "sha256": "8374fec42edd032ad98b8a9f8e10b1c555b558b84f241f6dc8099b78c81036c4"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/buffer.hpp",
       "bytes": 8434,
       "sha256": "da165feab8cb6517b39541fcdced07656d263ac5fcb306078f9e4fe8b0e4b569"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/buffer_stream.hpp",
+      "bytes": 5641,
+      "sha256": "8374fec42edd032ad98b8a9f8e10b1c555b558b84f241f6dc8099b78c81036c4"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/cf_ptr.hpp",
@@ -9998,16 +10304,6 @@
       "sha256": "beb85ef565f861f67c3fef0bf8a2e1bc1aa5c75b993817b1df6577cd1da01fe4"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/file_mapper.cpp",
-      "bytes": 8560,
-      "sha256": "51f5680ece29a92565d830f6abe7635b429eb870361eb0544042b51b0ecdc382"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/file_mapper.hpp",
-      "bytes": 3526,
-      "sha256": "234d4b59254b16e33e727847416621f764b62976feb35575a111a75c2145e942"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/file.cpp",
       "bytes": 59948,
       "sha256": "6ab7ca523900b8fdc5b2634d604abd9fd4c335fda73d403d19a4dd0b1001c18a"
@@ -10016,6 +10312,16 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/file.hpp",
       "bytes": 39958,
       "sha256": "e0f35677af8339da23a5532ca51e2c1bd96fa1ccc75a7a20484ae099659e1bb9"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/file_mapper.cpp",
+      "bytes": 8560,
+      "sha256": "51f5680ece29a92565d830f6abe7635b429eb870361eb0544042b51b0ecdc382"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/file_mapper.hpp",
+      "bytes": 3526,
+      "sha256": "234d4b59254b16e33e727847416621f764b62976feb35575a111a75c2145e942"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/fixed_size_buffer.hpp",
@@ -10248,11 +10554,6 @@
       "sha256": "bc4e320b0b1e435dde7d4431224b02a51b74de6abeff77fd560fd83303707239"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/thread_exec_guard.hpp",
-      "bytes": 9450,
-      "sha256": "f2ce059a4472db3c9e1a7759f3a99abc88bed2041aa035ccf5f799e8f221d9ce"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/thread.cpp",
       "bytes": 9789,
       "sha256": "ceba26ce9ec33a6630f1e1abc07a5155d671eec1682b0385c7e7d133531039d5"
@@ -10261,6 +10562,11 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/thread.hpp",
       "bytes": 18695,
       "sha256": "56ea81ebd5c68775c89d58a49265b99cb62bd0ce28f4a47593595604a13dab34"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/thread_exec_guard.hpp",
+      "bytes": 9450,
+      "sha256": "f2ce059a4472db3c9e1a7759f3a99abc88bed2041aa035ccf5f799e8f221d9ce"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/util/time.cpp",
@@ -10343,16 +10649,6 @@
       "sha256": "17b777246b3b12dfafc42cf4a966886b01fe380810b8b2152e73490ba2ec0947"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/version_id.hpp",
-      "bytes": 2266,
-      "sha256": "bd29bd81abae483bc9b0211c327d8a6027d84ecf0e1a93f6781e956e7891e649"
-    },
-    {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/version_numbers.hpp.in",
-      "bytes": 1212,
-      "sha256": "6a82bf1abfd0bc39e574515e4c9e8fbe8ab801061d212646acef5cfaa8a5e611"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/version.cpp",
       "bytes": 1923,
       "sha256": "0662187060594d81abf2f3a7b99cbd11f60d90f27baae836face5f3bd752ff8a"
@@ -10361,6 +10657,16 @@
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/version.hpp",
       "bytes": 1670,
       "sha256": "edee0ae7833f3b09f2641cc9c4fd560f95c5e7d3830750f7807b8f088531c00d"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/version_id.hpp",
+      "bytes": 2266,
+      "sha256": "bd29bd81abae483bc9b0211c327d8a6027d84ecf0e1a93f6781e956e7891e649"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm/version_numbers.hpp.in",
+      "bytes": 1212,
+      "sha256": "6a82bf1abfd0bc39e574515e4c9e8fbe8ab801061d212646acef5cfaa8a5e611"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/realm-core/src/realm.h",
@@ -10553,14 +10859,14 @@
       "sha256": "e4b7d438d4e6b0a04e79be9f901910b9bb6a86182c9161f67bcabde6ab7bb60e"
     },
     {
-      "file": "tools/performance/realm-no-conversion/vendor/wrappers/src/realm_export_decls.hpp",
-      "bytes": 892,
-      "sha256": "cc36bd9e632761fc7f25b964d60bf019e3e71f6feb9bd17f06b72d2eb4f07a9c"
-    },
-    {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/src/realm-csharp.cpp",
       "bytes": 1014,
       "sha256": "2740327a60556f190428ace0505e1824c86b5331046d18f47065bf4893086776"
+    },
+    {
+      "file": "tools/performance/realm-no-conversion/vendor/wrappers/src/realm_export_decls.hpp",
+      "bytes": 892,
+      "sha256": "cc36bd9e632761fc7f25b964d60bf019e3e71f6feb9bd17f06b72d2eb4f07a9c"
     },
     {
       "file": "tools/performance/realm-no-conversion/vendor/wrappers/src/results_cs.cpp",
@@ -10644,8 +10950,8 @@
     },
     {
       "file": "tools/release/common.cjs",
-      "bytes": 10918,
-      "sha256": "ab61156a138cd0c1c3b5b0d36695cbb6c57fb4156319ba5eac6f93a2cf855f3f"
+      "bytes": 10959,
+      "sha256": "449dcb30b82ad83c1515d93fd4178b2e60c885b4cbd471f60487d74cb3903100"
     },
     {
       "file": "tools/release/compile.cjs",
@@ -10655,12 +10961,12 @@
     {
       "file": "tools/release/prepare.cjs",
       "bytes": 3393,
-      "sha256": "783c171cd45675d2ddeffab13bd36fefe0cbe20a5cf9e435efb95559aedff31a"
+      "sha256": "33fe9da3f257f3b8957d15602e65b5ccf2267af3a8915fb04bc81a9b8b84b817"
     },
     {
       "file": "tools/release/release.test.cjs",
       "bytes": 7819,
-      "sha256": "071921028d9b36dda266e9f9455572f9f5901bccd0d1522a1049eb7cc6c8476a"
+      "sha256": "da26f6711cc2071e063bf93dfc778c96fbee6427779a6ae43eeeeb6ae918aac3"
     },
     {
       "file": "tools/release/stage.cjs",
@@ -10675,7 +10981,7 @@
     {
       "file": "tools/release/windows-branding.test.cjs",
       "bytes": 4598,
-      "sha256": "52ac3bfdcab8915ba71ebfbe80927216e8de128cf79299edf5bed2d996a7a4b9"
+      "sha256": "487ec328c36e50cba2bcfaf8b9720625734bfc5b1b258d5972f4b2b09f451616"
     },
     {
       "file": "tsconfig.base.json",
@@ -10689,8 +10995,8 @@
     },
     {
       "file": "workspace.json",
-      "bytes": 18803,
-      "sha256": "17c3dd4011835fefe914dd1e38056ad4c7e9e3a00d0db8d55df88113f28d6e7b"
+      "bytes": 18852,
+      "sha256": "7d9fe585495ad84903988217b62bb7c3cd88e802d1d771f4c1076ac84eb1dc77"
     },
     {
       "file": "yarn.lock",

@@ -2,6 +2,7 @@ import { LibraryAnalysisWorkerServer } from "../../../../frontend/src/app/servic
 import { isAbsolute } from "path";
 import { LibraryNativeBridge } from "./library-native-admission";
 import { calculateLibraryTimeline,calculateLibraryPerformance } from "./library-performance-native";
+import type { LibraryPerformanceSessionWorker } from "./library-performance-session-worker";
 import { setImmediate } from "timers/promises";
 
 interface ParentPort {
@@ -26,14 +27,21 @@ const diagnostic=(event:string,value?:unknown,at=Date.now())=>{
 };
 const native=new LibraryNativeBridge(value=>port.postMessage(value));
 let executable:string|undefined,started=false;
+let timelineSession:Pick<LibraryPerformanceSessionWorker,"setHeld">|undefined,timelineHeld=false;
 const server=new LibraryAnalysisWorkerServer(value=>{
   const at=diagnostics?Date.now():0;port.postMessage(value);
   if(diagnostics&&value.type==="control")diagnostic("control-response-sent",value,at);
 },undefined,(request,signal)=>{
   const path=executable;if(!path)throw new Error("Library timeline native helper is not configured");
   return request.calculations.every(calculation=>calculation.scope==="full-map")
-    ?calculateLibraryPerformance(()=>path,native,request,signal):calculateLibraryTimeline(()=>path,native,request,signal);
-},fasterProcessing=>fasterProcessing?setImmediate():new Promise<void>(resolve=>setTimeout(resolve,0)));
+    ?calculateLibraryPerformance(()=>path,native,request,signal):calculateLibraryTimeline(()=>path,native,request,signal,undefined,session=>{
+      timelineSession=session;
+      return session?.setHeld(timelineHeld);
+    });
+},fasterProcessing=>fasterProcessing?setImmediate():new Promise<void>(resolve=>setTimeout(resolve,0)),held=>{
+  timelineHeld=held;
+  return timelineSession?.setHeld(held)??Promise.resolve();
+});
 port.on("message",({data})=>{
   try{
     if(diagnostics){const type=(data as {type?:string}|null)?.type;if(type==="control"||type==="run"||type==="cancel")diagnostic(type+"-received",data);}

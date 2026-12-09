@@ -163,11 +163,10 @@ export class CursorPreparer {
     }
 
     const skin = this.skinManager.getSkin();
-    const replay = this.replayManager.getMainReplay();
     const { time } = this;
     const cursor = this.osuClassicCursor;
-    if (!replay) return;
-    const frames = replay.frames;
+    const frames = this.replayManager.getMainCursorFrames(time);
+    if (!frames) return;
 
     const pi = findIndexInReplayAtTime(frames, time);
     // we are either before the beginning or after the end of the replay
@@ -214,19 +213,15 @@ export class CursorPreparer {
     this.container.addChild(cursor.container);
   }
 
-  get replay() {
-    return this.replayManager.getMainReplay();
-  }
-
   updateAnalysisCursor(analysisCursorSettings: AnalysisCursorSettings = this.analysisCursorSettings) {
-    const { replay, time } = this;
+    const { time } = this;
     const { enabled } = analysisCursorSettings;
     if (!enabled) {
       return;
     }
 
-    if (!replay) return;
-    const { frames } = replay;
+    const frames = this.replayManager.getMainCursorFrames(time);
+    if (!frames) return;
     const cursor = this.analysisCursor;
     const pi = findIndexInReplayAtTime(frames, time);
     // we are either before the beginning or after the end of the replay
@@ -280,7 +275,7 @@ export class CursorPreparer {
 
   updateComparisonCursor(enabled = true) {
     if (!enabled) return;
-    const source = this.replayManager.getComparisonCursorSource();
+    const source = this.replayManager.getComparisonCursorSource(this.time);
     if (!source || !source.coordinateComparable) return;
     const geometry = comparisonCursorGeometryAt(source, this.time);
     if (!geometry) return;

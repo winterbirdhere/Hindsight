@@ -158,7 +158,7 @@ export class ForegroundHUDPreparer {
     const gameplayInfo = needsGameplayInfo ? this.gameSimulator.getCurrentInfo() : undefined;
 
     if (displaySettings.currentComboEnabled) this.updateComboNumber(gameplayInfo);
-    if (displaySettings.accuracyEnabled) this.updateAccuracy(gameplayInfo);
+    if (displaySettings.accuracyEnabled && gameplayInfo) this.updateAccuracy(gameplayInfo, displaySettings.keyOverlapEnabled);
 
     if (showTimingText || showHitErrorBar) {
       // Statistics reuse immutable prefixes; only the visible 10-second bar
@@ -173,18 +173,21 @@ export class ForegroundHUDPreparer {
     }
   }
 
-  private updateAccuracy(gameplayInfo = this.gameSimulator.getCurrentInfo()) {
+  private updateAccuracy(gameplayInfo: ReturnType<GameSimulator["getCurrentInfo"]>, keysVisible: boolean) {
     const skin = this.skinManager.getSkin();
-    if (gameplayInfo) {
-      const accNumber = this.accuracyNumber;
-      const digitTextures = skin.getScoreTextures();
-      const dotTexture = skin.getTexture("SCORE_DOT");
-      const percentageTexture = skin.getTexture("SCORE_PERCENT");
-      const overlap = skin.config.fonts.scoreOverlap;
-      accNumber.prepare({ accuracy: gameplayInfo.accuracy, digitTextures, dotTexture, percentageTexture, overlap });
-      accNumber.container.position.set(this.anchors.accuracy.x, this.anchors.accuracy.y);
-      this.container.addChild(accNumber.container);
-    }
+    const accNumber = this.accuracyNumber;
+    const slot = keysVisible ? this.anchors.accuracyWithKeys : this.anchors.accuracy;
+    accNumber.prepare({
+      accuracy: gameplayInfo.accuracy,
+      digitTextures: skin.getScoreTextures(),
+      dotTexture: skin.getTexture("SCORE_DOT"),
+      percentageTexture: skin.getTexture("SCORE_PERCENT"),
+      overlap: skin.config.fonts.scoreOverlap,
+      maxWidth: slot.width,
+      maxHeight: slot.height,
+    });
+    accNumber.container.position.set(slot.x, slot.y);
+    this.container.addChild(accNumber.container);
   }
 
   private updateStats(displaySettings: Readonly<ReplayDisplaySettings> = this.replayDisplaySettingsStore.settings) {

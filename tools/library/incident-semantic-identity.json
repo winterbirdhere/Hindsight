@@ -1,9 +1,10 @@
 {
   "semantic": {
-    "digest": "bad5bb72de87a20e19f4f54425ea2bd44f9b3b63436956f7286acf621d011795",
+    "digest": "cfa4d2f0f8e87152950313fc3b125aeafc2c9c58542e401f4f4015d7c0de9f23",
     "sources": {
-      "apps/desktop/frontend/src/app/model/OsuReplay.ts": "7da463269dcc1414d4cdf9daacfaa32dc7716de8526706694c10ac114b347670",
-      "apps/desktop/frontend/src/app/model/replay-from-source.ts": "5c677c2ab36e7ad71b7f87b7b76128bac78120bb408461e73174600ec97da3bb",
+      "apps/desktop/frontend/src/app/model/OsuReplay.ts": "d56894209a211f7144bcdd25531385faed5e0e36e85800452d9a1370501a6852",
+      "apps/desktop/frontend/src/app/model/replay-from-source.ts": "f43567a6596a5aad05ae5653388a2f3ceaa6fbb7e767d7dd5151bff02bfdae16",
+      "apps/desktop/frontend/src/app/model/replay-mod-acronyms.ts": "de63b7ef16b70c333d59d5e00da8a824ff338207cd2812f8acc057ffbfac07ec",
       "apps/desktop/frontend/src/app/services/analysis/full-map-analysis.ts": "75fd2dd64822b1b3a8d8450a4a9e782dc3fecd56bb238217b88165e7dd26b6fe",
       "apps/desktop/frontend/src/app/services/analysis/live-replay-stats.ts": "d881d4d0e3b76ab73e61593838c190a7b8840e715a61a937dc6b2ddf89994745",
       "apps/desktop/frontend/src/app/services/analysis/performance/replay-performance-input.ts": "68c2de2abe575e4b525a3f4d643207ab8389a01a05f1944afce3b73e6a14d0f6",
@@ -14,7 +15,7 @@
       "apps/desktop/frontend/src/app/services/common/game/ReplayScoringFrames.ts": "8d5a6c18c0701fdecf0b1c68288212fddafcc501e2135c4c2ce2ecc22cc57fa8",
       "apps/desktop/frontend/src/app/services/library/library-analysis-gate.ts": "910607f87df09b647958405def4a74b822efc799f21ef4f3105cb513095e5b31",
       "apps/desktop/frontend/src/app/services/library/library-analysis-input.ts": "7da8b14507d32235e81c480251177d63aa18d9caf79d24da52e5a39c5ac54858",
-      "apps/desktop/frontend/src/app/services/library/library-analysis-worker.ts": "02bcb02c5fe1f7eaca1c6245c47ea3a006f5c277ff104a7b837dfa33c1772949",
+      "apps/desktop/frontend/src/app/services/library/library-analysis-worker.ts": "13c6a9cfd99e7bcb6e44ddf88e05b36d17a08b5a3e04e74160a96572d1e94ee5",
       "apps/desktop/frontend/src/app/services/library/library-analysis.worker.ts": "4ff36a1872fb4db166d88a3bd912af7387e0b91e87291e1d37c82a3fc74c296a",
       "apps/desktop/frontend/src/app/services/library/library-error-strip.ts": "c462e22f8a23ad81ec0044c930b7d7a3797671025dbd7caf4e032cee0caaab21",
       "apps/desktop/frontend/src/app/services/library/library-fc.ts": "7b744cce2053ec248984b8f018e32a9cd609bc24ae16ace80322aefa28156d64",
@@ -30,8 +31,8 @@
       "apps/desktop/frontend/src/app/utils/replay.ts": "020cb957c72abe50a2b37f6d22acaa8d1df4e5fae26f9e9b6ec2c5dad6f16fd6",
       "apps/desktop/frontend/tsconfig.app.json": "58baec4f2de4010cdaf5d958682004c6de00fe16a87036694d35e43805dbeaa1",
       "apps/desktop/frontend/tsconfig.json": "4d7d0900cb63f9e2ed4b34490a8188c65bfbd94bab9517f029743b29309bb073",
-      "apps/desktop/main/src/app/library/library-activity-gate.ts": "c029064920cebdfe89160e0ca6c266bd3fa1451571e601777b5d4b044097e78c",
-      "apps/desktop/main/src/app/library/library-aggregate-performance.ts": "a80b383a7efeb5a642ebe494476a83c082c39a52d75bdc86f31a776b73039bf8",
+      "apps/desktop/main/src/app/library/library-activity-gate.ts": "3b14adbb542f1ec08af6427a92c329d399825ba1fbe6802796d7082272dd957d",
+      "apps/desktop/main/src/app/library/library-aggregate-performance.ts": "f22b7c0b2e01edab401bbd7d3a290e21d4642da2644d9b81ed041b66e43eca48",
       "apps/desktop/main/src/app/library/library-analysis-binding.ts": "a1998b47a881e625b886a927c0163f2fb715190fba802b251a62d8faee15fbb3",
       "apps/desktop/main/src/app/library/library-artwork-cache.ts": "8dcc8d2b5b85ebe961c787dc1f43dbc24fd3763877c8dc15b11b9eea29390e48",
       "apps/desktop/main/src/app/library/library-content-identity.ts": "7df678c5b20ce8f11680c56ae1398e6ff9f9cd53e36a3277428ff0a4c23bb328",
@@ -45,48 +46,50 @@
       "apps/desktop/main/src/app/library/library-lzma-client.ts": "313376f105710f0f82797d36db73d637352836b9cac1128b86594668b66d7458",
       "apps/desktop/main/src/app/library/library-map-performance.ts": "a8c1e6e29d24ff24faaec529107dfb1d2c1139b7a2254f57a586cb9b228fe2be",
       "apps/desktop/main/src/app/library/library-metric-store.ts": "4d8c23116b4efaeb3b51ec069b411c6a6c1dc2b6dd3a9c9ef39e69a7a3ed14ce",
-      "apps/desktop/main/src/app/library/library-native-admission.ts": "9a9005146aaac723335abda74d303acbd29cb4fd074ccf92c649616eeb06a109",
+      "apps/desktop/main/src/app/library/library-native-admission.ts": "ec90e2454172257d0763f18226d6379b8b47c38d483970a9fede22919b9633ea",
+      "apps/desktop/main/src/app/library/library-native-map-catalogue.ts": "ec9030fc5e2755c5546a95ec7ca3251a5cffe2c571cadca535bcfdd9a9fcb23e",
       "apps/desktop/main/src/app/library/library-numerical-execution.ts": "df1df6af5cec73557b07e0a4f1bf02424b5fb0f0880f8fb910ac77616e5a8fa8",
       "apps/desktop/main/src/app/library/library-numerical-preparation.ts": "f5a1a7cfc48320b3a0419efca50438a1f7fc9a90c1f9b512a68dfb66db1d706a",
       "apps/desktop/main/src/app/library/library-numerical-profile.ts": "01b7e97ce7be97c166707259007e05575091b656747cc833b4a019b791e10207",
       "apps/desktop/main/src/app/library/library-numerical-recipe-store.ts": "a43e58f6ae72c4bfd7db2d63f42cc4b6f7afe0250ae66ed531aa825ca480f863",
-      "apps/desktop/main/src/app/library/library-numerical-resources.ts": "a714bc1abf21d62ad537c6ac4dcff8dfaa9bd2f1428e21e54487b870113dc4c2",
+      "apps/desktop/main/src/app/library/library-numerical-resources.ts": "b5f5377e8b3e7771873c36129822533896436639e63dffaf57a30310fb9c3f4c",
       "apps/desktop/main/src/app/library/library-origin-index.ts": "f267f06620bb790748ad33154c748607130f1400dc4d6f2eaeb18b7a9d2de6c5",
-      "apps/desktop/main/src/app/library/library-passive-resources.ts": "f1d4b3e771f30406836e2602b3162b71df27a7db9720c5157e9af9e772c2a004",
+      "apps/desktop/main/src/app/library/library-passive-resources.ts": "2584701591d3227adc7194875723141fe453405e50030451437c2ba7a471cd14",
       "apps/desktop/main/src/app/library/library-performance-cache.ts": "bbd316159431d00051a0c60950b4d4711a4b5eb39126183a9cc54e864b40d992",
       "apps/desktop/main/src/app/library/library-performance-context.ts": "2d6c7637a55ce3aedacd66f55c8d058259262eeb5bb4115d6901dc2263223cc0",
       "apps/desktop/main/src/app/library/library-performance-dependencies.ts": "5780de288d677d16833675e49e9cbdf05f54822632eb7e97269baeb3a0f294ad",
-      "apps/desktop/main/src/app/library/library-performance-map-resource.ts": "0b60445f844c28264cad56a44e4ba832b68760e427eb133037ca9dc039ae908d",
-      "apps/desktop/main/src/app/library/library-performance-native.ts": "4cafdcfb66b122315ec742dead407c840a24224b3cdab92c13e1690c1afdfbd4",
+      "apps/desktop/main/src/app/library/library-performance-map-resource.ts": "19dd1897bb83bf9618eab2c95c54ff4220331e9a28fe190b99c3cc750c45a013",
       "apps/desktop/main/src/app/library/library-performance-observation.ts": "6c8ffbd6ac97936225086fb4f8cf2b81a570be5eaf68a1ce28c98291d32a421c",
-      "apps/desktop/main/src/app/library/library-performance-recipe-store.ts": "7e5937051ab71fcef4c5ee3e5800d9cb95e26db89e18f39460dfc85da3d1ab86",
+      "apps/desktop/main/src/app/library/library-performance-recipe-store.ts": "abc706e6c16325f969c26590a577fd5aec7dae3740e531550ed8790e319283d0",
       "apps/desktop/main/src/app/library/library-performance-score-resource.ts": "a19a8de9f5267e3511942aaff0719aa34bd289e3d74784b2a198069090153c89",
-      "apps/desktop/main/src/app/library/library-performance-score.ts": "200c699c40fc6622f7fd55e36ec55700a4e132980a3181fb5fede03e7043b371",
-      "apps/desktop/main/src/app/library/library-performance-session-worker.ts": "facc8a5183bd3eb1c4f1e77ccab2a6f18c15671e3bd9c7f18413aeace17f5c50",
-      "apps/desktop/main/src/app/library/library-performance-versions.ts": "f30fa9b7a1f13f85d689d2f841d9715e29dd3aaec14a78c0f5ec2d79a2b7bbe3",
-      "apps/desktop/main/src/app/library/library-preparation-store.ts": "86a47787f32f6712eb0147d40f3c1ee6814fdef3b37759f74e81de13cdf84ac7",
+      "apps/desktop/main/src/app/library/library-performance-score.ts": "e8153e2f5b0dcd25e7fdae1cb242bd915f78c65924c640711ab25d777ec0bb26",
+      "apps/desktop/main/src/app/library/library-performance-session-worker.ts": "859e8786658364086ae6788b1e8af02c103e0dbe53d12967e9c67cd68a3c1f2b",
+      "apps/desktop/main/src/app/library/library-performance-versions.ts": "c5d079e738cc4e0081b5dd0d9a2a9d538a68ff770bf45fa360d941aaadaffb07",
+      "apps/desktop/main/src/app/library/library-preparation-store.ts": "ddae82bdf00a414273c4589ce232a6aa2a6bb2aee086f7ba8148d5e2198ac21b",
       "apps/desktop/main/src/app/library/library-query-invalidation.ts": "860cbc873a44c88c400edb48d194164309facc83c1ed6fea88c377ae9b41213f",
-      "apps/desktop/main/src/app/library/library-recorded-evidence.ts": "ba4c60564bd5cebc365c650c4e0773901675898ec30f954c95b415efa03f06a3",
-      "apps/desktop/main/src/app/library/library-replay-opener.ts": "c7e0fcbe6111ca87986eaa050f396368315803f8281a46156522acd33e0be94c",
+      "apps/desktop/main/src/app/library/library-recorded-evidence.ts": "e2f947b44af0da4c171fe05480341dba16d8b695361bdb01b921ded55069d60d",
+      "apps/desktop/main/src/app/library/library-replay-opener.ts": "1caaf794e1b0d5340c8937616e9f605287d146adc2e7709cbfc857b99dd43383",
       "apps/desktop/main/src/app/library/library-resource-changes.ts": "5885226f267a7a97ce0b80eb7bc36cd2a6797f029b7cb04077dd6e2a73f7a167",
-      "apps/desktop/main/src/app/library/library-resource-errors.ts": "8c56f54bbc5705a40a3d3ab6a17217f4ac54ec52fd75bacd031fd1c31e3f8a6f",
-      "apps/desktop/main/src/app/library/library-resource-reader.ts": "c9aaec228e92bbe73beff68f2d09f2e6a8ea72cbee4189a63a46a115be1e1dfe",
-      "apps/desktop/main/src/app/library/library-resource-server.ts": "d9fde34667d32bae15189d6064e2de57cac31f0d2d5bc5a6390f3463fe4cd600",
-      "apps/desktop/main/src/app/library/library-resource-sessions.ts": "8ffa0a132b2fc43d59a620c8ddf996318e22fc9f27c7c299d772ef18863889bf",
-      "apps/desktop/main/src/app/library/library-selected-resources.ts": "81125cd8411a5a644a8659871b398c9bb4528165fa36c476fcc836332c0d7d5f",
+      "apps/desktop/main/src/app/library/library-resource-errors.ts": "c64a81a995493c0bf83ac07e394c75c41f951934c8215471b09aacf541508f2d",
+      "apps/desktop/main/src/app/library/library-resource-reader.ts": "c61374cdccf26bbcfe0d00d3dfc7ba37996e7aefea594da1f2d1e67b306d7458",
+      "apps/desktop/main/src/app/library/library-resource-server.ts": "aaa52d043e3d1acccf384fbbd9c5aabfc3e9f2d79b4c87cd85fc4216e90970f3",
+      "apps/desktop/main/src/app/library/library-resource-sessions.ts": "b106b0a80ebadf6d3d78e62f97409219ce5b3edf393037126d2ae776aff38cb2",
+      "apps/desktop/main/src/app/library/library-selected-resources.ts": "4f88ec1a908432687bf4cab9fa75ac90289f37ec29df72351d4ef26c8d2806b6",
       "apps/desktop/main/src/app/library/library-source-admission.ts": "c6579b72f0b4a22c88f9024de049e07f676c46280c3a1961c848cc5ea1eb1dca",
       "apps/desktop/main/src/app/library/library-source-binding.ts": "b2f445bf82d822e87600dc0c5a056a235383c13831541b60b0a81199d3f4d3af",
       "apps/desktop/main/src/app/library/library-source-metrics.ts": "0ba40798856fc721c94cffb667429f6a6a832976f09cada871679310e2e1a551",
       "apps/desktop/main/src/app/library/library-source-state.ts": "1292fef2d3f3fb72bdd26ed54cfcc942be711dd9d679022593aea3c415480562",
       "apps/desktop/main/src/app/library/library-stable-deletion-resource.ts": "e17d50af20a38d0cfea006491056dbae002d5b6e3845750650f0161fc445dba4",
       "apps/desktop/main/src/app/library/library-stable-deletion-stage.ts": "24f0e02f44677aa6c39efb0b3d8cd68c51228fa2128e726364aa4ec82d7d585e",
-      "apps/desktop/main/src/app/library/library-store.ts": "95415c220599660f4183b8b4b216a5a45b7a1c6d38dd73731aaa3ccb73d7686c",
+      "apps/desktop/main/src/app/library/library-store.ts": "50c9d9b4dbe597e315da776ee39aa84b53b58571155fc5655ae7f13e6a32a8c7",
       "apps/desktop/main/src/app/library/library-timeline-target.ts": "de94b630160e5d021ef0562ac64f200bc8884c28412ffe34750ce5988960405d",
-      "apps/desktop/main/src/app/library/sources/lazer-source.ts": "4a2bb1d613de2a50fba77358beeaf87e42c33d1db5370e72ab81ddb0efdf1c7c",
-      "apps/desktop/main/src/app/library/sources/replay-file.ts": "0993d6698583caea26f035a85712b9d4c60505e7dfaab5c27e20807f77be6f80",
+      "apps/desktop/main/src/app/library/sources/lazer-source.ts": "cf055820c035d8e01d1f72624c452b0a59b281ff671a6db57a94b3f07f1ee6de",
+      "apps/desktop/main/src/app/library/sources/replay-file.ts": "0c24271a33bd4e2961074e4eb449b2335a90aa5d37100b64f139ad4b862b9b7c",
+      "apps/desktop/main/src/app/library/sources/replay-submission.ts": "9fd2a3a2252c37327f0230bb4fccd5a763040466cdd35e5f776512fde95a7842",
       "apps/desktop/main/src/app/library/sources/source-file.ts": "2d80b7bbbc24940327866206ab872d7185140fbfcba95405044d1c059db1789b",
-      "apps/desktop/main/src/app/library/sources/stable-scores-source.ts": "0ff070db4fb2daab66d30d9b58ca388d0e14dd78eec345bfe0e8dea8b3a5c18e",
-      "apps/desktop/main/src/app/performance-worker.ts": "f23f244a7b86b991a4950763ca811ca169e5bd306dcec8160fad9e85a70721eb",
+      "apps/desktop/main/src/app/library/sources/stable-map-recovery.ts": "a841339863fed8a9d08bc52a70de085a8f884901895f2940981b7ff35eabb23d",
+      "apps/desktop/main/src/app/library/sources/stable-scores-source.ts": "b1cd940e89dc7caff6cad49961388e8507e6c6f1dd25f14870b44836288a4fb2",
+      "apps/desktop/main/src/app/performance-worker.ts": "1f32d03e930eba8e9e89d9066fe382825c7a6ccfaa413e14322f1d400dbe1d79",
       "apps/desktop/main/src/app/saved-score-source.ts": "ff564ebd8e8eb79bd160861fc3b81a45976eb65becc05d1dee23ae8ee287d8a3",
       "apps/desktop/main/tsconfig.app.json": "01f84f07d5bd042c18c7bfbc0237090f4b0b3b151bc884bc0a33455c387facec",
       "apps/desktop/main/tsconfig.json": "23906cd84a938e80e07dd99ca2555f30de0804a48afa3f95f6d37cab416803eb",
@@ -98,27 +101,30 @@
       "apps/desktop/shared/library-json.ts": "2756fde332783bfdd1848c464164dbbf408f03e1cdce23a5120bdbd5ce8ec0d3",
       "apps/desktop/shared/library-passive-resources.ts": "5fcb154abe9f011ac430f5a1c87a3c0a900d43504f3c4fb70afdce9d317565e8",
       "apps/desktop/shared/library-resource-changes.ts": "2d0e2db1a5a8ef4d38d74ddebcb8d974e51290f51216cab8346a481c36dc94d2",
+      "apps/desktop/shared/library-resources.ts": "645233169f876ff1482f85dc3f5a23879fab6e86ec3d09dd4a45ef1c70387577",
       "apps/desktop/shared/replay-grade.ts": "835b40b504c94af9f505637f2927cf04e2b2a37062f514cb00d2fb0dd4788f5a",
       "apps/desktop/shared/replay-library-metrics.ts": "f2977ae097eed672db4e9eaf000fad4169469329109053857808f81f2590961b",
       "engine/NuGet.Config": "aec93b5637ab6d62470979a008990a4a336a287ab83a3f2541849ae735674055",
       "engine/RewindPerformance/LibraryClientProcessAdmission.cs": "993042c55ff712cc96c4a13d96bc1fb7d2f9e872bca366a59a154939d0fe25ce",
+      "engine/RewindPerformance/LibraryCompactProtocol.cs": "276e40f96803e2e4507be7786f6f791ae2e92e160061d196abdf195df856a391",
       "engine/RewindPerformance/LibraryFileMutation.cs": "6901086f75236019b183d13141ee03efd14548296417446293d9de9d00ff8331",
       "engine/RewindPerformance/LibraryFileMutationProtocol.cs": "4a0c4b9dd01ab8239f472b23d0621e530c5d16908f01685f46dc3be73b92e8fa",
       "engine/RewindPerformance/LibraryLzmaProtocol.cs": "69e05233aeff95a2e9033f4c48374549ea707710dc335b3015b5b671a9d83a81",
       "engine/RewindPerformance/LibraryNativeNoConversionPolicy.cs": "d3781eec479a06963e4163378a07431f70bd419c7272c81e3734f0e80ab85114",
       "engine/RewindPerformance/LibraryProcessIdentity.cs": "5ffd8d18adaab28ae7dedb31a915e2a39b4e3e61e305b77cb33fc97c38bc72f5",
-      "engine/RewindPerformance/LibrarySourceDeletion.cs": "ca36056f9dd4867c14baef280926618d34c6837d484d7e1e7728d937709337f7",
+      "engine/RewindPerformance/LibrarySourceDeletion.cs": "dcaa222a01415be981705176eb73de9d07a7dd44318d81cbc5ef74c5396adce7",
       "engine/RewindPerformance/LibrarySourceDeletionProtocol.cs": "8a2681abb458665e47a50264e796cf4197c62ccc02714a7abf008c35fc218c6c",
-      "engine/RewindPerformance/LibrarySourceProtocol.cs": "59da5c0a78a0d39038f81de8cb24744ccbe4b03310096bcfd04375969486af15",
-      "engine/RewindPerformance/LibrarySourceReader.cs": "f782dccac04d6bfe8bc023c9e76617772675be7406a0574fa592711aed2a6916",
+      "engine/RewindPerformance/LibrarySourceProtocol.cs": "735260c1fc51d3dfe750515bbb1c57107ef43f4321fb9709497939ccdd585ee2",
+      "engine/RewindPerformance/LibrarySourceReader.cs": "d66635ff06ea07b62aaecc9227b82ca94a0cb6aa480dfc67bda43b3539038c38",
       "engine/RewindPerformance/LibrarySourceReadGuard.cs": "d4403aed5709db929801d84ebd17df6c1bcd94b892707f6dc772433c970d16a6",
       "engine/RewindPerformance/LibrarySourceStamp.cs": "a62c22ebe8af68c9b2d4d12fce2909b1fa8a9ca36cd7709c390cf4ac517622ca",
+      "engine/RewindPerformance/LibraryTimelineWire.cs": "4917ec29c2ab908495b72e1ee7a5e2a7edc6de985291ffe01403830ded6bce4e",
       "engine/RewindPerformance/LibraryWatchProtocol.cs": "5779dabf163499e11d549eebbd49999a8742e1570a23486b1f7ad5501a1868cf",
       "engine/RewindPerformance/ModConfiguration.cs": "9a1854a170c6ffa38dccd25bf3c0cdf250c0f808d8276b4cc891d0001285deb5",
       "engine/RewindPerformance/packages.lock.json": "2b45882a90ad557e6571eb1449462306ae5791c3ca90f9ff4d59812145d478d0",
-      "engine/RewindPerformance/PerformanceEngine.cs": "c48292e82209c3b9498647a711d35515fc762ad4724c937ee665576eb2729dae",
-      "engine/RewindPerformance/Program.cs": "98a9d9f188bb8b5482613e80be0b7d3a05ec376a0742e3553461c332aeca7d53",
-      "engine/RewindPerformance/Protocol.cs": "2efb695d6de8a86d539056117ff3a67436ebc75cfac3cdc417adc49a7ef9f485",
+      "engine/RewindPerformance/PerformanceEngine.cs": "3accdb37c22987d8a4f6918303559ae579943b391c2ef92e098619f991901c3e",
+      "engine/RewindPerformance/Program.cs": "6c4af9c24b922b3abeb734b3bf68df5c5f18c6ac211305c09aff6aba9358e8bd",
+      "engine/RewindPerformance/Protocol.cs": "105b81e4d5d7f8fd682db6000e68801925bd8710cb60bba447cd8a80cc388a7b",
       "engine/RewindPerformance/RewindPerformance.csproj": "706d0aef66d07334e94cc83a956dae3030b29a93f420a61f29066962efe7e6e5",
       "global.json": "2e9b757f6a95847dc76f9066183e21063d9f492acbf608c2371aa51c3a687eb9",
       "libs/osu-local/db-reader/src/DatabaseReader.ts": "af620de7197d324b9d6c1f9666c90afd2d7e7edee508d587a022572285d74b3b",
@@ -156,10 +162,11 @@
       "libs/osu/core/src/gameplay/error-analysis/ErrorCapabilities.ts": "b8668bb6cd1294e9d59784d79f9f309b8812e8ba2d94a83befd80a8054c09814",
       "libs/osu/core/src/gameplay/error-analysis/ErrorObservations.ts": "ae936c37ad0eddbdd088262057cbcac98c50e360afc51bd6c2c54ec7fe03363d",
       "libs/osu/core/src/gameplay/GameplayAnalysisEvent.ts": "286d83ea567b079348bee691602ed926d0c9acd433ce77ada1273cce9e6a5467",
-      "libs/osu/core/src/gameplay/GameplayInfo.ts": "f4390bd251a51bdaa3f87385b253c0b3c31d5b5bc684fc0b85dfab186f20a284",
+      "libs/osu/core/src/gameplay/GameplayInfo.ts": "3dd0c91eb80124cc59c9f4c6dceea8db487e0c4cb04a0023da462c1252226e87",
       "libs/osu/core/src/gameplay/GameState.ts": "312319132c8e3603302b8668797a60b705f52cedfccd73b12f2a51f4102fa0ef",
       "libs/osu/core/src/gameplay/GameStateEvaluator.ts": "2eb2538d7cb2a48dae9a4c6f172d7d0d05a03081c6c863ebfa00deffb19bb48c",
       "libs/osu/core/src/gameplay/GameStateTimeMachine.ts": "060c315a655e8abc795b68c6f904d10fd6d6705e2396ee392ba3c172e05e956d",
+      "libs/osu/core/src/gameplay/LazerAccuracy.ts": "64f176f659d644f4cf4fa9f679a1c88313cf46a502014398a95b41920c4f0f05",
       "libs/osu/core/src/gameplay/LazerGameStateEvaluator.ts": "3950fa2053338132249fa77169da9efcff18d435aee7823a6936a9f1ac94110b",
       "libs/osu/core/src/gameplay/LazerGameStateTimeMachine.ts": "2101a51e997b9f18a034b0e7a7a7b9dc5bf621dcfe5d3fd43b7be55d7b0ca343",
       "libs/osu/core/src/gameplay/LazerRelaxInput.ts": "f37deed6239127026e6e08f53aff1ce6e37dcca83f83105e2156428708b1ae9a",
@@ -209,7 +216,7 @@
       "libs/osu/core/src/utils/index.ts": "bfbd2a00467f6402f5599dc8065d21bc60a8636aafa1db1ffed3a03769acf0c1",
       "libs/osu/core/src/utils/SortedList.ts": "e4d86f45145b387325a75ac095705648689ab78274c944cce579a0bc53a9f0ff",
       "libs/osu/core/tsconfig.json": "1d3d16945976fa1ed70f5bbfc155f733f3a1fd47c1dd9c50239d230a9858f589",
-      "libs/osu/core/tsconfig.lib.json": "319b8d9d90955fa2a2088f943530e4bb6daf3c9a0066f33948a3abe47cba8493",
+      "libs/osu/core/tsconfig.lib.json": "394a621801ce9d54ec96165c4ef1f12cc2dd93aa327edf0bec3ade6c2afb59c6",
       "libs/osu/math/src/colors.ts": "62089e7a7357114478a0e0421b457dbb2a40c328b9e83ae65ce7197d90a098e8",
       "libs/osu/math/src/difficulty.ts": "1d7af910fb834bbfba11ad99fee1c89003d4b2f4366c89e964bcf3b663f70cad",
       "libs/osu/math/src/easing.ts": "2c77f6e9ac8f455f2616f5ac994bf98fda1c370dba011589375304c7f51fb6d2",
@@ -226,8 +233,8 @@
       "libs/osu/performance/src/mods.ts": "1be09450004120d342c78e0f082e6b8da3fe6f2afc5f4fe1de34fb35734edb2b",
       "libs/osu/performance/src/protocol.ts": "947a5e6ba2d5519a2014dea2b106e9df162931b4e87708c9e0c2f30554c5cd01",
       "libs/osu/performance/src/states.ts": "913834c0682d715d9096dcbe484ae648378984fd13cc85ebefaddec25f1bd992",
-      "package.json": "2c1fa10b1b7a37836b5167f2d69aa5bc4bbc97e0c46f8c01d21fd72593dca35c",
-      "tools/library/incident-semantic-identity.cjs": "5bd6e3d5605a16d7cf8b46351c613934e8e3ee9cc2d76a20596cc91df8668a9e",
+      "package.json": "de8c414b1e81de0237d3db6481963bc4db92986925b012c55999f1e1863125c9",
+      "tools/library/incident-semantic-identity.cjs": "ba1914608d196b582d0dde77f8e9073089ad6b001cdfb74d4747f54b1c5a8783",
       "tsconfig.base.json": "5c24cac09dbf7e16196d0352c9c8ef49cf05116a0d410fc9b79f7489b07f96fc",
       "yarn.lock": "218686c93742ca31ef36c60b38deb524194b7ea3bf124c889bb68c55c19a8bb2"
     },
@@ -309,8 +316,10 @@
         "./library-timeline"
       ],
       "apps/desktop/frontend/src/app/model/OsuReplay.ts": [
+        "./replay-mod-acronyms",
         "@osujs/core"
       ],
+      "apps/desktop/frontend/src/app/model/replay-mod-acronyms.ts": [],
       "libs/osu/core/src/index.ts": [
         "./audio/HitSampleInfo",
         "./audio/StoryboardSampleInfo",
@@ -571,8 +580,10 @@
       "libs/osu/core/src/gameplay/GameplayInfo.ts": [
         "../hitobjects/HitCircle",
         "../hitobjects/Slider",
-        "../hitobjects/SliderCheckPoint"
+        "../hitobjects/SliderCheckPoint",
+        "./LazerAccuracy"
       ],
+      "libs/osu/core/src/gameplay/LazerAccuracy.ts": [],
       "libs/osu/core/src/gameplay/LazerGameStateEvaluator.ts": [
         "../hitobjects/Types",
         "../mods/Mods",
@@ -817,6 +828,8 @@
         "../../../../shared/library-analysis",
         "../../../../shared/library-current-replay",
         "./library-current-replay-authority",
+        "./library-native-admission",
+        "./library-resource-reader",
         "crypto"
       ],
       "apps/desktop/shared/library-current-replay.ts": [],
@@ -826,6 +839,23 @@
         "crypto",
         "util"
       ],
+      "apps/desktop/main/src/app/library/library-native-admission.ts": [],
+      "apps/desktop/main/src/app/library/library-resource-reader.ts": [
+        "./library-resource-errors",
+        "./sources/source-file",
+        "crypto",
+        "fs/promises",
+        "path",
+        "timers/promises"
+      ],
+      "apps/desktop/main/src/app/library/library-resource-errors.ts": [],
+      "apps/desktop/main/src/app/library/sources/source-file.ts": [
+        "../library-source-state",
+        "crypto",
+        "fs/promises",
+        "timers/promises"
+      ],
+      "apps/desktop/main/src/app/library/library-source-state.ts": [],
       "apps/desktop/main/src/app/library/library-timeline-target.ts": [
         "../../../../shared/library-analysis",
         "./library-source-metrics",
@@ -851,7 +881,6 @@
         "./library-native-admission",
         "child_process"
       ],
-      "apps/desktop/main/src/app/library/library-native-admission.ts": [],
       "apps/desktop/main/src/app/library/library-passive-resources.ts": [
         "../../../../shared/library-error-strip",
         "../../../../shared/library-passive-resources",
@@ -872,22 +901,10 @@
         "fs/promises",
         "path"
       ],
-      "apps/desktop/main/src/app/library/library-resource-reader.ts": [
-        "./sources/source-file",
-        "crypto",
-        "fs/promises",
-        "timers/promises"
-      ],
-      "apps/desktop/main/src/app/library/sources/source-file.ts": [
-        "../library-source-state",
-        "crypto",
-        "fs/promises",
-        "timers/promises"
-      ],
-      "apps/desktop/main/src/app/library/library-source-state.ts": [],
       "apps/desktop/main/src/app/library/library-performance-map-resource.ts": [
         "./library-resource-reader",
         "./library-source-binding",
+        "./sources/stable-map-recovery",
         "@osujs/core",
         "@osujs/math",
         "path",
@@ -896,6 +913,12 @@
       ],
       "apps/desktop/main/src/app/library/library-source-binding.ts": [
         "./library-source-metrics"
+      ],
+      "apps/desktop/main/src/app/library/sources/stable-map-recovery.ts": [
+        "../library-resource-reader",
+        "./source-file",
+        "fs/promises",
+        "path"
       ],
       "apps/desktop/main/src/app/library/library-performance-score-resource.ts": [
         "../../../../shared/library-json",
@@ -924,18 +947,13 @@
       ],
       "apps/desktop/main/src/app/library/library-performance-session-worker.ts": [
         "../performance-worker",
-        "./library-native-admission",
-        "./library-performance-native"
+        "./library-native-admission"
       ],
       "apps/desktop/main/src/app/performance-worker.ts": [
         "@rewind/osu-performance/protocol",
         "child_process",
         "crypto",
         "os"
-      ],
-      "apps/desktop/main/src/app/library/library-performance-native.ts": [
-        "../performance-worker",
-        "./library-native-admission"
       ],
       "apps/desktop/main/src/app/library/library-resource-sessions.ts": [
         "../../../../shared/library-analysis-gate",
@@ -954,9 +972,9 @@
         "./library-source-metrics",
         "@osujs/core"
       ],
-      "apps/desktop/main/src/app/library/library-resource-errors.ts": [],
       "apps/desktop/main/src/app/library/library-selected-resources.ts": [
         "../../../../shared/library-json",
+        "../../../../shared/library-resources",
         "../saved-score-source",
         "./library-resource-errors",
         "./library-resource-reader",
@@ -966,6 +984,7 @@
         "path",
         "timers/promises"
       ],
+      "apps/desktop/shared/library-resources.ts": [],
       "apps/desktop/main/src/app/saved-score-source.ts": [
         "@osujs/core",
         "crypto",
@@ -982,7 +1001,10 @@
       ],
       "apps/desktop/main/src/app/library/sources/replay-file.ts": [
         "../library-content-identity",
+        "../library-native-admission",
         "../library-source-state",
+        "./replay-submission",
+        "./source-file",
         "@rewind/osu-local/osr-reader/header",
         "crypto",
         "fs/promises",
@@ -990,6 +1012,9 @@
       ],
       "apps/desktop/main/src/app/library/library-content-identity.ts": [
         "crypto"
+      ],
+      "apps/desktop/main/src/app/library/sources/replay-submission.ts": [
+        "util"
       ],
       "libs/osu-local/db-reader/src/library-scores.ts": [
         "./library-binary",
@@ -1083,6 +1108,7 @@
         "path"
       ],
       "apps/desktop/main/src/app/library/library-activity-gate.ts": [
+        "./library-native-admission",
         "timers/promises"
       ],
       "apps/desktop/main/src/app/library/library-performance-dependencies.ts": [
@@ -1095,12 +1121,14 @@
         "@rewind/osu-performance/protocol"
       ],
       "apps/desktop/main/src/app/library/library-aggregate-performance.ts": [
+        "./library-performance-versions",
         "./library-source-metrics",
         "@rewind/osu-performance/aggregate-result",
         "@rewind/osu-performance/mods",
         "@rewind/osu-performance/protocol",
         "crypto"
       ],
+      "apps/desktop/main/src/app/library/library-performance-versions.ts": [],
       "apps/desktop/main/src/app/library/library-map-performance.ts": [
         "./library-source-metrics",
         "@rewind/osu-performance/mods",
@@ -1112,7 +1140,6 @@
         "./library-source-metrics",
         "@osujs/core"
       ],
-      "apps/desktop/main/src/app/library/library-performance-versions.ts": [],
       "apps/desktop/main/src/app/library/library-store.ts": [
         "../../../../shared/library-analysis",
         "../../../../shared/replay-library-metrics",
@@ -1123,6 +1150,7 @@
         "./library-fc-target",
         "./library-incidents-store",
         "./library-metric-store",
+        "./library-native-map-catalogue",
         "./library-numerical-profile",
         "./library-numerical-recipe-store",
         "./library-performance-cache",
@@ -1137,6 +1165,7 @@
         "./library-query-readiness",
         "./library-recorded-evidence",
         "./library-resource-changes",
+        "./library-score-submission",
         "./library-source-admission",
         "./library-source-binding",
         "./library-source-metrics",
@@ -1161,6 +1190,16 @@
         "crypto"
       ],
       "apps/desktop/main/src/app/library/library-recorded-evidence.ts": [],
+      "apps/desktop/main/src/app/library/library-native-map-catalogue.ts": [
+        "./library-preparation-store",
+        "crypto",
+        "fs",
+        "path"
+      ],
+      "apps/desktop/main/src/app/library/library-preparation-store.ts": [
+        "./library-recorded-evidence",
+        "crypto"
+      ],
       "apps/desktop/main/src/app/library/library-numerical-recipe-store.ts": [
         "../../../../shared/library-analysis",
         "./library-numerical-profile",
@@ -1176,12 +1215,10 @@
       ],
       "apps/desktop/main/src/app/library/library-performance-recipe-store.ts": [
         "./library-metric-store",
+        "./library-performance-score",
         "./library-performance-versions",
-        "./library-source-metrics"
-      ],
-      "apps/desktop/main/src/app/library/library-preparation-store.ts": [
-        "./library-recorded-evidence",
-        "crypto"
+        "./library-source-metrics",
+        "@osujs/core"
       ],
       "apps/desktop/main/src/app/library/library-resource-changes.ts": [
         "../../../../shared/library-resource-changes"
@@ -1196,6 +1233,7 @@
     },
     "resolutions": {
       "apps/desktop/frontend/src/app/model/OsuReplay.ts": {
+        "./replay-mod-acronyms": "apps/desktop/frontend/src/app/model/replay-mod-acronyms.ts",
         "@osujs/core": "libs/osu/core/src/index.ts"
       },
       "apps/desktop/frontend/src/app/model/replay-from-source.ts": {
@@ -1328,9 +1366,11 @@
         "@osujs/math": "libs/osu/math/src/index.ts"
       },
       "apps/desktop/main/src/app/library/library-activity-gate.ts": {
+        "./library-native-admission": "apps/desktop/main/src/app/library/library-native-admission.ts",
         "timers/promises": "external:timers/promises"
       },
       "apps/desktop/main/src/app/library/library-aggregate-performance.ts": {
+        "./library-performance-versions": "apps/desktop/main/src/app/library/library-performance-versions.ts",
         "./library-source-metrics": "apps/desktop/main/src/app/library/library-source-metrics.ts",
         "@rewind/osu-performance/aggregate-result": "libs/osu/performance/src/aggregate-result.ts",
         "@rewind/osu-performance/mods": "libs/osu/performance/src/mods.ts",
@@ -1409,6 +1449,12 @@
         "@rewind/osu-performance/protocol": "libs/osu/performance/src/protocol.ts",
         "crypto": "external:crypto"
       },
+      "apps/desktop/main/src/app/library/library-native-map-catalogue.ts": {
+        "./library-preparation-store": "apps/desktop/main/src/app/library/library-preparation-store.ts",
+        "crypto": "external:crypto",
+        "fs": "external:fs",
+        "path": "external:path"
+      },
       "apps/desktop/main/src/app/library/library-numerical-execution.ts": {
         "../../../../shared/library-incidents": "apps/desktop/shared/library-incidents.ts",
         "./library-fc-target": "apps/desktop/main/src/app/library/library-fc-target.ts",
@@ -1480,23 +1526,22 @@
       "apps/desktop/main/src/app/library/library-performance-map-resource.ts": {
         "./library-resource-reader": "apps/desktop/main/src/app/library/library-resource-reader.ts",
         "./library-source-binding": "apps/desktop/main/src/app/library/library-source-binding.ts",
+        "./sources/stable-map-recovery": "apps/desktop/main/src/app/library/sources/stable-map-recovery.ts",
         "@osujs/core": "libs/osu/core/src/index.ts",
         "@osujs/math": "libs/osu/math/src/index.ts",
         "path": "external:path",
         "timers/promises": "external:timers/promises",
         "util": "external:util"
       },
-      "apps/desktop/main/src/app/library/library-performance-native.ts": {
-        "../performance-worker": "apps/desktop/main/src/app/performance-worker.ts",
-        "./library-native-admission": "apps/desktop/main/src/app/library/library-native-admission.ts"
-      },
       "apps/desktop/main/src/app/library/library-performance-observation.ts": {
         "./library-source-binding": "apps/desktop/main/src/app/library/library-source-binding.ts"
       },
       "apps/desktop/main/src/app/library/library-performance-recipe-store.ts": {
         "./library-metric-store": "apps/desktop/main/src/app/library/library-metric-store.ts",
+        "./library-performance-score": "apps/desktop/main/src/app/library/library-performance-score.ts",
         "./library-performance-versions": "apps/desktop/main/src/app/library/library-performance-versions.ts",
-        "./library-source-metrics": "apps/desktop/main/src/app/library/library-source-metrics.ts"
+        "./library-source-metrics": "apps/desktop/main/src/app/library/library-source-metrics.ts",
+        "@osujs/core": "libs/osu/core/src/index.ts"
       },
       "apps/desktop/main/src/app/library/library-performance-score-resource.ts": {
         "../../../../shared/library-json": "apps/desktop/shared/library-json.ts",
@@ -1515,8 +1560,7 @@
       },
       "apps/desktop/main/src/app/library/library-performance-session-worker.ts": {
         "../performance-worker": "apps/desktop/main/src/app/performance-worker.ts",
-        "./library-native-admission": "apps/desktop/main/src/app/library/library-native-admission.ts",
-        "./library-performance-native": "apps/desktop/main/src/app/library/library-performance-native.ts"
+        "./library-native-admission": "apps/desktop/main/src/app/library/library-native-admission.ts"
       },
       "apps/desktop/main/src/app/library/library-preparation-store.ts": {
         "./library-recorded-evidence": "apps/desktop/main/src/app/library/library-recorded-evidence.ts",
@@ -1529,15 +1573,19 @@
         "../../../../shared/library-analysis": "apps/desktop/shared/library-analysis.ts",
         "../../../../shared/library-current-replay": "apps/desktop/shared/library-current-replay.ts",
         "./library-current-replay-authority": "apps/desktop/main/src/app/library/library-current-replay-authority.ts",
+        "./library-native-admission": "apps/desktop/main/src/app/library/library-native-admission.ts",
+        "./library-resource-reader": "apps/desktop/main/src/app/library/library-resource-reader.ts",
         "crypto": "external:crypto"
       },
       "apps/desktop/main/src/app/library/library-resource-changes.ts": {
         "../../../../shared/library-resource-changes": "apps/desktop/shared/library-resource-changes.ts"
       },
       "apps/desktop/main/src/app/library/library-resource-reader.ts": {
+        "./library-resource-errors": "apps/desktop/main/src/app/library/library-resource-errors.ts",
         "./sources/source-file": "apps/desktop/main/src/app/library/sources/source-file.ts",
         "crypto": "external:crypto",
         "fs/promises": "external:fs/promises",
+        "path": "external:path",
         "timers/promises": "external:timers/promises"
       },
       "apps/desktop/main/src/app/library/library-resource-server.ts": {
@@ -1567,6 +1615,7 @@
       },
       "apps/desktop/main/src/app/library/library-selected-resources.ts": {
         "../../../../shared/library-json": "apps/desktop/shared/library-json.ts",
+        "../../../../shared/library-resources": "apps/desktop/shared/library-resources.ts",
         "../saved-score-source": "apps/desktop/main/src/app/saved-score-source.ts",
         "./library-resource-errors": "apps/desktop/main/src/app/library/library-resource-errors.ts",
         "./library-resource-reader": "apps/desktop/main/src/app/library/library-resource-reader.ts",
@@ -1613,6 +1662,7 @@
         "./library-fc-target": "apps/desktop/main/src/app/library/library-fc-target.ts",
         "./library-incidents-store": "apps/desktop/main/src/app/library/library-incidents-store.ts",
         "./library-metric-store": "apps/desktop/main/src/app/library/library-metric-store.ts",
+        "./library-native-map-catalogue": "apps/desktop/main/src/app/library/library-native-map-catalogue.ts",
         "./library-numerical-profile": "apps/desktop/main/src/app/library/library-numerical-profile.ts",
         "./library-numerical-recipe-store": "apps/desktop/main/src/app/library/library-numerical-recipe-store.ts",
         "./library-performance-cache": "apps/desktop/main/src/app/library/library-performance-cache.ts",
@@ -1644,17 +1694,29 @@
       },
       "apps/desktop/main/src/app/library/sources/replay-file.ts": {
         "../library-content-identity": "apps/desktop/main/src/app/library/library-content-identity.ts",
+        "../library-native-admission": "apps/desktop/main/src/app/library/library-native-admission.ts",
         "../library-source-state": "apps/desktop/main/src/app/library/library-source-state.ts",
+        "./replay-submission": "apps/desktop/main/src/app/library/sources/replay-submission.ts",
+        "./source-file": "apps/desktop/main/src/app/library/sources/source-file.ts",
         "@rewind/osu-local/osr-reader/header": "libs/osu-local/osr-reader/src/header.ts",
         "crypto": "external:crypto",
         "fs/promises": "external:fs/promises",
         "timers/promises": "external:timers/promises"
+      },
+      "apps/desktop/main/src/app/library/sources/replay-submission.ts": {
+        "util": "external:util"
       },
       "apps/desktop/main/src/app/library/sources/source-file.ts": {
         "../library-source-state": "apps/desktop/main/src/app/library/library-source-state.ts",
         "crypto": "external:crypto",
         "fs/promises": "external:fs/promises",
         "timers/promises": "external:timers/promises"
+      },
+      "apps/desktop/main/src/app/library/sources/stable-map-recovery.ts": {
+        "../library-resource-reader": "apps/desktop/main/src/app/library/library-resource-reader.ts",
+        "./source-file": "apps/desktop/main/src/app/library/sources/source-file.ts",
+        "fs/promises": "external:fs/promises",
+        "path": "external:path"
       },
       "apps/desktop/main/src/app/library/sources/stable-scores-source.ts": {
         "./replay-file": "apps/desktop/main/src/app/library/sources/replay-file.ts",
@@ -1799,7 +1861,8 @@
       "libs/osu/core/src/gameplay/GameplayInfo.ts": {
         "../hitobjects/HitCircle": "libs/osu/core/src/hitobjects/HitCircle.ts",
         "../hitobjects/Slider": "libs/osu/core/src/hitobjects/Slider.ts",
-        "../hitobjects/SliderCheckPoint": "libs/osu/core/src/hitobjects/SliderCheckPoint.ts"
+        "../hitobjects/SliderCheckPoint": "libs/osu/core/src/hitobjects/SliderCheckPoint.ts",
+        "./LazerAccuracy": "libs/osu/core/src/gameplay/LazerAccuracy.ts"
       },
       "libs/osu/core/src/gameplay/GameState.ts": {
         "@osujs/math": "libs/osu/math/src/index.ts"
@@ -2066,7 +2129,9 @@
         "./library-resource-changes",
         "../../../../shared/replay-library-metrics",
         "./library-deletion-store",
-        "./library-content-identity"
+        "./library-content-identity",
+        "./library-native-map-catalogue",
+        "./library-score-submission"
       ],
       "bindings": [
         "DatabaseSync",
@@ -2098,12 +2163,15 @@
         "LibraryResourceChangesJournal",
         "libraryRxTimingCertificate,LIBRARY_RX_TIMING_EVIDENCE_KEYS",
         "LibraryDeletionStore",
-        "contentIdentityKey,contentIdentityNativeMatches,validatedContentIdentity"
+        "contentIdentityKey,contentIdentityNativeMatches,validatedContentIdentity",
+        "LibraryNativeMapCatalogue",
+        "LibraryScoreSubmissionIndex"
       ],
       "excludedEdges": {
         "./library-query": "Passive reader creation only; no C producer or admission decision.",
         "./library-query-projection": "Derived scalar cache, query evidence revision and query-only Unicode player fold registration; callbacks invoke Store-owned admission methods whose full source is hashed. Recorded admission SQL is traversed independently through library-recorded-evidence.",
         "./library-query-invalidation": "Bounded dirty/scope queues; not a C classifier, evidence or target producer.",
+        "./library-score-submission": "Store migrates the submission tables and retains source score IDs for filtering. The query projection hashes the classifier and its backfill. Metric admission and publication do not read these tables.",
         "./library-query-readiness": "Read-only committed-queue/schema inspection for passive query readiness and source-only notification proof; no metric/admission writes. Store callers and semantic-dirty guards remain fully hashed.",
         "./library-analysis-activity": "Connection-local TEMP display/status counters and triggers observing existing intent/eligibility rows; writes only its TEMP projection, never admits work or publishes metrics/query evidence. Store construction/call sites remain fully hashed; recorded admission evidence is independently traversed through library-recorded-evidence."
       }
@@ -2111,22 +2179,29 @@
     "boundary": "Runtime TypeScript emit graph including barrels/literal dynamic imports; full source bytes; package lock/config; complete native source project. Generated C identity self and broad TRACE identity token excluded; TRACE implementation remains traversed. Type-only edges erased by compiler are not runtime dependencies."
   },
   "query": {
-    "digest": "de4bff1e14470e30129a000f446a73ef8dc6e96599de9c4c5f92e10cd398e4ac",
+    "digest": "39380c40395fda5303670b8575343e1992f32aaa3629a666f17cf6e69d87f0a2",
     "sources": {
       "apps/desktop/frontend/tsconfig.app.json": "58baec4f2de4010cdaf5d958682004c6de00fe16a87036694d35e43805dbeaa1",
       "apps/desktop/frontend/tsconfig.json": "4d7d0900cb63f9e2ed4b34490a8188c65bfbd94bab9517f029743b29309bb073",
+      "apps/desktop/main/src/app/library/library-combo-evidence.ts": "4a04312cbc38363785a5eb4398008a3574467833f000ad401d664604ed46dacc",
+      "apps/desktop/main/src/app/library/library-content-identity.ts": "7df678c5b20ce8f11680c56ae1398e6ff9f9cd53e36a3277428ff0a4c23bb328",
       "apps/desktop/main/src/app/library/library-incidents-target.ts": "d97ec32eb3267542e69cd3008c7823fecef6f7dee698b87a68e94a0f8d8d03cb",
+      "apps/desktop/main/src/app/library/library-performance-versions.ts": "c5d079e738cc4e0081b5dd0d9a2a9d538a68ff770bf45fa360d941aaadaffb07",
       "apps/desktop/main/src/app/library/library-query-invalidation.ts": "860cbc873a44c88c400edb48d194164309facc83c1ed6fea88c377ae9b41213f",
-      "apps/desktop/main/src/app/library/library-query-projection.ts": "f5ee18d5997a6259cfee71f0a7706dd8765d5b545ed6e56270702fc5383967e7",
-      "apps/desktop/main/src/app/library/library-recorded-evidence.ts": "ba4c60564bd5cebc365c650c4e0773901675898ec30f954c95b415efa03f06a3",
+      "apps/desktop/main/src/app/library/library-query-projection.ts": "895b0c27f3fc7943be7f46a4f44eb0308ea361ea87d3f294f2de678804b64468",
+      "apps/desktop/main/src/app/library/library-recorded-evidence.ts": "e2f947b44af0da4c171fe05480341dba16d8b695361bdb01b921ded55069d60d",
+      "apps/desktop/main/src/app/library/library-score-submission.ts": "724f249405d58cdff7577c5762bc27381821e8a8931c22efc34acd0406fe566d",
       "apps/desktop/main/src/app/library/library-source-binding.ts": "b2f445bf82d822e87600dc0c5a056a235383c13831541b60b0a81199d3f4d3af",
       "apps/desktop/main/src/app/library/library-source-metrics.ts": "0ba40798856fc721c94cffb667429f6a6a832976f09cada871679310e2e1a551",
+      "apps/desktop/main/src/app/library/library-timeline-target.ts": "de94b630160e5d021ef0562ac64f200bc8884c28412ffe34750ce5988960405d",
       "apps/desktop/main/tsconfig.app.json": "01f84f07d5bd042c18c7bfbc0237090f4b0b3b151bc884bc0a33455c387facec",
       "apps/desktop/main/tsconfig.json": "23906cd84a938e80e07dd99ca2555f30de0804a48afa3f95f6d37cab416803eb",
       "apps/desktop/shared/library-analysis.ts": "29b447f939308d025de592da715d745fa6383146d352a2adfdaa32011aa14ac6",
+      "apps/desktop/shared/library-error-strip.ts": "c3343dc292d72dd20194dafd12ae7830194a6fb167621e6f0e164e3f4fc66e44",
       "apps/desktop/shared/library-incidents.ts": "ce2467743abcd079ed458a73a85483e468cf92cd7bfcef05059670bec553691b",
-      "apps/desktop/shared/library-query.ts": "39cb0284f8461590eaee101905a095c342dd1efa88c0757f747bb59575f04dc2",
+      "apps/desktop/shared/library-query.ts": "39ee0c009994d5d4c5bfd5da351d1f5dde0db7a908868d4fe892a77a3b7bd3fb",
       "apps/desktop/shared/replay-grade.ts": "835b40b504c94af9f505637f2927cf04e2b2a37062f514cb00d2fb0dd4788f5a",
+      "apps/desktop/shared/replay-library-metrics.ts": "f2977ae097eed672db4e9eaf000fad4169469329109053857808f81f2590961b",
       "libs/osu-local/osr-reader/tsconfig.json": "1d3d16945976fa1ed70f5bbfc155f733f3a1fd47c1dd9c50239d230a9858f589",
       "libs/osu-local/osr-reader/tsconfig.lib.json": "2ee3aba6e52c4b33fb545f53afe3032ff85367736a6956cb884db1488124762c",
       "libs/osu/core/src/audio/HitSampleInfo.ts": "c6af051b7e289b79c085b13e79790a7f2ebd2ca2c16f7dcae5aad8b54266a7a1",
@@ -2151,10 +2226,11 @@
       "libs/osu/core/src/gameplay/error-analysis/ErrorCapabilities.ts": "b8668bb6cd1294e9d59784d79f9f309b8812e8ba2d94a83befd80a8054c09814",
       "libs/osu/core/src/gameplay/error-analysis/ErrorObservations.ts": "ae936c37ad0eddbdd088262057cbcac98c50e360afc51bd6c2c54ec7fe03363d",
       "libs/osu/core/src/gameplay/GameplayAnalysisEvent.ts": "286d83ea567b079348bee691602ed926d0c9acd433ce77ada1273cce9e6a5467",
-      "libs/osu/core/src/gameplay/GameplayInfo.ts": "f4390bd251a51bdaa3f87385b253c0b3c31d5b5bc684fc0b85dfab186f20a284",
+      "libs/osu/core/src/gameplay/GameplayInfo.ts": "3dd0c91eb80124cc59c9f4c6dceea8db487e0c4cb04a0023da462c1252226e87",
       "libs/osu/core/src/gameplay/GameState.ts": "312319132c8e3603302b8668797a60b705f52cedfccd73b12f2a51f4102fa0ef",
       "libs/osu/core/src/gameplay/GameStateEvaluator.ts": "2eb2538d7cb2a48dae9a4c6f172d7d0d05a03081c6c863ebfa00deffb19bb48c",
       "libs/osu/core/src/gameplay/GameStateTimeMachine.ts": "060c315a655e8abc795b68c6f904d10fd6d6705e2396ee392ba3c172e05e956d",
+      "libs/osu/core/src/gameplay/LazerAccuracy.ts": "64f176f659d644f4cf4fa9f679a1c88313cf46a502014398a95b41920c4f0f05",
       "libs/osu/core/src/gameplay/LazerGameStateEvaluator.ts": "3950fa2053338132249fa77169da9efcff18d435aee7823a6936a9f1ac94110b",
       "libs/osu/core/src/gameplay/LazerGameStateTimeMachine.ts": "2101a51e997b9f18a034b0e7a7a7b9dc5bf621dcfe5d3fd43b7be55d7b0ca343",
       "libs/osu/core/src/gameplay/LazerRelaxInput.ts": "f37deed6239127026e6e08f53aff1ce6e37dcca83f83105e2156428708b1ae9a",
@@ -2204,7 +2280,7 @@
       "libs/osu/core/src/utils/index.ts": "bfbd2a00467f6402f5599dc8065d21bc60a8636aafa1db1ffed3a03769acf0c1",
       "libs/osu/core/src/utils/SortedList.ts": "e4d86f45145b387325a75ac095705648689ab78274c944cce579a0bc53a9f0ff",
       "libs/osu/core/tsconfig.json": "1d3d16945976fa1ed70f5bbfc155f733f3a1fd47c1dd9c50239d230a9858f589",
-      "libs/osu/core/tsconfig.lib.json": "319b8d9d90955fa2a2088f943530e4bb6daf3c9a0066f33948a3abe47cba8493",
+      "libs/osu/core/tsconfig.lib.json": "394a621801ce9d54ec96165c4ef1f12cc2dd93aa327edf0bec3ade6c2afb59c6",
       "libs/osu/math/src/colors.ts": "62089e7a7357114478a0e0421b457dbb2a40c328b9e83ae65ce7197d90a098e8",
       "libs/osu/math/src/difficulty.ts": "1d7af910fb834bbfba11ad99fee1c89003d4b2f4366c89e964bcf3b663f70cad",
       "libs/osu/math/src/easing.ts": "2c77f6e9ac8f455f2616f5ac994bf98fda1c370dba011589375304c7f51fb6d2",
@@ -2216,8 +2292,9 @@
       "libs/osu/math/src/Vec2.ts": "15749c65725dab73abb0164ebea39dbe2bcbe9a0e91100e9f462a3f0d21bc7e2",
       "libs/osu/math/tsconfig.json": "1d3d16945976fa1ed70f5bbfc155f733f3a1fd47c1dd9c50239d230a9858f589",
       "libs/osu/math/tsconfig.lib.json": "316cd5a7fe8707cdd3ff9a44a507d337e4a941d623d1c88712f2b424a09556d5",
-      "package.json": "2c1fa10b1b7a37836b5167f2d69aa5bc4bbc97e0c46f8c01d21fd72593dca35c",
-      "tools/library/incident-semantic-identity.cjs": "5bd6e3d5605a16d7cf8b46351c613934e8e3ee9cc2d76a20596cc91df8668a9e",
+      "libs/osu/performance/src/protocol.ts": "947a5e6ba2d5519a2014dea2b106e9df162931b4e87708c9e0c2f30554c5cd01",
+      "package.json": "de8c414b1e81de0237d3db6481963bc4db92986925b012c55999f1e1863125c9",
+      "tools/library/incident-semantic-identity.cjs": "ba1914608d196b582d0dde77f8e9073089ad6b001cdfb74d4747f54b1c5a8783",
       "tsconfig.base.json": "5c24cac09dbf7e16196d0352c9c8ef49cf05116a0d410fc9b79f7489b07f96fc",
       "yarn.lock": "218686c93742ca31ef36c60b38deb524194b7ea3bf124c889bb68c55c19a8bb2"
     },
@@ -2266,12 +2343,29 @@
         "../../../../shared/library-analysis",
         "../../../../shared/library-incident-semantic-revision",
         "../../../../shared/library-query",
+        "../../../../shared/replay-library-metrics",
+        "./library-combo-evidence",
         "./library-incidents-target",
+        "./library-performance-versions",
         "./library-query-invalidation",
-        "./library-recorded-evidence"
+        "./library-recorded-evidence",
+        "./library-score-submission",
+        "./library-timeline-target",
+        "@rewind/osu-performance/protocol"
       ],
       "apps/desktop/shared/library-analysis.ts": [],
       "apps/desktop/shared/library-query.ts": [],
+      "apps/desktop/shared/replay-library-metrics.ts": [
+        "./library-analysis",
+        "./library-error-strip",
+        "@rewind/osu-performance/protocol"
+      ],
+      "apps/desktop/shared/library-error-strip.ts": [],
+      "libs/osu/performance/src/protocol.ts": [],
+      "apps/desktop/main/src/app/library/library-combo-evidence.ts": [
+        "../../../../shared/library-analysis",
+        "../../../../shared/replay-library-metrics"
+      ],
       "apps/desktop/main/src/app/library/library-incidents-target.ts": [
         "../../../../shared/library-incidents",
         "./library-source-metrics"
@@ -2545,8 +2639,10 @@
       "libs/osu/core/src/gameplay/GameplayInfo.ts": [
         "../hitobjects/HitCircle",
         "../hitobjects/Slider",
-        "../hitobjects/SliderCheckPoint"
+        "../hitobjects/SliderCheckPoint",
+        "./LazerAccuracy"
       ],
+      "libs/osu/core/src/gameplay/LazerAccuracy.ts": [],
       "libs/osu/core/src/gameplay/LazerGameStateEvaluator.ts": [
         "../hitobjects/Types",
         "../mods/Mods",
@@ -2627,15 +2723,34 @@
         "./Replay"
       ],
       "libs/osu/core/src/replays/SavedScoreTimeline.ts": [],
+      "apps/desktop/main/src/app/library/library-performance-versions.ts": [],
       "apps/desktop/main/src/app/library/library-query-invalidation.ts": [
         "./library-source-binding"
       ],
       "apps/desktop/main/src/app/library/library-source-binding.ts": [
         "./library-source-metrics"
       ],
-      "apps/desktop/main/src/app/library/library-recorded-evidence.ts": []
+      "apps/desktop/main/src/app/library/library-recorded-evidence.ts": [],
+      "apps/desktop/main/src/app/library/library-score-submission.ts": [
+        "./library-content-identity"
+      ],
+      "apps/desktop/main/src/app/library/library-content-identity.ts": [
+        "crypto"
+      ],
+      "apps/desktop/main/src/app/library/library-timeline-target.ts": [
+        "../../../../shared/library-analysis",
+        "./library-source-metrics",
+        "@rewind/osu-performance/protocol"
+      ]
     },
     "resolutions": {
+      "apps/desktop/main/src/app/library/library-combo-evidence.ts": {
+        "../../../../shared/library-analysis": "apps/desktop/shared/library-analysis.ts",
+        "../../../../shared/replay-library-metrics": "apps/desktop/shared/replay-library-metrics.ts"
+      },
+      "apps/desktop/main/src/app/library/library-content-identity.ts": {
+        "crypto": "external:crypto"
+      },
       "apps/desktop/main/src/app/library/library-incidents-target.ts": {
         "../../../../shared/library-incidents": "apps/desktop/shared/library-incidents.ts",
         "./library-source-metrics": "apps/desktop/main/src/app/library/library-source-metrics.ts"
@@ -2647,9 +2762,18 @@
         "../../../../shared/library-analysis": "apps/desktop/shared/library-analysis.ts",
         "../../../../shared/library-incident-semantic-revision": "apps/desktop/shared/library-incident-semantic-revision.ts",
         "../../../../shared/library-query": "apps/desktop/shared/library-query.ts",
+        "../../../../shared/replay-library-metrics": "apps/desktop/shared/replay-library-metrics.ts",
+        "./library-combo-evidence": "apps/desktop/main/src/app/library/library-combo-evidence.ts",
         "./library-incidents-target": "apps/desktop/main/src/app/library/library-incidents-target.ts",
+        "./library-performance-versions": "apps/desktop/main/src/app/library/library-performance-versions.ts",
         "./library-query-invalidation": "apps/desktop/main/src/app/library/library-query-invalidation.ts",
-        "./library-recorded-evidence": "apps/desktop/main/src/app/library/library-recorded-evidence.ts"
+        "./library-recorded-evidence": "apps/desktop/main/src/app/library/library-recorded-evidence.ts",
+        "./library-score-submission": "apps/desktop/main/src/app/library/library-score-submission.ts",
+        "./library-timeline-target": "apps/desktop/main/src/app/library/library-timeline-target.ts",
+        "@rewind/osu-performance/protocol": "libs/osu/performance/src/protocol.ts"
+      },
+      "apps/desktop/main/src/app/library/library-score-submission.ts": {
+        "./library-content-identity": "apps/desktop/main/src/app/library/library-content-identity.ts"
       },
       "apps/desktop/main/src/app/library/library-source-binding.ts": {
         "./library-source-metrics": "apps/desktop/main/src/app/library/library-source-metrics.ts"
@@ -2659,8 +2783,18 @@
         "@osujs/core": "libs/osu/core/src/index.ts",
         "crypto": "external:crypto"
       },
+      "apps/desktop/main/src/app/library/library-timeline-target.ts": {
+        "../../../../shared/library-analysis": "apps/desktop/shared/library-analysis.ts",
+        "./library-source-metrics": "apps/desktop/main/src/app/library/library-source-metrics.ts",
+        "@rewind/osu-performance/protocol": "libs/osu/performance/src/protocol.ts"
+      },
       "apps/desktop/shared/library-incidents.ts": {
         "./library-incident-semantic-revision": "apps/desktop/shared/library-incident-semantic-revision.ts"
+      },
+      "apps/desktop/shared/replay-library-metrics.ts": {
+        "./library-analysis": "apps/desktop/shared/library-analysis.ts",
+        "./library-error-strip": "apps/desktop/shared/library-error-strip.ts",
+        "@rewind/osu-performance/protocol": "libs/osu/performance/src/protocol.ts"
       },
       "libs/osu/core/src/beatmap/Beatmap.ts": {
         "../gameplay/StableDifficulty": "libs/osu/core/src/gameplay/StableDifficulty.ts",
@@ -2738,7 +2872,8 @@
       "libs/osu/core/src/gameplay/GameplayInfo.ts": {
         "../hitobjects/HitCircle": "libs/osu/core/src/hitobjects/HitCircle.ts",
         "../hitobjects/Slider": "libs/osu/core/src/hitobjects/Slider.ts",
-        "../hitobjects/SliderCheckPoint": "libs/osu/core/src/hitobjects/SliderCheckPoint.ts"
+        "../hitobjects/SliderCheckPoint": "libs/osu/core/src/hitobjects/SliderCheckPoint.ts",
+        "./LazerAccuracy": "libs/osu/core/src/gameplay/LazerAccuracy.ts"
       },
       "libs/osu/core/src/gameplay/GameState.ts": {
         "@osujs/math": "libs/osu/math/src/index.ts"
@@ -3002,7 +3137,9 @@
         "./library-resource-changes",
         "../../../../shared/replay-library-metrics",
         "./library-deletion-store",
-        "./library-content-identity"
+        "./library-content-identity",
+        "./library-native-map-catalogue",
+        "./library-score-submission"
       ],
       "bindings": [
         "DatabaseSync",
@@ -3034,12 +3171,15 @@
         "LibraryResourceChangesJournal",
         "libraryRxTimingCertificate,LIBRARY_RX_TIMING_EVIDENCE_KEYS",
         "LibraryDeletionStore",
-        "contentIdentityKey,contentIdentityNativeMatches,validatedContentIdentity"
+        "contentIdentityKey,contentIdentityNativeMatches,validatedContentIdentity",
+        "LibraryNativeMapCatalogue",
+        "LibraryScoreSubmissionIndex"
       ],
       "excludedEdges": {
         "./library-query": "Passive reader creation only; no C producer or admission decision.",
         "./library-query-projection": "Derived scalar cache, query evidence revision and query-only Unicode player fold registration; callbacks invoke Store-owned admission methods whose full source is hashed. Recorded admission SQL is traversed independently through library-recorded-evidence.",
         "./library-query-invalidation": "Bounded dirty/scope queues; not a C classifier, evidence or target producer.",
+        "./library-score-submission": "Store migrates the submission tables and retains source score IDs for filtering. The query projection hashes the classifier and its backfill. Metric admission and publication do not read these tables.",
         "./library-query-readiness": "Read-only committed-queue/schema inspection for passive query readiness and source-only notification proof; no metric/admission writes. Store callers and semantic-dirty guards remain fully hashed.",
         "./library-analysis-activity": "Connection-local TEMP display/status counters and triggers observing existing intent/eligibility rows; writes only its TEMP projection, never admits work or publishes metrics/query evidence. Store construction/call sites remain fully hashed; recorded admission evidence is independently traversed through library-recorded-evidence."
       }

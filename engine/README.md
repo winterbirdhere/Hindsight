@@ -6,6 +6,8 @@ The host treats a zero legacy score as unavailable and passes null to the pinned
 
 Build from the repository root with `npm run performance:build`. A .NET 8 SDK is required to build; users of the packaged application do not need .NET installed. The script runs the included public decoder checks, publishes a Windows x64 helper, preserves dependency licenses/source material, and verifies its JSON protocol before promoting it to `resources/performance-engine`.
 
+For a managed-only rebuild, run `.\tools\performance\build-engine.ps1 -ManagedOnly` in PowerShell from the source root. The script uses the SDK pinned in `global.json`, restores the locked Windows x64 engine dependencies, runs the public decoder checks and writes the self-contained helper to `tmp/performance-engine-publish`. The release build maps source paths, omits debug symbols and removes checkout-directory metadata. The default command continues with the protected Realm wrapper, its notices and package verification.
+
 The helper accepts one JSON object per stdin line and responds with one JSON object per stdout line. Diagnostic output uses stderr. Electron submits one replay batch and releases the process after receiving its result.
 
 Requests contain `beatmap` text and `calculations`, each with `mode`, native `mods`, and cumulative `states`. See [shared state types](../libs/osu/performance/src/types.ts) and [wire protocol](../libs/osu/performance/src/protocol.ts). Each state must describe a completed contiguous object prefix, contain achieved maximum combo and exact basic/nested judgement counts, and use beatmap timestamps. No future 300s or unfinished slider results should be supplied.

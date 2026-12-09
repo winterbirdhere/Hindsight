@@ -26,10 +26,14 @@ public sealed class PerformanceEngine
   private FlatWorkingBeatmap? working;
   private readonly Dictionary<string, CachedDifficulty> difficultyCache = new(StringComparer.Ordinal);
   private readonly Dictionary<string, CachedFullMap> fullMapCache = new(StringComparer.Ordinal);
+  private readonly LibraryCompactProtocol? compact;
   public int TimedCalculationCount { get; private set; }
 
-  public PerformanceEngine()
+  public PerformanceEngine() : this(null) { }
+
+  internal PerformanceEngine(LibraryCompactProtocol? compact)
   {
+    this.compact = compact;
     // Native hosting can use the official loading/conversion implementation directly.
     Decoder.RegisterDependencies(new AssemblyRulesetStore());
   }
@@ -39,6 +43,7 @@ public sealed class PerformanceEngine
     if (request.Calculations == null || request.Calculations.Length == 0)
       throw new InvalidDataException("At least one calculation is required.");
     Load(request.Beatmap);
+    compact?.Checkpoint("decoded");
     var timelines = new List<Timeline>();
     foreach (CalculationRequest calculation in request.Calculations)
     {
@@ -52,6 +57,7 @@ public sealed class PerformanceEngine
         if (calculation.Scope == "full-map")
         {
           var full = GetFullMap(performanceMods, cancellationToken);
+          compact?.Checkpoint("difficulty");
           var displayFull = calculation.Mode != "stable" && mods.Any(mod => mod is OsuModRelax)
               ? GetFullMap(mods, cancellationToken) : full;
           timelines.Add(CalculateFullMap(calculation, performanceMods, full, displayFull, cancellationToken));
@@ -79,11 +85,14 @@ public sealed class PerformanceEngine
     // Classic mechanics. Display-only variants must never replace PP attributes.
     string key = CanonicalMods(mods);
     if (difficultyCache.TryGetValue(key, out var cached)) return cached;
-    var calculator = new TimelineDifficultyCalculator(ruleset.RulesetInfo, working!);
+    var calculator = compact == null ? new TimelineDifficultyCalculator(ruleset.RulesetInfo, working!) :
+        new CompactDifficultyCalculator(ruleset.RulesetInfo, working!, compact, progressive: true);
     var timed = calculator.CalculateTimed(mods, cancellationToken);
     TimedCalculationCount++;
-    var full = (OsuDifficultyAttributes)new OsuDifficultyCalculator(ruleset.RulesetInfo, working!)
-        .Calculate(mods, cancellationToken);
+    compact?.Checkpoint("difficulty", timed.Count);
+    OsuDifficultyCalculator fullCalculator = compact == null ? new OsuDifficultyCalculator(ruleset.RulesetInfo, working!) :
+        new CompactDifficultyCalculator(ruleset.RulesetInfo, working!, compact);
+    var full = (OsuDifficultyAttributes)fullCalculator.Calculate(mods, cancellationToken);
     if (timed.Count != working!.Beatmap.HitObjects.Count)
       throw new InvalidDataException("Official timed object count does not match the beatmap.");
     if (timed.Count > 0) VerifyDifficulty((OsuDifficultyAttributes)timed[^1].Attributes, full);
@@ -113,7 +122,8 @@ public sealed class PerformanceEngine
   {
     string key = CanonicalMods(mods);
     if (fullMapCache.TryGetValue(key, out var cached)) return cached;
-    var calculator = new TimelineDifficultyCalculator(ruleset.RulesetInfo, working!);
+    var calculator = compact == null ? new TimelineDifficultyCalculator(ruleset.RulesetInfo, working!) :
+        new CompactDifficultyCalculator(ruleset.RulesetInfo, working!, compact);
     var full = (OsuDifficultyAttributes)calculator.Calculate(mods, token);
     var playable = calculator.PlayableBeatmap;
     var capacity = new JudgementCapacity();
@@ -176,6 +186,7 @@ public sealed class PerformanceEngine
     foreach (ScoreState state in request.States)
     {
       token.ThrowIfCancellationRequested();
+      compact?.Slice("states", points.Count);
       if (!double.IsFinite(state.Time) || state.Time < previousTime || state.PassedObjects < previousCount ||
           state.PassedObjects < 0 || state.PassedObjects > difficulty.Timed.Count)
         throw new InvalidDataException("Score states must contain ordered times and completed object prefixes.");
@@ -231,12 +242,13 @@ public sealed class PerformanceEngine
     };
   }
 
-  private static StarRatingPoint[] DifficultyTimeline(List<TimedDifficultyAttributes> timed, OsuDifficultyAttributes full)
+  private StarRatingPoint[] DifficultyTimeline(List<TimedDifficultyAttributes> timed, OsuDifficultyAttributes full)
   {
     var points = new StarRatingPoint[timed.Count];
     double time = double.NegativeInfinity;
     for (int index = 0; index < timed.Count; index++)
     {
+      if ((index & 63) == 0) compact?.Slice("difficulty", index);
       // CalculateTimed uses map milliseconds and object order. A later circle can
       // end before an earlier overlapping slider; publish only completed prefixes.
       time = Math.Max(time, timed[index].Time);
@@ -359,7 +371,7 @@ public sealed class PerformanceEngine
       throw new InvalidDataException(message);
   }
 
-  private static JudgementCapacity[] PrefixCapacities(IBeatmap beatmap)
+  private JudgementCapacity[] PrefixCapacities(IBeatmap beatmap)
   {
     var output = new JudgementCapacity[beatmap.HitObjects.Count];
     int largeTicks = 0;
@@ -367,6 +379,7 @@ public sealed class PerformanceEngine
     int sliderTails = 0;
     for (int index = 0; index < beatmap.HitObjects.Count; index++)
     {
+      if ((index & 63) == 0) compact?.Slice("objects", index);
       Count(beatmap.HitObjects[index]);
       output[index] = new JudgementCapacity(largeTicks, smallTicks, sliderTails);
     }
@@ -384,10 +397,43 @@ public sealed class PerformanceEngine
     }
   }
 
-  private sealed class TimelineDifficultyCalculator(IRulesetInfo info, IWorkingBeatmap workingBeatmap)
+  private class TimelineDifficultyCalculator(IRulesetInfo info, IWorkingBeatmap workingBeatmap)
       : OsuDifficultyCalculator(info, workingBeatmap)
   {
     public IBeatmap PlayableBeatmap => Beatmap;
+  }
+
+  private sealed class CompactDifficultyCalculator(IRulesetInfo info, IWorkingBeatmap workingBeatmap, LibraryCompactProtocol protocol, bool progressive = false)
+      : TimelineDifficultyCalculator(info, workingBeatmap)
+  {
+    protected override osu.Game.Rulesets.Difficulty.Skills.Skill[] CreateSkills(IBeatmap map, Mod[] mods)
+    {
+      protocol.Checkpoint("playable");
+      return base.CreateSkills(map, mods);
+    }
+
+    protected override IEnumerable<osu.Game.Rulesets.Difficulty.Preprocessing.DifficultyHitObject> SortObjects(
+        IEnumerable<osu.Game.Rulesets.Difficulty.Preprocessing.DifficultyHitObject> objects)
+    {
+      var ordered = base.SortObjects(objects);
+      protocol.Checkpoint("ordered");
+      return protocol.Ordered(ordered);
+    }
+
+    protected override DifficultyAttributes CreateDifficultyAttributes(IBeatmap map, Mod[] mods, osu.Game.Rulesets.Difficulty.Skills.Skill[] skills)
+    {
+      if (progressive)
+      {
+        // CalculateTimed owns the progressive map, skills and overlapping-object cursor.
+        // Park after its exact attribute calculation; resume returns that same prefix.
+        var attributes = base.CreateDifficultyAttributes(map, mods, skills);
+        int count = map.HitObjects.Count;
+        protocol.Slice("prefixes", count, first: count == 1);
+        return attributes;
+      }
+      protocol.Checkpoint("attributes");
+      return base.CreateDifficultyAttributes(map, mods, skills);
+    }
   }
 
   private readonly record struct JudgementCapacity(int LargeTicks, int SmallTicks, int SliderTails);

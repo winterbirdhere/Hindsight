@@ -1,11 +1,39 @@
 import { Box } from "@mui/material";
+import { useLayoutEffect, useRef, useState } from "react";
 import { RewindLogo } from "../../components/logo/RewindLogo";
 import { startupCaption, STARTUP_STEPS, StartupProgress } from "../../services/startup/startup-steps";
 import { REWIND_COLORS, REWIND_FONTS } from "../../styles/tokens";
+import { markSplashLeft, recordSplashLogo } from "./splash-logo-handoff";
+
+const LOGO_SIZE = 220;
 
 /** Card 7a. The bar shows completed startup steps, never a timer. */
 export function SplashScreen({ progress }: { progress: StartupProgress }) {
   const { label, counter, fraction } = startupCaption(progress);
+  const [logoStart] = useState(() => performance.now());
+  const logoBox = useRef<HTMLDivElement>(null);
+
+  // Record where the logo sits so a first-launch setup screen can take it over in place.
+  useLayoutEffect(() => {
+    const record = () => {
+      const box = logoBox.current;
+      if (!box) return;
+      const rect = box.getBoundingClientRect();
+      recordSplashLogo({
+        centerX: rect.left + rect.width / 2,
+        centerY: rect.top + rect.height / 2,
+        size: rect.width || LOGO_SIZE,
+        startedAt: logoStart,
+      });
+    };
+    record();
+    window.addEventListener("resize", record);
+    return () => {
+      window.removeEventListener("resize", record);
+      markSplashLeft();
+    };
+  }, [logoStart]);
+
   return (
     <Box
       sx={{
@@ -19,7 +47,9 @@ export function SplashScreen({ progress }: { progress: StartupProgress }) {
       }}
     >
       <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "34px", marginTop: "-24px" }}>
-        <RewindLogo variant="animated" size={220} />
+        <Box ref={logoBox} sx={{ width: LOGO_SIZE, height: LOGO_SIZE, display: "grid", placeItems: "center" }}>
+          <RewindLogo variant="animated" size={LOGO_SIZE} startedAt={logoStart} />
+        </Box>
         <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "20px" }}>
           <Box
             component="span"

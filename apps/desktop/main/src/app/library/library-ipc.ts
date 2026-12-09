@@ -33,11 +33,11 @@ const object = (value: unknown): value is Record<string, unknown> => !!value && 
 const path = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 32768 && !value.includes("\0") && win32.isAbsolute(value);
 const identity = (value:unknown,max=128):value is string=>typeof value==="string"&&value.length>0&&value.length<=max&&/^[a-zA-Z0-9_.:/+-]+$/.test(value);
 const queryKeys:Record<string,string[]>={
-  "query-page":["query"],"query-preview":["query","draft"],"query-facets":["query","field","options"],"query-bands":["query","options"],
+  "query-page":["query"],"query-page-bands":["query","anchorId"],"query-preview":["query","draft"],"query-facets":["query","field","options"],"query-bands":["query","options"],
   "query-reveal":["query","replayId"],"query-window":["query","replayId","options"],"query-detail":["replayId"],"query-same-map":["query","replayId"],
   "query-collections":["options"],"query-memberships":["replayId","options"],"query-snapshot-create":["query","replayId"],
   "query-snapshot-neighbors":["snapshotId","options"],"query-snapshot-release":["snapshotId"],
-  "query-player-names":[],
+  "query-player-names":[],"query-navigation-counts":[],"query-combo":["identity"],"query-most-replayed-maps":["options"],
 };
 const queryOperation=(method:string)=>Object.prototype.hasOwnProperty.call(queryKeys,method);
 const allowed=(value:Record<string,unknown>,keys:readonly string[])=>Object.keys(value).every(key=>keys.includes(key));
@@ -51,6 +51,14 @@ function filter(value:unknown):void {
   if(!allowed(value as unknown as Record<string,unknown>,keys))throw new Error("Invalid library filter fields");
 }
 function queryRequest(input:Record<string,unknown>,method:string):void {
+  if (method === "query-combo") {
+    const key = input.identity;
+    if (!object(key) || !allowed(key, ["replaySha256","mapSha256","mapMd5","ruleset","replayId"]) ||
+      ![key.replaySha256, key.mapSha256].every(hash => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash)) ||
+      typeof key.mapMd5 !== "string" || !/^[a-f0-9]{32}$/.test(key.mapMd5) ||
+      typeof key.ruleset !== "string" || !["stable","lazer","lazer-classic"].includes(key.ruleset) ||
+      (key.replayId !== undefined && !identity(key.replayId,512))) throw new Error("Invalid viewer combo identity");
+  }
   if(input.query!==undefined){
     const raw=input.query;
     if(!object(raw)||["sort","direction"].some(key=>raw[key]!==undefined&&typeof raw[key]!=="string")||
@@ -63,6 +71,8 @@ function queryRequest(input:Record<string,unknown>,method:string):void {
   }
   if(queryKeys[method].includes("replayId")&&!identity(input.replayId,512)||queryKeys[method].includes("snapshotId")&&!identity(input.snapshotId))
     throw new Error("Invalid library query identity");
+  if(method==="query-page-bands"&&((input.query as LibraryQuery|undefined)?.cursor!==undefined||
+    input.anchorId!==undefined&&!identity(input.anchorId,512)))throw new Error("Invalid library page and band anchor");
   if(method==="query-preview"&&input.draft!==undefined)filter(input.draft);
   if(method==="query-window"){
     const query=input.query as LibraryQuery|undefined,opts=input.options;
@@ -70,13 +80,20 @@ function queryRequest(input:Record<string,unknown>,method:string):void {
       throw new Error("Invalid library query window");
     return;
   }
-  if(method==="query-facets"&&(typeof input.field!=="string"||!["status","mapper","grade","player","source","collection","review","astate","result","playedon"].includes(input.field)))throw new Error("Invalid library facet");
+  if(method==="query-facets"&&(typeof input.field!=="string"||!["status","mapper","grade","player","source","collection","review","astate","result","playedon","submission"].includes(input.field)))throw new Error("Invalid library facet");
   if(input.options===undefined){if(method==="query-snapshot-neighbors")throw new Error("Invalid library snapshot options");return;}
   const opts=input.options;
   if(!object(opts))throw new Error("Invalid library query options");
-  const keys=method==="query-facets"?["search","limit","after"]:method==="query-bands"?["limit","cursor"]:
+  if(method==="query-most-replayed-maps"){
+    if(!allowed(opts,["limit"])||opts.limit!==undefined&&(!Number.isInteger(opts.limit)||Number(opts.limit)<1||Number(opts.limit)>16))
+      throw new Error("Invalid library most-replayed maps options");
+    return;
+  }
+  const keys=method==="query-facets"?["search","limit","after","order"]:method==="query-bands"?["limit","cursor"]:
     method==="query-collections"?["limit","after","parentId"]:method==="query-memberships"?["limit","after"]:["position","before","after"];
   if(!allowed(opts,keys))throw new Error("Invalid library query options");
+  if(opts.order!==undefined&&(opts.order!=="value"&&opts.order!=="count"||opts.order==="count"&&(input.field!=="player"||opts.after!==undefined)))
+    throw new Error("Invalid library facet options");
   if(method==="query-snapshot-neighbors"){
     if(!Number.isSafeInteger(opts.position)||Number(opts.position)<0||[opts.before,opts.after].some(v=>v!==undefined&&(!Number.isInteger(v)||Number(v)<0||Number(v)>63)))
       throw new Error("Invalid library snapshot range");

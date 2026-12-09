@@ -1,3 +1,5 @@
+import { REWIND_TABULAR_FAMILY } from "./tokens";
+
 /** Weights the analyzer and the exported clip's stats column draw with. Loaded before first render. */
 export const REWIND_REQUIRED_FACES = [
   { family: "Geist", weight: "300" },
@@ -7,6 +9,8 @@ export const REWIND_REQUIRED_FACES = [
   { family: "Geist Mono", weight: "400" },
   { family: "Geist Mono", weight: "500" },
   { family: "Geist Mono", weight: "600" },
+  { family: REWIND_TABULAR_FAMILY, weight: "300" },
+  { family: REWIND_TABULAR_FAMILY, weight: "600" },
 ] as const;
 
 /** CSS font shorthands for `FontFaceSet.load`/`check`. */

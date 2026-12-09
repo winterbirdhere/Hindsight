@@ -12,6 +12,12 @@ export function formatPercent(value: number | null, digits = 2): string {
 export function formatMetric(value: number | null, digits = 1): string {
   return finite(value) ? value.toFixed(digits) : "—";
 }
+export function formatMeanOffset(ms: number | null): { value: string; unit?: string; side: "early" | "late" | null } {
+  if (!finite(ms)) return { value: "—", side: null };
+  if (Math.abs(ms) < 0.05) return { value: "0.0", unit: "ms", side: null };
+  const side = ms > 0 ? "late" : "early";
+  return { value: formatSignedOffset(ms), unit: `ms ${side}`, side };
+}
 export function formatSignedMilliseconds(value: number | null): string {
   return finite(value) ? `${value > 0 ? "+" : ""}${value.toFixed(1)} ms` : "—";
 }

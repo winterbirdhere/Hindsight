@@ -2,7 +2,7 @@ import { stat } from "fs/promises";
 import { setImmediate } from "timers/promises";
 import type { LazerSource } from "./lazer-source";
 import { LibrarySourceScanError } from "../library-source-state";
-import { inspectReplayFile, freshContentIdentityMetadata, withoutFreshContentIdentity } from "./replay-file";
+import { inspectReplayFile, freshContentIdentityMetadata, cachedReplayMetadata, fatalReplayInspectionError } from "./replay-file";
 import { sameSourceStamp, sourceStamp } from "./source-file";
 import type { FileSourceObservation, ReplayFolderScanOptions } from "./replays-folder-source";
 
@@ -53,20 +53,21 @@ export async function* scanLazerSource(source: Pick<LazerSource, "page">, direct
           if (cachedHeader?.beatmapMD5 && info.isFile() && sameSourceStamp(cached.metadata.stamp, sourceStamp(info))) {
             if (nativeScore.beatmap.md5 && cachedHeader.beatmapMD5 !== nativeScore.beatmap.md5)
               throw new Error("Native replay header disagrees with its source beatmap");
-            yield { ...cached, metadata: { ...withoutFreshContentIdentity(cached.metadata), ...metadata } };
+            const replayMetadata = await cachedReplayMetadata(locator, cached.sha256, sourceStamp(info), cached.metadata, signal, options.decodeSubmission);
+            yield { ...cached, metadata: { ...replayMetadata, ...metadata } };
             continue;
           }
         }
         yield { ...base, sha256: null, available: false, metadata: { ...metadata, fileState: "indexing" } };
         await checkpoint();
-        const replay = await inspectReplayFile(locator, signal, checkpoint);
+        const replay = await inspectReplayFile(locator, signal, checkpoint, undefined, options.decodeSubmission);
         if (replay.sha256 !== resource.sha256) throw new Error("Native replay blob digest disagrees with its source record");
         if (nativeScore.beatmap.md5 && replay.header.beatmapMD5 !== nativeScore.beatmap.md5)
           throw new Error("Native replay header disagrees with its source beatmap");
         yield { ...base, sha256: replay.sha256, available: true,
           metadata: { ...metadata, header: replay.header, stamp: replay.stamp, ...freshContentIdentityMetadata(replay), fileState: "readable", validation: "header-only" } };
       } catch (error) {
-        if (signal?.aborted) throw error;
+        if (signal?.aborted || fatalReplayInspectionError(error)) throw error;
         yield { ...base, sha256: null, available: false, metadata: { ...metadata,
           fileState: (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "error",
           reason: typeof (error as Error).message === "string" ? (error as Error).message : "Native replay read failed" } };

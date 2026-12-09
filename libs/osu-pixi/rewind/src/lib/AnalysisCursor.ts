@@ -113,5 +113,8 @@ export class AnalysisCursor {
       this.analysisPoints[i].alpha = (interesting ? 1 : 0.6) * baseAlpha;
       this.analysisPoints[i].position.set(offset.x, offset.y);
     }
+    for (let i = numberOfFrames; i < this.analysisPoints.length; i++) {
+      this.analysisPoints[i].alpha = 0;
+    }
   }
 }

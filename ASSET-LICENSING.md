@@ -1,12 +1,14 @@
 # Licensing and credits
 
-Hindsight is based on Rewind by abstrakt. The original application code carries the MIT license and **Copyright (c) 2021 abstrakt**. Artwork, fonts, dependencies and native components retain their own licenses. [Application license](LICENSE.md) · [Third-party notices](THIRD-PARTY-LICENSES/NOTICE-INDEX.md)
+Hindsight is based on [Rewind](https://github.com/abstrakt8/rewind) by abstrakt. The original application code carries the MIT license and **Copyright (c) 2021 abstrakt**. Artwork, fonts, dependencies and native components retain their own licenses. [Application license](LICENSE.md) · [Third-party notices](THIRD-PARTY-LICENSES/NOTICE-INDEX.md)
 
 ## Artwork in the source
 
 The source includes 19 osu!lazer mod icons and two osu! Legacy slider-miss markers from ppy. These assets use Creative Commons Attribution–NonCommercial 4.0 International. The mod controls tint, resize and layer the icons. Keep ppy’s credit, the license and the description of those adaptations when sharing them. [Artwork credits, exact sources and local changes](THIRD-PARTY-LICENSES/OSU-ASSET-ATTRIBUTION.md) · [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)
 
 Garin created the YUGEN skin used in the free Windows preview. That preview uses the adaptation by abstrakt and includes the credited osu! Legacy spinner sound. The source archive omits both viewer skin directories. The skin versions used in the preview and their credits are listed in the [artwork and audio notices](THIRD-PARTY-LICENSES/OSU-ASSET-ATTRIBUTION.md).
+
+The LZ rules badge is original Hindsight artwork. Its two letter shapes are included in docs/design/library-rules-badge/lz-symbol.svg.
 
 ## Fonts and native dependencies
 

@@ -12,6 +12,7 @@ import {
 } from "@osujs/core";
 
 export { FIRST_LAZER_REPLAY_VERSION };
+export { legacyModsFromLazerMods } from "./replay-mod-acronyms";
 
 export type OsuReplay = {
   md5hash: string;
@@ -42,6 +43,8 @@ export type OsuReplay = {
     count300: number;
     count100: number;
     count50: number;
+    countGeki?: number;
+    countKatu?: number;
     countMiss: number;
     maxCombo: number;
     score: number;
@@ -109,32 +112,6 @@ export function isLazerReplay(replay: ReplaySourceIdentity): boolean {
 /** Confirmed Lazer exports retain logical actions, not physical mouse identity. */
 export function replayButtonEncoding(replay: ReplaySourceIdentity) {
   return isLazerReplay(replay) ? "lazer-logical" : "stable-physical";
-}
-
-const NATIVE_LEGACY_MODS: Readonly<Record<string, readonly OsuClassicMod[]>> = {
-  TD: ["TOUCH_DEVICE"],
-  NF: ["NO_FAIL"],
-  EZ: ["EASY"],
-  HD: ["HIDDEN"],
-  HR: ["HARD_ROCK"],
-  SD: ["SUDDEN_DEATH"],
-  PF: ["SUDDEN_DEATH", "PERFECT"],
-  DT: ["DOUBLE_TIME"],
-  NC: ["DOUBLE_TIME", "NIGHT_CORE"],
-  HT: ["HALF_TIME"],
-  DC: ["HALF_TIME"],
-  FL: ["FLASH_LIGHT"],
-  AT: ["AUTO_PLAY"],
-  AP: ["AUTO_PILOT"],
-  RX: ["RELAX"],
-  SO: ["SPUN_OUT"],
-  V2: ["SCORE_V2"],
-  SV2: ["SCORE_V2"],
-};
-
-/** The native list replaces the legacy mask; unsupported acronyms stay in lazerMods. */
-export function legacyModsFromLazerMods(lazerMods: readonly LazerMod[]): OsuClassicMod[] {
-  return Array.from(new Set(lazerMods.flatMap((mod) => NATIVE_LEGACY_MODS[mod.acronym.toUpperCase()] ?? [])));
 }
 
 export function replayClockRate(replay: Pick<OsuReplay, "mods" | "lazerMods">): number {

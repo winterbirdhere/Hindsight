@@ -1,17 +1,19 @@
 import { libraryQueryLegacyCte,libraryQueryContentIdentityCte, LIBRARY_QUERY_PROJECTION_COLUMNS, libraryQueryAnalysisSql,
   libraryQueryAnalysisCurrentSql, libraryQueryAnalysisFallbackMissingSql, libraryQueryAnalysisPendingSql } from "./library-query-projection";
-import { registerLibraryPlayerFold, LIBRARY_FILTER_EVIDENCE_REVISION, LIBRARY_FC_EVIDENCE, libraryCompleteBreakEvidenceSql, libraryCurrentFullComboSql, libraryV2PositiveFullComboSql, libraryRecordedPerfectComboSql, libraryRecordedPlayerSql } from "./library-query-projection";
+import { registerLibraryPlayerFold, prepareLibraryComboCache, libraryComboCacheStamp, LIBRARY_FILTER_EVIDENCE_REVISION, libraryCompleteBreakEvidenceSql, libraryCurrentComboSql, libraryRecordedPerfectComboSql, libraryRecordedPlayerSql } from "./library-query-projection";
+import { COMBO, libraryComboPresentation } from "./library-combo-evidence";
 import { libraryKnownNonstandardSql, libraryRecordingClientSql, libraryRecordedCompletionSql } from "./library-recorded-evidence";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { libraryQueryReadiness, LibraryQueryReadiness, libraryLiveSourceExistsSql } from "./library-query-readiness";
 import {
   LIBRARY_SORTS, validateLibraryFilter, validateLibraryQuery,
-  LibraryQuery, LibraryFilter, LibraryFacetField, LibraryQueryItem, LibrarySort,
-  LibraryQueryPage, LibraryQueryPreview, LibraryFacetPage, LibraryCollectionCount,
-  LibraryQueryBandPage, LibraryQueryReveal, LibraryQueryWindow, LibraryQueryDetail, LibraryCollectionPage, LibraryMembershipPage,
+  LibraryQuery, LibraryFilter, LibraryFacetField, LibraryQueryItem, LibrarySort, LibraryComboIdentity, LibraryComboScore,
+  LibraryQueryPage, LibraryQueryPreview, LibraryNavigationCounts, LibraryFacetPage, LibraryCollectionCount,
+  LibraryQueryBandPage, LibraryQueryPageWithBands, LibraryQueryReveal, LibraryQueryWindow, LibraryQueryDetail, LibraryCollectionPage, LibraryMembershipPage,
   LIBRARY_QUERY_MAX_RESPONSE_BYTES,
 } from "../../../../shared/library-query";
+import type { LibraryFacetOrder, LibraryMostReplayedMapPage } from "../../../../shared/library-welcome";
 
 type Row = Record<string, unknown>;
 type Context = { input: LibraryQuery; sort: LibrarySort; direction: "asc" | "desc"; limit: number; asOf: number; signature: string; revision: string; accelerated:boolean;readiness:LibraryQueryReadiness;myNames?:readonly string[];cursor?: Cursor };
@@ -48,11 +50,13 @@ function collectionPredicate(ids: string[],accelerated=false): Predicate {
 }
 const sourceBits:Record<string,number>={stable:1,replays:2,lazer:4,imported:8};
 const resultSql={
-  fc:`positive_fc IN (${LIBRARY_FC_EVIDENCE.recordedPass},${LIBRARY_FC_EVIDENCE.analysis})`,
-  passed:`(recorded_completion='passed' OR positive_fc=${LIBRARY_FC_EVIDENCE.analysis})`,
+  fc:"positive_fc>0",
+  pfc:`(perfect_combo=1 AND positive_fc=${COMBO.scoreMax})`,
+  passed:"(recorded_completion='passed' OR positive_fc>0)",
   failed:"recorded_completion='failed'",
-  unknown:`(CASE WHEN recorded_completion IS NULL THEN positive_fc IS NOT ${LIBRARY_FC_EVIDENCE.analysis} ELSE 0 END)`,
+  unknown:"(CASE WHEN recorded_completion IS NULL THEN coalesce(positive_fc,0)<=0 ELSE 0 END)",
 };
+const missingFcEvidence=`recorded_completion='passed' AND break_evidence=0 AND (miss=0 OR miss IS NULL) AND full_combo=${COMBO.unanalysed}`;
 function predicate(filter: LibraryFilter, asOf: number,accelerated=false,liveSource=false,myNames:readonly string[]=[]): Predicate {
   if("values" in filter) {
     if(filter.field==="player"){
@@ -62,6 +66,9 @@ function predicate(filter: LibraryFilter, asOf: number,accelerated=false,liveSou
     if(!filter.values.length)return{sql:"0",params:[]};
     if(filter.field==="result")return{sql:resultSql[filter.values[0] as keyof typeof resultSql],params:[]};
     if(filter.field==="playedon")return{sql:`recording_client IN (${filter.values.map(()=>"?").join(",")})`,params:filter.values};
+    if(filter.field==="submission")return filter.values[0]==="unknown"?
+      {sql:"id NOT IN (SELECT replay_id FROM query_score_submission)",params:[]}:
+      {sql:"id IN (SELECT replay_id FROM query_score_submission WHERE state=?)",params:filter.values};
     if(filter.field==="collection")return collectionPredicate(filter.values,accelerated);
     const values=filter.values;
     if(filter.field==="source"&&liveSource)return{sql:libraryLiveSourceExistsSql("q.id",`live_source.kind IN (${values.map(()=>"?").join(",")})`),params:values};
@@ -76,19 +83,26 @@ function predicate(filter: LibraryFilter, asOf: number,accelerated=false,liveSou
       const excluded=predicate({field:"mods",mode:"excludes",match:null,mods:filter.excludedMods},asOf,accelerated,liveSource,myNames);
       return{sql:`(${required.sql}) AND (${excluded.sql})`,params:[...required.params,...excluded.params]};
     }
-    const membership=filter.mode!=="exactly",excludes=filter.mode==="excludes";
-    if(accelerated){
-      const params:SQLInputValue[]=[];
-      const tests=filter.mods.map(mod=>{
-        const aliases=membership&&mod==="DT"?["DT","NC"]:membership&&mod==="SD"?["SD","PF"]:[mod];
-        return`(${aliases.map(alias=>{params.push(`|${Buffer.from(alias).toString("hex").toUpperCase()}|`);return"instr(mod_tokens,?)>0";}).join(" OR ")})`;
-      });
-      return{sql:`mods IS NOT NULL AND ${filter.mode==="exactly"?`json_array_length(mods)=${filter.mods.length} AND `:""}${excludes?"NOT ":""}(${tests.join(excludes||filter.match==="any"?" OR ":" AND ")||"1"})`,params};
-    }
-    const has=(mod: string) => membership&&mod==="DT" ? "value IN ('DT','NC')" : membership&&mod==="SD" ? "value IN ('SD','PF')" : "value=?";
-    const params=filter.mods.filter(mod=>!(membership&&["DT","SD"].includes(mod)));
-    const tests=filter.mods.map(mod=>`EXISTS(SELECT 1 FROM json_each(q.mods) WHERE ${has(mod)})`);
-    return {sql:`mods IS NOT NULL AND ${filter.mode==="exactly"?`json_array_length(mods)=${filter.mods.length} AND `:""}${excludes?"NOT ":""}(${tests.join(excludes||filter.match==="any"?" OR ":" AND ")||"1"})`,params};
+    const exact = filter.mode === "exactly", excludes = filter.mode === "excludes";
+    const params: SQLInputValue[] = [];
+    const has = (mod: string) => {
+      if (accelerated) {
+        params.push(`|${Buffer.from(mod).toString("hex").toUpperCase()}|`);
+        return "instr(mod_tokens,?)>0";
+      }
+      params.push(mod);
+      return "EXISTS(SELECT 1 FROM json_each(q.mods) WHERE value=?)";
+    };
+    // Native NC can carry its implied DT token. Count that pair as one displayed mod.
+    const impliedDT = exact && filter.mods.includes("NC") ? ` - (${has("DT")})` : "";
+    const count = exact ? `json_array_length(mods)${impliedDT}=${filter.mods.length} AND ` : "";
+    const tests = filter.mods.map(mod => {
+      if (mod === "DT") return `(${has("DT")} AND NOT (${has("NC")}))`;
+      if (mod === "SD" && !exact) return `(${has("SD")} OR ${has("PF")})`;
+      return has(mod);
+    });
+    const joined = tests.join(excludes || filter.match === "any" ? " OR " : " AND ") || "1";
+    return { sql: `mods IS NOT NULL AND ${count}${excludes ? "NOT " : ""}(${joined})`, params };
   }
   if(filter.field==="played") {
     let from:number,to:number;
@@ -200,7 +214,10 @@ export class LibraryQueryReader {
   private readonly filterEvidence:boolean;
   private readonly filterEvidenceState:boolean;
   private readonly favouriteFilterCover:boolean;
+  private readonly indexedPpBands:boolean;
   private readonly indexedV2Payloads:boolean;
+  private readonly indexedV2Targets:boolean;
+  private recordedEvidenceProbe?:{stamp:string;stale:boolean};
   constructor(private readonly db:Pick<DatabaseSync,"prepare">,private readonly sessionId:string,private readonly now:()=>number=Date.now,
     private readonly options:{revision?:()=>string}={}) {
       registerLibraryPlayerFold(db);
@@ -215,39 +232,64 @@ export class LibraryQueryReader {
       this.filterEvidence=projectionColumns.has("filter_evidence_revision");
       this.filterEvidenceState=!!db.prepare("SELECT 1 FROM sqlite_master WHERE name='query_filter_evidence_state'").get();
       this.favouriteFilterCover=!!db.prepare("SELECT 1 FROM sqlite_master WHERE name='query_projection_favourite_filter_cover'").get();
+      this.indexedPpBands=this.scoped&&this.accelerated&&db.prepare(`SELECT count(*) AS n FROM sqlite_master WHERE type='index'
+        AND name IN ('query_projection_result_filter_cover','query_sort_pp_asc','query_sort_pp_desc')`).get()?.n===3;
       this.indexedV2Payloads=!!db.prepare("SELECT 1 FROM sqlite_master WHERE name='query_v2_fc_payloads'").get();
+      this.indexedV2Targets=!!db.prepare("SELECT 1 FROM sqlite_master WHERE name='query_v2_fc_targets'").get();
     }
   private evidenceCold():boolean {
     return this.filterEvidence&&(!!this.db.prepare(`SELECT 1 FROM query_projection WHERE filter_evidence_revision IS NOT '${LIBRARY_FILTER_EVIDENCE_REVISION}' LIMIT 1`).get()||
       this.filterEvidenceState&&this.db.prepare("SELECT complete FROM query_filter_evidence_state WHERE id=1").get()?.complete===0);
   }
-  private cte(ctx?:Context,analysisFacet=false):string{
+  private cte(ctx?:Context,purpose?:"analysis-facet"|"fc-filter"):string{
     const legacy=this.contentOwners?libraryQueryContentIdentityCte:libraryQueryLegacyCte;
     if(!this.filterEvidence)return legacy;
     const evidenceCold=this.evidenceCold();
     if(!this.scoped)return evidenceCold?legacy:
       "WITH projected AS (SELECT *,full_combo AS positive_fc,rowid AS query_rowid FROM query_projection WHERE standard_excluded=0)";
-    const fresh=`p.filter_evidence_revision='${LIBRARY_FILTER_EVIDENCE_REVISION}'`,namesFresh=`p.filter_evidence_revision IN ('recorded-filter-evidence-v2','${LIBRARY_FILTER_EVIDENCE_REVISION}')`,
-      recordedFresh=`p.filter_evidence_revision IN ('recorded-filter-evidence-v1','recorded-filter-evidence-v2','${LIBRARY_FILTER_EVIDENCE_REVISION}')`,metadata="(SELECT metadata FROM replays WHERE id=p.id)",
+    // v2 already stores the current recorded columns and player names. For a library-wide
+    // FC scan, checking their versions once lets SQLite seek both visibility keys. Smaller
+    // selections keep the per-row fallback. FC itself still needs v3 or qualified evidence.
+    let cached=false,recordedCold=evidenceCold;
+    if(evidenceCold){
+      // data_version fences other connections; total_changes also sees writes
+      // inside this connection before any external reader could observe them.
+      const stamp=libraryComboCacheStamp(this.db);
+      cached=prepareLibraryComboCache(this.db,stamp);
+      const resultPopulation=purpose==="fc-filter"||ctx?.input.filters?.some(filter=>filter.field==="result");
+      if(resultPopulation && ctx?.readiness==="settled"){
+        if(this.recordedEvidenceProbe?.stamp!==stamp){
+          const stale=!!this.db.prepare(`SELECT 1 FROM query_projection WHERE filter_evidence_revision IS NULL
+            OR filter_evidence_revision NOT IN ('recorded-filter-evidence-v2','result-filter-evidence-v3','${LIBRARY_FILTER_EVIDENCE_REVISION}') LIMIT 1`).get();
+          this.recordedEvidenceProbe={stamp,stale};
+        }
+        recordedCold=this.recordedEvidenceProbe.stale;
+      }
+    }
+    const fullEvidence=libraryCurrentComboSql("p.id","p.map_identity",this.contentOwners,false,false,false,cached);
+    const fresh=`p.filter_evidence_revision='${LIBRARY_FILTER_EVIDENCE_REVISION}'`,namesFresh=`p.filter_evidence_revision IN ('recorded-filter-evidence-v2','result-filter-evidence-v3','${LIBRARY_FILTER_EVIDENCE_REVISION}')`,
+      recordedFresh=`p.filter_evidence_revision IN ('recorded-filter-evidence-v1','recorded-filter-evidence-v2','result-filter-evidence-v3','${LIBRARY_FILTER_EVIDENCE_REVISION}')`,metadata="(SELECT metadata FROM replays WHERE id=p.id)",
       cold=(slot:string)=>`(SELECT r.payload FROM metric_targets t JOIN metric_results r ON r.replay_id=t.replay_id AND r.slot=t.slot AND r.stage=t.stage AND r.input_key=t.input_key AND r.producer_version=t.producer_version WHERE t.replay_id=${this.contentOwners&&!slot.startsWith("source-")?"coalesce((SELECT owner_id FROM content_identity_metric_owners WHERE replay_id=p.id),p.id)":"p.id"} AND t.slot='${slot}')`;
-    const player=evidenceCold?`CASE WHEN ${namesFresh} THEN p.player ELSE ${libraryRecordedPlayerSql(metadata)} END`:"p.player";
-    const live=ctx?.readiness==="live-source",visible=`(${live?libraryLiveSourceExistsSql("p.id"):"p.visible=1"}) AND ${evidenceCold?`CASE WHEN ${recordedFresh} THEN p.standard_excluded=0 ELSE NOT ${libraryKnownNonstandardSql("p.id",metadata)} END`:"p.standard_excluded=0"}`;
+    const player=recordedCold?`CASE WHEN ${namesFresh} THEN p.player ELSE ${libraryRecordedPlayerSql(metadata)} END`:"p.player";
+    const live=ctx?.readiness==="live-source",visible=`(${live?libraryLiveSourceExistsSql("p.id"):"p.visible=1"}) AND ${recordedCold?`CASE WHEN ${recordedFresh} THEN p.standard_excluded=0 ELSE NOT ${libraryKnownNonstandardSql("p.id",metadata)} END`:"p.standard_excluded=0"}`;
     const algorithm=libraryQueryAnalysisCurrentSql("p"),status=libraryQueryAnalysisSql("p.id",false);
     // Whole-population analysis predicates must not repeatedly expand correlated
     // fallback expressions. Ordinary pages retain limited, lazy scalar reads.
     // Durable algorithm work and the indexed NULL queue keep the settled probe
     // cheap. Readers never repair the fallback or admit analysis themselves.
+    const analysisFacet=purpose==="analysis-facet";
     const aggregate=this.analysisFallback&&(analysisFacet||ctx?.input.filters?.some(filter=>filter.field==="astate"))&&
       !!this.db.prepare(`SELECT 1 WHERE ${libraryQueryAnalysisPendingSql()}`).get();
     const fallbackState=aggregate?"coalesce(f.state,'none')":status.state,fallbackError=aggregate?"f.error":status.error;
     const analysis=this.analysisFallback?`coalesce(CASE WHEN ${algorithm} THEN p.analysis_without_c END,${fallbackState})`:"p.analysis";
     const selected=LIBRARY_QUERY_PROJECTION_COLUMNS.split(",").map(value=>value.trim()).map(column=>{
-      if(!evidenceCold&&["recording_client","recorded_completion","player_folded","full_combo","perfect_combo","break_evidence"].includes(column))return`p.${column}`;
+      if(!recordedCold&&["recording_client","recorded_completion","player_folded","perfect_combo","break_evidence"].includes(column))return`p.${column}`;
+      if(!evidenceCold&&column==="full_combo")return"p.full_combo";
       if(column==="recording_client")return`CASE WHEN ${recordedFresh} THEN p.recording_client ELSE ${libraryRecordingClientSql("p.id",metadata)} END AS recording_client`;
       if(column==="recorded_completion")return`CASE WHEN ${recordedFresh} THEN p.recorded_completion ELSE ${libraryRecordedCompletionSql(cold("source-score"),cold("numerical"))} END AS recorded_completion`;
       if(column==="player")return`${player} AS player`;
       if(column==="player_folded")return`CASE WHEN ${namesFresh} THEN p.player_folded ELSE library_player_fold(${player}) END AS player_folded`;
-      if(column==="full_combo")return`CASE WHEN ${fresh} THEN p.full_combo ELSE ${libraryCurrentFullComboSql("p.id","p.map_identity",this.contentOwners)} END AS full_combo`;
+      if(column==="full_combo")return`CASE WHEN ${fresh} THEN p.full_combo ELSE ${fullEvidence} END AS full_combo`;
       if(column==="perfect_combo")return`CASE WHEN ${recordedFresh} THEN p.perfect_combo ELSE ${libraryRecordedPerfectComboSql(cold("source-score"),cold("calculated-map"))} END AS perfect_combo`;
       if(column==="break_evidence")return`CASE WHEN ${recordedFresh} THEN p.break_evidence WHEN ${libraryCompleteBreakEvidenceSql(cold("numerical"))} THEN 1 ELSE 0 END AS break_evidence`;
       if(live&&column==="source_kinds")return`(SELECT json_group_array(kind) FROM (SELECT DISTINCT live_source.kind FROM locations live_location JOIN sources live_source ON live_source.id=live_location.source_id WHERE live_location.replay_id=p.id AND live_source.enabled=1 AND live_source.configured=1 ORDER BY live_source.kind)) AS source_kinds`;
@@ -280,9 +322,14 @@ export class LibraryQueryReader {
         min(CASE WHEN state='failed' THEN error END) AS error FROM cold_facts GROUP BY id
     ),`:"";
     const sourceMask=live?Object.entries(sourceBits).map(([kind,bit])=>`${bit}*${libraryLiveSourceExistsSql("p.id",`live_source.kind='${kind}'`)}`).join("+"):"p.source_mask";
-    const search=evidenceCold?`CASE WHEN ${namesFresh} THEN p.search_text ELSE lower(coalesce(p.title,'')||' '||coalesce(p.artist,'')||' '||coalesce(p.difficulty,'')||' '||coalesce(p.mapper,'')||' '||coalesce(${player},'')) END`:"p.search_text";
-    const positiveFc=evidenceCold?`CASE WHEN ${fresh} THEN p.full_combo WHEN p.filter_evidence_revision='recorded-filter-evidence-v2'
-      THEN ${libraryV2PositiveFullComboSql("p",this.contentOwners,this.indexedV2Payloads)} ELSE ${libraryCurrentFullComboSql("p.id","p.map_identity",this.contentOwners)} END`:"p.full_combo";
+    const search=recordedCold?`CASE WHEN ${namesFresh} THEN p.search_text ELSE lower(coalesce(p.title,'')||' '||coalesce(p.artist,'')||' '||coalesce(p.difficulty,'')||' '||coalesce(p.mapper,'')||' '||coalesce(${player},'')) END`:"p.search_text";
+    // Older revisions already contain exact score/max equality and break availability.
+    // A scoped, target-bound read is needed only for rows capable of a positive tier.
+    const candidate=`p.miss=0 AND (p.perfect_combo=1 OR (p.recorded_completion='passed' AND (p.perfect_combo IS NULL OR p.break_evidence=1))
+      OR (p.recorded_completion IS NULL AND p.break_evidence=1 AND p.completion='passed'))`;
+    const positiveFc=evidenceCold?`CASE WHEN ${fresh} THEN p.full_combo WHEN ${recordedFresh} THEN
+      CASE WHEN ${candidate} THEN ${libraryCurrentComboSql("p.id","p.map_identity",this.contentOwners,this.indexedV2Payloads,this.indexedV2Targets,true,cached)} END
+      ELSE ${fullEvidence} END`:"p.full_combo";
     return`WITH ${fallback}projected AS (SELECT ${selected.join(",")},${positiveFc} AS positive_fc,${search} AS search_text,${sourceMask} AS source_mask,p.mod_tokens,p.rowid AS query_rowid
       FROM query_projection p${aggregate?" LEFT JOIN cold_status f ON f.id=p.id":""} WHERE ${visible})`;
   }
@@ -292,9 +339,18 @@ export class LibraryQueryReader {
     const names=[...new Set(this.playerNames().map(name=>name.toLowerCase()))].sort();
     return `${this.epoch}:${this.options.revision?.()??`${this.db.prepare("PRAGMA data_version").get()?.data_version}:${this.db.prepare("SELECT total_changes() AS changes").get()?.changes}`}:${hash(names)}`;
   }
+  private requireSubmissionIndex(readiness:LibraryQueryReadiness):void {
+    // Older read-only snapshots have no index. A partially completed backfill
+    // cannot distinguish missing evidence from records it has yet to visit.
+    if(!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='query_score_submission_progress'").get()||
+      this.db.prepare("SELECT complete FROM query_score_submission_progress WHERE id=1").get()?.complete!==1)throw new LibraryQueryUpdatingError();
+    if(readiness==="live-source"&&(this.db.prepare("SELECT 1 FROM query_projection_scopes WHERE kind='source-visibility' LIMIT 1").get()||
+      this.db.prepare("SELECT 1 FROM query_projection_dirty WHERE (flags & 8)<>0 LIMIT 1").get()))throw new LibraryQueryUpdatingError();
+  }
   private context(input:LibraryQuery,purpose?:string):Context {
     const revision=this.revision(),readiness=libraryQueryReadiness(this.db);
     if(readiness==="updating")throw new LibraryQueryUpdatingError();
+    if(input.filters?.some(filter=>filter.field==="submission"))this.requireSubmissionIndex(readiness);
     if(revision!==this.revision())throw new LibraryQueryInvalidatedError();
     return{...context(input,this.now(),revision,purpose,this.accelerated&&(this.scoped||!this.evidenceCold()),readiness),myNames:this.playerNames()};
   }
@@ -323,9 +379,9 @@ export class LibraryQueryReader {
     if(result&&"values" in result&&result.values[0]!=="unknown"){
       const resultBase=where(ctx,(ctx.input.filters??[]).filter(f=>f.field!=="result"));
       const membership=resultSql[result.values[0] as keyof typeof resultSql];
-      const row=this.db.prepare(`${this.cte(ctx)} SELECT coalesce(sum(${resultSql.unknown}),0) AS unknown_outcome,
+      const row=this.db.prepare(`${this.cte(ctx,result.values[0]==="fc"?"fc-filter":undefined)} SELECT coalesce(sum(${resultSql.unknown}),0) AS unknown_outcome,
         ${analysis.length?"":`count(*) FILTER(WHERE ${membership}) AS total,`}
-        coalesce(sum(recorded_completion='passed' AND break_evidence=0),0) AS missing_break FROM projected q WHERE ${resultBase.sql} AND (${extra.sql})`).get(...resultBase.params,...extra.params);
+        ${result.values[0]==="fc"?`count(*) FILTER(WHERE ${missingFcEvidence})`:"0"} AS missing_break FROM projected q WHERE ${resultBase.sql} AND (${extra.sql})`).get(...resultBase.params,...extra.params);
       resultExcluded={unknownOutcome:Number(row?.unknown_outcome??0),missingBreakEvidence:result.values[0]==="fc"?Number(row?.missing_break??0):0};
       if(!analysis.length)return{total:Number(row?.total??0),analysisExcluded:0,resultExcluded};
     }
@@ -340,7 +396,28 @@ export class LibraryQueryReader {
   page(input:LibraryQuery={}):LibraryQueryPage {
     const ctx=this.context(input);return this.pageContext(ctx);
   }
-  private pageContext(ctx:Context,extra:Predicate={sql:"1",params:[]}):LibraryQueryPage {
+  navigationCounts():LibraryNavigationCounts {
+    this.db.prepare("SAVEPOINT library_navigation_counts").run();
+    try {
+      const ctx=this.context({});
+      const recent=where({...ctx,input:{scope:{kind:"recent"}}});
+      const favourites=where({...ctx,input:{scope:{kind:"favourites"}}});
+      const sources=Object.keys(sourceBits).map(kind=>({
+        kind,filter:predicate({field:"source",values:[kind]},ctx.asOf,ctx.accelerated,ctx.readiness==="live-source"),
+      }));
+      const sourceColumns=sources.map(({kind,filter})=>`count(*) FILTER(WHERE ${filter.sql}) AS ${kind}`);
+      const totals=this.db.prepare(`${this.cte(ctx)} SELECT count(*) AS all_count,
+        count(*) FILTER(WHERE ${recent.sql}) AS recent,count(*) FILTER(WHERE ${favourites.sql}) AS favourites,
+        ${sourceColumns.join(",")} FROM projected q`).get(...recent.params,...favourites.params,...sources.flatMap(s=>s.filter.params));
+      if(!totals)throw new Error("Missing library navigation counts");
+      return this.finish(ctx,{
+        revision:ctx.revision,
+        scopeCounts:{all:Number(totals.all_count),recent:Number(totals.recent),favourites:Number(totals.favourites)},
+        sourceCounts:{stable:Number(totals.stable),replays:Number(totals.replays),lazer:Number(totals.lazer),imported:Number(totals.imported)},
+      });
+    } finally { this.db.prepare("RELEASE library_navigation_counts").run(); }
+  }
+  private pageContext(ctx:Context,extra:Predicate={sql:"1",params:[]},maxBytes?:number):LibraryQueryPage {
     // Share only IDs, sort keys and predicate flags across counts and page selection.
     // Full row evidence is hydrated only after picking the bounded page IDs.
     const filters=ctx.input.filters??[],analysis=filters.filter(f=>["ur","bias"].includes(f.field)),result=filters.find(f=>f.field==="result");
@@ -355,7 +432,7 @@ export class LibraryQueryReader {
     const flags=[`CASE WHEN (${r.sql}) AND (${analysisSql}) THEN 1 ELSE 0 END AS accepted`,
       analysis.length?`CASE WHEN (${r.sql}) AND (${analysis.map(f=>`${f.field} IS NULL`).join(" OR ")}) THEN 1 ELSE 0 END AS excluded`:"0 AS excluded",
       noted?`CASE WHEN (${analysisSql}) AND ${resultSql.unknown} THEN 1 ELSE 0 END AS unknown_outcome`:"0 AS unknown_outcome",
-      fc?`CASE WHEN (${analysisSql}) AND recorded_completion='passed' AND break_evidence=0 THEN 1 ELSE 0 END AS missing_break`:"0 AS missing_break"];
+      fc?`CASE WHEN (${analysisSql}) AND ${missingFcEvidence} THEN 1 ELSE 0 END AS missing_break`:"0 AS missing_break"];
     const params:SQLInputValue[]=[...r.params,...analysisParams,...(analysis.length?r.params:[]),...(noted?analysisParams:[]),...(fc?analysisParams:[]),...base.params,...extra.params];
     if(positiveOnly)params.push(...base.params,...extra.params);
     let seek="";
@@ -364,7 +441,7 @@ export class LibraryQueryReader {
       params.push(c.rank,c.rank,...(c.value===null?[c.id]:[c.value,c.value,c.id]));
     }
     // Both references must stay inline; materializing projected would copy all wide rows.
-    const cte=this.cte(ctx).replace("projected AS (","projected AS NOT MATERIALIZED (");
+    const cte=this.cte(ctx,positiveOnly&&extra.sql==="1"?"fc-filter":undefined).replace("projected AS (","projected AS NOT MATERIALIZED (");
     const selected=columns.split(",").map(v=>`q.${v.trim()}`).join(",");
     const indexedTitle=ctx.sort==="title"&&ctx.accelerated;
     // Keep the shared title membership/count scan free of text keys. The picker
@@ -378,10 +455,10 @@ export class LibraryQueryReader {
     // pass. Deduct these matches from the recorded-unknown count once for the notes.
     const matches=positiveOnly?`matched AS MATERIALIZED (
       SELECT id,${indexedTitle?"":sortKeys+","}recorded_completion,1 AS accepted FROM projected q
-      WHERE ${scopeSql} AND break_evidence=1 AND miss=0 AND ${r.sql}
+      WHERE ${scopeSql} AND ${r.sql}
     ), notes AS MATERIALIZED (
       SELECT count(*) FILTER(WHERE recorded_completion IS NULL) AS unknown,
-        count(*) FILTER(WHERE recorded_completion='passed' AND break_evidence=0) AS missing FROM projected q WHERE ${scopeSql}
+        count(*) FILTER(WHERE ${missingFcEvidence}) AS missing FROM projected q WHERE ${scopeSql}
     ), totals AS (SELECT count(*) AS query_total,0 AS query_excluded,
       (SELECT unknown FROM notes)-count(*) FILTER(WHERE recorded_completion IS NULL) AS query_unknown,
       (SELECT missing FROM notes) AS query_missing FROM matched)`:`matched AS MATERIALIZED (
@@ -402,6 +479,12 @@ export class LibraryQueryReader {
       ...(noted?{resultExcluded:{unknownOutcome:Number(counts?.query_unknown??0),missingBreakEvidence:Number(counts?.query_missing??0)}}:{})};
     while(items.length>1&&Buffer.byteLength(JSON.stringify(response))>LIBRARY_QUERY_MAX_RESPONSE_BYTES-131072){items.pop();rows.pop();more=true;}
     if(more&&rows.length)response.next=encodeCursor(ctx,rows[rows.length-1]);
+    if(maxBytes!==undefined){
+      response.revision=ctx.revision;
+      while(items.length>1&&Buffer.byteLength(JSON.stringify(response))>maxBytes){
+        items.pop();rows.pop();response.next=encodeCursor(ctx,rows[rows.length-1]);
+      }
+    }
     return this.finish(ctx,response);
   }
   private item(row:Row,ctx:Context):LibraryQueryItem {
@@ -410,8 +493,10 @@ export class LibraryQueryReader {
     values.mapStars=numeric(row.map_stars);values.sliderBreaks=numeric(row.slider_breaks);
     return{id:String(row.id),title:string(row.title),artist:string(row.artist),difficulty:string(row.difficulty),mapper:string(row.mapper),player:string(row.player),mods:row.mods===null?null:jsonList(row.mods),grade:string(row.grade),status:string(row.status),completion:string(row.recorded_completion),
       recordingClient:row.recording_client==="stable"||row.recording_client==="lazer"?row.recording_client:"unknown",
-      fullCombo:row.full_combo===LIBRARY_FC_EVIDENCE.recordedPass?true:row.full_combo===LIBRARY_FC_EVIDENCE.broken?false:null,
-      ...(row.full_combo===LIBRARY_FC_EVIDENCE.analysis?{reconstructedFullCombo:true}:{}),perfectCombo:row.perfect_combo===null?null:row.perfect_combo===1,
+      ...libraryComboPresentation(row.full_combo),
+      fullCombo:row.recorded_completion==="passed"&&typeof row.full_combo==="number"
+        ? (row.full_combo>0?true:[COMBO.breaks,COMBO.misses,COMBO.conflict].some(code=>code===row.full_combo)?false:null) : null,
+      ...(row.full_combo===COMBO.analysisPass?{reconstructedFullCombo:true}:{}),perfectCombo:row.perfect_combo===null?null:row.perfect_combo===1,
       favourite:row.favourite===1,review:String(row.review),isNew:row.baseline===0&&row.added_session===this.sessionId,sourceKinds:jsonList(row.source_kinds),collectionIds:jsonList(row.collection_ids),collectionCount:Number(row.collection_count),
       analysis:row.analysis as LibraryQueryItem["analysis"],analysisError:string(row.analysis_error),available:row.available===1,values,
       band:{...band(ctx.sort,ctx.sort==="title"?string(row.title):values[ctx.sort],row.completion,ctx.asOf),key:String(row.band_key)}};
@@ -421,16 +506,27 @@ export class LibraryQueryReader {
     const ctx=this.context({...input,cursor:undefined,...(draft?{filters:[...(input.filters??[]).filter(f=>f.field!==draft.field),draft]}:{})}),counts=this.counts(ctx);
     return this.finish(ctx,{count:counts.total,analysisExcluded:counts.analysisExcluded,...(counts.resultExcluded?{resultExcluded:counts.resultExcluded}:{})});
   }
-  facets(input:LibraryQuery,field:LibraryFacetField,options:{search?:string;limit?:number;after?:string}={}):LibraryFacetPage {
-    if(!["status","mapper","grade","result","player","playedon","source","collection","review","astate"].includes(field)||options.search!==undefined&&(typeof options.search!=="string"||options.search.length>512)||options.after!==undefined&&(typeof options.after!=="string"||options.after.length>131072)||options.limit!==undefined&&(!Number.isInteger(options.limit)||options.limit<1||options.limit>100))throw new Error("Invalid library facets");
+  facets(input:LibraryQuery,field:LibraryFacetField,options:{search?:string;limit?:number;after?:string;order?:LibraryFacetOrder}={}):LibraryFacetPage {
+    if(options.order!==undefined&&(!["value","count"].includes(options.order)||options.order==="count"&&(field!=="player"||options.after!==undefined)))
+      throw new Error("Invalid library facet options");
+    const counted=options.order==="count";
+    if(!["status","mapper","grade","result","player","playedon","submission","source","collection","review","astate"].includes(field)||options.search!==undefined&&(typeof options.search!=="string"||options.search.length>512)||options.after!==undefined&&(typeof options.after!=="string"||options.after.length>131072)||options.limit!==undefined&&(!Number.isInteger(options.limit)||options.limit<1||options.limit>100))throw new Error("Invalid library facets");
     validateLibraryQuery(input);
     const ctx=this.context({...input,cursor:undefined,filters:(input.filters??[]).filter(f=>f.field!==field)}),base=where(ctx),limit=options.limit??100;
     if(field==="collection")return this.collectionFacets(ctx,options);
     const purpose=`facet:${field}:${hash([ctx.signature,options.search??""])}`,after=this.metadataAfter(ctx,options.after,purpose);
-    if(field==="result"||field==="playedon"){
-      const expressions=field==="result"?{all:"count(*)",passed:`coalesce(sum(${resultSql.passed}),0)`,fc:`coalesce(sum(${resultSql.fc}),0)`,failed:`coalesce(sum(${resultSql.failed}),0)`,unknown:`coalesce(sum(${resultSql.unknown}),0)`}:
+    if(field==="result"||field==="playedon"||field==="submission"){
+      if(field==="submission")this.requireSubmissionIndex(ctx.readiness);
+      const expressions=field==="submission"?{all:"count(*)",online:"count(*) FILTER(WHERE s.state='online')",offline:"count(*) FILTER(WHERE s.state='offline')",unknown:"count(*) FILTER(WHERE s.state IS NULL)"}:
+        field==="result"?{all:"count(*)",passed:`coalesce(sum(${resultSql.passed}),0)`,fc:`coalesce(sum(${resultSql.fc}),0)`,pfc:`coalesce(sum(${resultSql.pfc}),0)`,failed:`coalesce(sum(${resultSql.failed}),0)`,unknown:`coalesce(sum(${resultSql.unknown}),0)`}:
         {stable:"coalesce(sum(recording_client='stable'),0)",lazer:"coalesce(sum(recording_client='lazer'),0)",unknown:"coalesce(sum(recording_client='unknown'),0)"};
-      const row=this.db.prepare(`${this.cte(ctx)} SELECT ${Object.entries(expressions).map(([key,sql])=>`${sql} AS "${key}"`).join(",")} FROM projected q WHERE ${base.sql}`).get(...base.params);
+      const joined=field==="submission"?" LEFT JOIN query_score_submission s ON s.replay_id=q.id":"";
+      const coldResult=field==="result"&&this.evidenceCold();
+      const cte=this.cte(ctx,field==="result"?"fc-filter":undefined);
+      const population=coldResult?`${cte},outcomes AS MATERIALIZED (
+        SELECT recorded_completion,positive_fc,perfect_combo FROM projected q WHERE ${base.sql})`:cte;
+      const source=coldResult?"outcomes":`projected q${joined} WHERE ${base.sql}`;
+      const row=this.db.prepare(`${population} SELECT ${Object.entries(expressions).map(([key,sql])=>`${sql} AS "${key}"`).join(",")} FROM ${source}`).get(...base.params);
       const all=Object.keys(expressions),start=after?all.indexOf(after)+1:0,items=all.slice(start).filter(value=>value.toLowerCase().includes((options.search??"").toLowerCase())).map(value=>({value,count:Number(row?.[value]??0)})),more=items.length>limit;
       if(more)items.length=limit;
       return this.finish(ctx,{items,...(more?{next:this.metadataCursor(ctx,items[items.length-1].value,purpose)}:{})});
@@ -446,16 +542,30 @@ export class LibraryQueryReader {
     // Evaluate qualified status once per selected row, then fold counted raw
     // states. Display/search work operates on buckets without widening the
     // materialization or changing ordinary page/status projection.
-    const sql=field==="astate"?`${this.cte(ctx,true)},facet AS MATERIALIZED (SELECT analysis AS value FROM projected q WHERE ${base.sql}),
+    const sql=field==="astate"?`${this.cte(ctx,"analysis-facet")},facet AS MATERIALIZED (SELECT analysis AS value FROM projected q WHERE ${base.sql}),
       facet_buckets AS MATERIALIZED (SELECT value,count(*) AS n FROM facet GROUP BY value),
       facet_state AS (SELECT CASE WHEN value IN ('queued','analysing') AND coalesce((SELECT json_extract(value,'$.userPaused') FROM settings WHERE key='analysis'),0)=1 THEN 'paused' ELSE value END AS value,n FROM facet_buckets),
       facet_values AS (SELECT CASE WHEN value IN ('queued','analysing','paused') THEN 'active' ELSE value END AS value,n FROM facet_state)
       SELECT value,sum(n) AS count FROM facet_values WHERE value IS NOT NULL AND instr(lower(value),lower(?))>0 AND value>? GROUP BY value ORDER BY value LIMIT ?`:
-      `${this.cte(ctx)},facet AS (${expanded} WHERE ${base.sql}) SELECT value,count(*) AS count FROM facet WHERE value IS NOT NULL AND instr(lower(value),lower(?))>0 AND value>? GROUP BY value ORDER BY value LIMIT ?`;
+      `${this.cte(ctx)},facet AS (${expanded} WHERE ${base.sql}) SELECT value,count(*) AS count FROM facet WHERE value IS NOT NULL AND instr(lower(value),lower(?))>0 AND value>? GROUP BY value ORDER BY ${counted?"count DESC,value":"value"} LIMIT ?`;
     const rows=this.db.prepare(sql).all(...base.params,options.search??"",after,limit+1);
     let more=rows.length>limit;if(more)rows.pop();const items=rows.map(row=>({value:String(row.value),count:Number(row.count)}));
     while(items.length>1&&Buffer.byteLength(JSON.stringify(items))>LIBRARY_QUERY_MAX_RESPONSE_BYTES-131072){items.pop();more=true;}
-    return this.finish(ctx,{items,...(more?{next:this.metadataCursor(ctx,items[items.length-1].value,purpose)}:{})});
+    return this.finish(ctx,{items,...(more&&!counted?{next:this.metadataCursor(ctx,items[items.length-1].value,purpose)}:{})});
+  }
+  /** Welcome art: maps with the most shown replays, each represented by its latest play. */
+  mostReplayedMaps(options:{limit?:number}={}):LibraryMostReplayedMapPage {
+    const limit=options.limit??8;
+    if(!Number.isInteger(limit)||limit<1||limit>16)throw new Error("Invalid library most-replayed maps options");
+    const ctx=this.context({}),base=where(ctx);
+    const rows=this.db.prepare(`${this.cte(ctx)},ranked AS (SELECT id,map_identity,title,artist,difficulty,date,
+        count(*) OVER (PARTITION BY map_identity) AS replay_count,
+        row_number() OVER (PARTITION BY map_identity ORDER BY date DESC,id) AS position
+      FROM projected q WHERE map_identity IS NOT NULL AND ${base.sql})
+      SELECT id,map_identity,title,artist,difficulty,replay_count FROM ranked WHERE position=1
+      ORDER BY replay_count DESC,date DESC,id LIMIT ?`).all(...base.params,limit);
+    return this.finish(ctx,{items:rows.map(row=>({replayId:String(row.id),mapIdentity:String(row.map_identity),title:string(row.title),
+      artist:string(row.artist),difficulty:string(row.difficulty),replayCount:Number(row.replay_count)}))});
   }
   private collectionFacets(ctx:Context,options:{search?:string;limit?:number;after?:string}):LibraryFacetPage {
     const base=where(ctx),limit=options.limit??100,purpose=`facet:collection:${hash([ctx.signature,options.search??""])}`,after=this.metadataAfter(ctx,options.after,purpose);
@@ -489,16 +599,65 @@ export class LibraryQueryReader {
   }
   bands(input:LibraryQuery={},options:{limit?:number;cursor?:string}={}):LibraryQueryBandPage {
     validateLibraryQuery(input);const limit=pageOptions({limit:options.limit,after:options.cursor});
-    const ctx=this.context({...input,cursor:options.cursor},"bands"),base=where(ctx),params=[...base.params];
+    return this.bandContext(this.context({...input,cursor:options.cursor},"bands"),limit);
+  }
+  private bandContext(ctx:Context,limit:number,maxBytes?:number):LibraryQueryBandPage {
+    const base=where(ctx),params=[...base.params];
     let seek="";if(ctx.cursor){const key=keyset(ctx,ctx.cursor);seek=` AND ${key.sql}`;params.push(...key.params);}
-    const rows=this.db.prepare(`${this.cte(ctx)},keyed AS (SELECT id,completion,${ctx.sort},${bandKeySql(ctx)} AS band_key,
-      ${rankSql(ctx.sort)} AS sort_rank,${valueSql(ctx.sort)} AS sort_value FROM projected q WHERE ${base.sql}),
+    const source=this.cte(ctx),rank=rankSql(ctx.sort),key=bandKeySql(ctx);
+    const onlyFilter=ctx.input.filters?.length===1?ctx.input.filters[0]:undefined;
+    const unknown=onlyFilter?.field==="submission"&&onlyFilter.values[0]==="unknown"&&
+      (!ctx.input.scope||ctx.input.scope.kind==="all")&&!ctx.input.search?.trim();
+    const population=unknown?"eligible":"projected";
+    // PP has a finite set of bands. Count each visible group once, then seek its
+    // extreme raw PP and first ID using the ordinary page's sort index.
+    const anchors=this.indexedPpBands&&ctx.readiness==="settled"&&ctx.sort==="pp"&&(base.sql==="1"||unknown)?
+      `${source.replace("projected AS (","projected AS NOT MATERIALIZED (")}${unknown?`,eligible AS NOT MATERIALIZED (SELECT * FROM projected WHERE ${base.sql})`:""},totals AS (
+        SELECT ${key} AS band_key,${rank} AS sort_rank,${ctx.direction==="asc"?"min":"max"}(pp) AS sort_value,count(*) AS band_count
+        FROM ${population} GROUP BY band_key), anchored AS (
+        SELECT totals.*,sort_value AS pp,CASE WHEN sort_rank=1 THEN 'failed' END AS completion,
+          (SELECT candidate.id FROM query_projection candidate WHERE ${rank}=totals.sort_rank AND candidate.pp IS totals.sort_value
+           AND EXISTS (SELECT 1 FROM ${population} visible WHERE visible.id=candidate.id) ORDER BY candidate.id LIMIT 1) AS id FROM totals)
+        SELECT * FROM anchored WHERE 1`:
+      `${source},keyed AS (SELECT id,completion,${ctx.sort},${key} AS band_key,
+      ${rank} AS sort_rank,${valueSql(ctx.sort)} AS sort_value FROM projected q WHERE ${base.sql}),
       grouped AS (SELECT *,count(*) OVER(PARTITION BY band_key) AS band_count,
         row_number() OVER(PARTITION BY band_key ORDER BY sort_rank,sort_value ${ctx.direction},id) AS band_position FROM keyed)
-      SELECT * FROM grouped WHERE band_position=1${seek} ORDER BY sort_rank,sort_value ${ctx.direction},id LIMIT ?`).all(...params,limit+1) as Row[];
+      SELECT * FROM grouped WHERE band_position=1`;
+    const rows=this.db.prepare(`${anchors}${seek} ORDER BY sort_rank,sort_value ${ctx.direction},id LIMIT ?`).all(...params,limit+1) as Row[];
     const more=rows.length>limit;if(more)rows.pop();
     const items=rows.map(row=>({key:String(row.band_key),label:band(ctx.sort,ctx.sort==="title"?string(row.title):numeric(row[ctx.sort]),row.completion,ctx.asOf).label,count:Number(row.band_count),anchorId:String(row.id)}));
-    return this.finish(ctx,{items,...(more?{next:encodeCursor(ctx,rows[rows.length-1])}:{})});
+    const response:LibraryQueryBandPage={items,...(more?{next:encodeCursor(ctx,rows[rows.length-1])}:{})};
+    if(maxBytes!==undefined){
+      response.revision=ctx.revision;
+      while(items.length>1&&Buffer.byteLength(JSON.stringify(response))>maxBytes){
+        items.pop();rows.pop();response.next=encodeCursor(ctx,rows[rows.length-1]);
+      }
+    }
+    return this.finish(ctx,response);
+  }
+  /** Repair a visible window and its global band anchors at one revision and relative-date cutoff. */
+  pageWithBands(input:LibraryQuery={},anchorId?:string):LibraryQueryPageWithBands {
+    validateLibraryQuery(input);
+    if(input.cursor!==undefined)throw new Error("Page and band repair requires a replay anchor instead of a cursor");
+    if(anchorId!==undefined)token(anchorId);
+    this.db.prepare("SAVEPOINT library_page_bands").run();
+    try{
+      const ctx=this.context(input);
+      const anchor=anchorId===undefined?undefined:this.locateAnchor(ctx,anchorId);
+      const location={pageStart:anchor?.position??0,...(anchorId===undefined?{}:{anchorFound:!!anchor})};
+      const bandCtx={...context(input,ctx.asOf,ctx.revision,"bands",ctx.accelerated,ctx.readiness),myNames:ctx.myNames};
+      let bands=this.bandContext(bandCtx,100);
+      // The braces, field names and shared rank also count towards the transport cap.
+      const pageBudget=LIBRARY_QUERY_MAX_RESPONSE_BYTES-Buffer.byteLength(JSON.stringify({page:null,...location,bands}))+"null".length;
+      const page=this.pageContext(anchor?{...ctx,cursor:anchor.cursor}:ctx,undefined,pageBudget);
+      // One wide row must keep its identity. Shorten the band prefix and issue its own cursor if needed.
+      if(Buffer.byteLength(JSON.stringify(page))>pageBudget){
+        const bandsBudget=LIBRARY_QUERY_MAX_RESPONSE_BYTES-Buffer.byteLength(JSON.stringify({page,...location,bands:null}))+"null".length;
+        bands=this.bandContext(bandCtx,100,bandsBudget);
+      }
+      return assertLibraryQueryResponse({page,...location,bands});
+    }finally{this.db.prepare("RELEASE library_page_bands").run();}
   }
   private resolve(id:string):string {
     token(id);const seen=new Set<string>();let current=id;
@@ -506,12 +665,17 @@ export class LibraryQueryReader {
     throw new Error("Replay alias chain exceeds query bound");
   }
   reveal(input:LibraryQuery,id:string):LibraryQueryReveal {
-    validateLibraryQuery(input);const ctx=this.context({...input,cursor:undefined}),base=where(ctx),resolved=this.resolve(id);
+    validateLibraryQuery(input);const ctx=this.context({...input,cursor:undefined}),anchor=this.locateAnchor(ctx,id);
+    if(!anchor)return this.finish(ctx,{state:"not-found"});
+    return this.finish(ctx,{state:"found",position:anchor.position,page:this.pageContext({...ctx,cursor:anchor.cursor})});
+  }
+  private locateAnchor(ctx:Context,id:string):{cursor:Cursor;position:number}|undefined {
+    const base=where(ctx),resolved=this.resolve(id);
     const row=this.db.prepare(`${this.cte(ctx)} SELECT id,${rankSql(ctx.sort)} AS sort_rank,${valueSql(ctx.sort)} AS sort_value FROM projected q WHERE (${base.sql}) AND id=?`).get(...base.params,resolved) as Row|undefined;
-    if(!row)return this.finish(ctx,{state:"not-found"});
+    if(!row)return undefined;
     const cursor=encodeCursor(ctx,row,true),anchor=JSON.parse(Buffer.from(cursor,"base64url").toString("utf8")) as Cursor,before=keyset(ctx,anchor,true);
     const position=Number(this.db.prepare(`${this.cte(ctx)} SELECT count(*) AS count FROM projected q WHERE (${base.sql}) AND ${before.sql}`).get(...base.params,...before.params)?.count??0);
-    return this.finish(ctx,{state:"found",position,page:this.pageContext({...ctx,cursor:anchor})});
+    return{position,cursor:anchor};
   }
   window(input:LibraryQuery,id:string,options:{before:number}):LibraryQueryWindow {
     validateLibraryQuery(input);
@@ -537,6 +701,36 @@ export class LibraryQueryReader {
       if(!prefix)throw new LibraryQueryLimitError("Library anchor cannot fit in its query window");
       prefix=Math.floor(prefix/2);
     }
+  }
+  /** The same classified score as the Library panel, bound to the replay bytes, map and source profile on screen. */
+  combo(identity: LibraryComboIdentity): LibraryComboScore | null {
+    const content = this.db.prepare("SELECT replay_id FROM contents WHERE sha256=?").get(identity.replaySha256);
+    if (!content) return null;
+    const id = this.resolve(String(content.replay_id));
+    if (identity.replayId !== undefined && this.resolve(identity.replayId) !== id) return null;
+    const detail = this.detail(id);
+    if (!detail || detail.mapIdentity?.toLowerCase() !== identity.mapMd5) return null;
+    const { item, metrics } = detail;
+    const client = identity.ruleset === "stable" ? "stable" : "lazer";
+    if (item.recordingClient !== client) return null;
+    if (client === "lazer" && (!item.mods || item.mods.includes("CL") !== (identity.ruleset === "lazer-classic"))) return null;
+
+    const map = metrics.find(metric => metric.slot === "calculated-map");
+    const analysis = metrics.find(metric => metric.slot === "numerical");
+    const source = metrics.find(metric => metric.slot === "source-score");
+    const proofs = [source, map, analysis].flatMap(metric => metric ? [metric.provenance] : []);
+    if (proofs.some(proof =>
+      (typeof proof.replaySha256 === "string" && proof.replaySha256 !== identity.replaySha256) ||
+      (typeof proof.mapSha256 === "string" && proof.mapSha256 !== identity.mapSha256) ||
+      (typeof proof.mapMd5 === "string" && proof.mapMd5.toLowerCase() !== identity.mapMd5))) return null;
+    if (!proofs.some(proof => proof.replaySha256 === identity.replaySha256)) return null;
+    if (![map, analysis].some(metric => metric?.provenance.mapSha256 === identity.mapSha256)) return null;
+    if (item.comboTier === "pfc" && map?.provenance.mapSha256 !== identity.mapSha256) return null;
+    if (item.comboReason === "analysis" && (analysis?.provenance.mapSha256 !== identity.mapSha256 ||
+      analysis.provenance.replaySha256 !== identity.replaySha256)) return null;
+    if (analysis?.provenance.ruleset && analysis.provenance.ruleset !== client && analysis.provenance.ruleset !== identity.ruleset) return null;
+    return { comboTier: item.comboTier ?? "none", comboReason: item.comboReason,
+      combo: item.values.combo, misses: item.values.miss, mapMaxCombo: detail.exactMapMaxCombo ?? null };
   }
   detail(id:string):LibraryQueryDetail|null {
     const ctx=this.context({}),resolved=this.resolve(id);
@@ -586,8 +780,8 @@ export class LibraryQueryReader {
     let sequence=-1,afterId="";
     if(after){let key:unknown;try{key=JSON.parse(after);}catch{throw new Error("Invalid collection cursor");}if(!Array.isArray(key)||key.length!==2||!Number.isSafeInteger(key[0])||key[0]<0||typeof key[1]!=="string")throw new Error("Invalid collection cursor");sequence=key[0];afterId=key[1];}
     const predicate=options.parentId===undefined?"1":options.parentId===null?"c.parent_id IS NULL":"c.parent_id=?",params=typeof options.parentId==="string"?[options.parentId]:[];
-    const rows=this.db.prepare(`${this.cte(ctx)} SELECT c.id,c.name,c.parent_id,c.palette_index,c.sequence,(SELECT count(*) FROM collections child WHERE child.parent_id=c.id) AS child_count,(SELECT count(DISTINCT x.replay_id) FROM memberships x JOIN collections child ON child.id=x.collection_id
-      JOIN projected r ON r.id=x.replay_id WHERE (child.id=c.id OR child.parent_id=c.id)) AS count
+    const rows=this.db.prepare(`${this.cte(ctx)} SELECT c.id,c.name,c.parent_id,c.palette_index,c.sequence,(SELECT count(*) FROM collections child WHERE child.parent_id=c.id) AS child_count,(SELECT count(DISTINCT x.replay_id) FROM collections child CROSS JOIN memberships x ON x.collection_id=child.id
+      CROSS JOIN projected r ON r.id=x.replay_id WHERE (child.id=c.id OR child.parent_id=c.id)) AS count
       FROM collections c WHERE ${predicate} AND (c.sequence>? OR (c.sequence=? AND c.id>?)) ORDER BY c.sequence,c.id LIMIT ?`).all(...params,sequence,sequence,afterId,limit+1);
     const more=rows.length>limit;if(more)rows.pop();const items=rows.map(row=>({id:String(row.id),name:String(row.name),parentId:string(row.parent_id),paletteIndex:Number(row.palette_index),sequence:Number(row.sequence),count:Number(row.count),childCount:Number(row.child_count)}));
     const total=Number(this.db.prepare(`SELECT count(*) AS count FROM collections c WHERE ${predicate}`).get(...params)?.count??0);

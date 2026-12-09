@@ -25,6 +25,7 @@ interface SelectedSourceAttempt {
   result?: Promise<LazerSourceInspection>;
 }
 interface ResourceDependencies {
+  resolveForegroundMap?(directory:string,md5:string,signal:AbortSignal):Promise<LazerSourceInspection>;
   prepareReplay(ticket: LibraryOpenLocation, signal: AbortSignal, checkpoint: () => Promise<void>): Promise<PreparedLibraryReplay>;
   prepareMap(replay: PreparedLibraryReplay, map: LibraryOpenMap | undefined, signal: AbortSignal, checkpoint: () => Promise<void>): Promise<PreparedLibraryMap>;
   preparePerformanceMap?(ticket:LibraryOpenLocation,map:LibraryOpenMap|undefined,signal:AbortSignal,checkpoint:()=>Promise<void>):Promise<LibraryPerformanceMapResource>;
@@ -199,6 +200,19 @@ export class LibraryResourceSessions {
           nativeMap: !!replay.nativeScore?.beatmap.path && ["available", "unverified"].includes(replay.nativeScore.beatmap.status) };
       });
     } catch (error) { if (this.sessions.get(id) === session) await this.release(id); throw error; }
+  }
+
+  resolveForegroundMap(id:string,directory:string,md5:string) {
+    const resolve=this.dependencies.resolveForegroundMap;
+    if (this.gate || !resolve) throw Error("Map discovery requires foreground resources");
+    return this.run(id,async signal=>{
+      const session=this.session(id);
+      if (!session.replay || session.replay.data.beatmapMD5!==md5 || session.map)
+        throw Error("Map discovery requires the selected replay and its exact map identity");
+      const inspection=await resolve(directory,md5,signal);
+      signal.throwIfAborted();
+      return inspection;
+    });
   }
 
   prepareMap(id: string, candidate?: LibraryOpenMap) {

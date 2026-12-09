@@ -6,6 +6,7 @@ export interface ClipExportVideo {
   fps: 60 | 120 | 144 | 240;
   frameCount: number;
   audio: boolean;
+  audioFadeOutSeconds?: number;
 }
 
 export const MAX_CLIP_FRAME_CHUNK_BYTES = 8 * 1024 * 1024;

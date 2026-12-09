@@ -6,6 +6,11 @@ export type RewindLogoVariant = "static" | "animated" | "broken";
 export interface RewindLogoProps {
   variant?: RewindLogoVariant;
   size?: number;
+  /**
+   * The `performance.now()` time the animated logo's intro began. Another screen passes the splash's start here to
+   * continue the same animation instead of restarting it. Omitted: the intro starts on mount.
+   */
+  startedAt?: number;
 }
 
 const prefersReducedMotion = (): boolean =>
@@ -20,9 +25,11 @@ const LABEL_TRIANGLES = ["42.64,50 49.54,45.63 49.54,54.37", "49.54,50 56.44,45.
 const BROKEN_LABEL_TRIANGLES = ["42.18,50 49.08,45.63 49.08,54.37", "49.08,50 55.98,45.63 55.98,54.37"];
 
 /** Frame of an animated logo: the final static frame under reduced motion, the faded first frame otherwise. */
-function useLogoFrame(animated: boolean): LogoFrame {
+function useLogoFrame(animated: boolean, startedAt?: number): LogoFrame {
   const [frame, setFrame] = useState<LogoFrame>(() =>
-    animated && !prefersReducedMotion() ? logoFrame(0) : LOGO_STATIC,
+    animated && !prefersReducedMotion()
+      ? logoFrame(startedAt === undefined ? 0 : performance.now() - startedAt)
+      : LOGO_STATIC,
   );
 
   useEffect(() => {
@@ -30,7 +37,7 @@ function useLogoFrame(animated: boolean): LogoFrame {
       setFrame(LOGO_STATIC);
       return undefined;
     }
-    const start = performance.now();
+    const start = startedAt ?? performance.now();
     let cancelled = false;
     let id = 0;
     const tick = () => {
@@ -38,13 +45,13 @@ function useLogoFrame(animated: boolean): LogoFrame {
       setFrame(logoFrame(performance.now() - start));
       id = window.requestAnimationFrame(tick);
     };
-    setFrame(logoFrame(0));
+    setFrame(logoFrame(performance.now() - start));
     id = window.requestAnimationFrame(tick);
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(id);
     };
-  }, [animated]);
+  }, [animated, startedAt]);
 
   return frame;
 }
@@ -53,11 +60,11 @@ function useLogoFrame(animated: boolean): LogoFrame {
  * The 14b mark: a vinyl disc, a pink cursor trail and a rewind label.
  * `animated` plays the 16a intro and then keeps the cursor turning; `broken` is the stopped mark of card 7f.
  */
-export const RewindLogo = ({ variant = "static", size = 92 }: RewindLogoProps) => {
+export const RewindLogo = ({ variant = "static", size = 92, startedAt }: RewindLogoProps) => {
   const rawId = useId();
   const id = rawId.replace(/[^A-Za-z0-9_-]/g, "");
   const broken = variant === "broken";
-  const frame = useLogoFrame(variant === "animated");
+  const frame = useLogoFrame(variant === "animated", startedAt);
   const { d, head, tail } = trailPath(frame.headDeg, frame.spanDeg);
   const [hx, hy] = head;
   const [tx, ty] = tail;

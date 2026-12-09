@@ -4,6 +4,8 @@ import { ImportIntent, LibraryStore } from "./library-store";
 import { inspectReplayFile, freshContentIdentityMetadata } from "./sources/replay-file";
 import type { ReplayFileInspection } from "./sources/replay-file";
 import { LibraryActivityGate } from "./library-activity-gate";
+import type { ReplayBlockDecoder } from "@rewind/osu-local/osr-reader";
+import { LibraryNativeDrainError } from "./library-native-admission";
 
 export interface ImportResult {
   path: string;
@@ -24,7 +26,13 @@ export class ReplayImporter {
   private readonly sourceId = "imports";
   private readonly gate = new LibraryActivityGate();
 
-  constructor(private readonly store: LibraryStore, directory: string) { this.directory = resolve(directory); }
+  private readonly decodeSubmission?: ReplayBlockDecoder;
+  constructor(private readonly store: LibraryStore, directory: string, decodeSubmission?: ReplayBlockDecoder, brokered = false) {
+    this.directory = resolve(directory);
+    this.decodeSubmission = brokered && decodeSubmission
+      ? (bytes, request) => this.gate.waitForExternal(decodeSubmission(bytes, request), request.signal)
+      : decodeSubmission;
+  }
 
   setViewerDemand(active: boolean): Promise<void> { return this.gate.setDemand(active); }
   private serial<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -66,7 +74,7 @@ export class ReplayImporter {
           const replayId = this.store.completeImport(intent.id, target, importVerification(verified));
           results.push({ path, status: exists && registered ? "already-imported" : "added", replayId });
         } catch (error) {
-          if (signal?.aborted) throw error;
+          if (signal?.aborted || error instanceof LibraryNativeDrainError) throw error;
           results.push({ path, status: "failed", error: errorMessage(error) });
         }
       }
@@ -95,7 +103,7 @@ export class ReplayImporter {
           const exists = !!verified;
           if (!verified) {
             let validStage = false;
-            try { validStage = !!await this.verifyOwned(this.staged(intent), intent.sha256, signal); }
+            try { validStage = !!await this.verifyOwned(this.staged(intent), intent.sha256, signal, false); }
             catch (error) {
               if (signal?.aborted) throw error;
               // Retain transient OS-access failures for retry. A partial/changed copy is terminal;
@@ -113,7 +121,7 @@ export class ReplayImporter {
           await this.removeStage(intent);
           const replayId = this.store.completeImport(intent.id, path, importVerification(verified));
           report({ path, status: exists && registered ? "already-imported" : "added", replayId });
-        } catch (error) { if (signal?.aborted) throw error; report({ path, status: "failed", error: errorMessage(error) }); }
+        } catch (error) { if (signal?.aborted || error instanceof LibraryNativeDrainError) throw error; report({ path, status: "failed", error: errorMessage(error) }); }
         }
         const last = page[page.length - 1]; cursor = { addedAt: last.addedAt, id: last.id };
       }
@@ -129,10 +137,10 @@ export class ReplayImporter {
     if (!/^[a-f\d-]{36}$/.test(intent.id)) throw new Error("Invalid import identity");
     return join(this.directory, intent.id + ".part");
   }
-  private async verifyOwned(path: string, sha256: string, signal?: AbortSignal): Promise<ReplayFileInspection | undefined> {
+  private async verifyOwned(path: string, sha256: string, signal?: AbortSignal, finalCopy = true): Promise<ReplayFileInspection | undefined> {
     try {
       if ((await lstat(path)).isSymbolicLink()) throw new Error("Managed replay cannot be a link");
-      const replay = await inspectReplayFile(path, signal, () => this.gate.checkpoint(signal));
+      const replay = await inspectReplayFile(path, signal, () => this.gate.checkpoint(signal), undefined, finalCopy ? this.decodeSubmission : undefined);
       if (replay.sha256 !== sha256) throw new Error("Managed replay content conflict");
       return replay;
     } catch (error) { if (isMissing(error)) return undefined; throw error; }

@@ -1,4 +1,5 @@
-import type { LibraryFacetField, LibraryFilter, LibraryQuery } from "./library-query";
+import type { LibraryComboIdentity, LibraryFacetField, LibraryFilter, LibraryQuery } from "./library-query";
+import type { LibraryFacetOrder } from "./library-welcome";
 import type { LibraryAnalysisActivity, LibraryAnalysisSettings } from "./replay-library-metrics";
 import type { LibraryCurrentReplayRequest } from "./library-current-replay";
 import type { LibraryResourceChanges } from "./library-resource-changes";
@@ -15,13 +16,17 @@ export interface LibraryChangedEvent { revision:number; ready:boolean;resourceRe
 export interface LibraryStableInstallation { directory: string; songsRoot: string }
 export type LibraryPassiveRequest =
   | { method: "query-page"; query?: LibraryQuery }
+  | { method: "query-page-bands"; query?: LibraryQuery; anchorId?: string }
   | { method: "query-preview"; query?: LibraryQuery; draft?: LibraryFilter }
+  | { method: "query-navigation-counts" }
   | { method: "query-player-names" }
-  | { method: "query-facets"; query?: LibraryQuery; field: LibraryFacetField; options?: { search?: string; limit?: number; after?: string } }
+  | { method: "query-most-replayed-maps"; options?: { limit?: number } }
+  | { method: "query-facets"; query?: LibraryQuery; field: LibraryFacetField; options?: { search?: string; limit?: number; after?: string; order?: LibraryFacetOrder } }
   | { method: "query-bands"; query?: LibraryQuery; options?: { limit?: number; cursor?: string } }
   | { method: "query-reveal" | "query-same-map"; query?: LibraryQuery; replayId: string }
   | { method: "query-window"; query?: LibraryQuery; replayId: string; options: { before: number } }
   | { method: "query-detail"; replayId: string }
+  | { method: "query-combo"; identity: LibraryComboIdentity }
   | { method: "query-collections"; options?: { limit?: number; after?: string; parentId?: string | null } }
   | { method: "query-memberships"; replayId: string; options?: { limit?: number; after?: string } }
   | { method: "query-snapshot-create"; query?: LibraryQuery; replayId: string }

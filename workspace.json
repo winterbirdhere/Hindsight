@@ -5,6 +5,7 @@
       "root": "apps/desktop/frontend",
       "sourceRoot": "apps/desktop/frontend/src",
       "projectType": "application",
+      "implicitDependencies": ["!desktop-main"],
       "targets": {
         "build": {
           "executor": "@nrwl/web:webpack",

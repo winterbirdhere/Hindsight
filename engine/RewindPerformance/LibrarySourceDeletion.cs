@@ -81,9 +81,11 @@ public static class LibrarySourceDeletion
   public const string NativeWriteHoldStatus = "source-conversion-unqualified";
   public const string NativeWriteHoldReason = "Deletion from this osu! database is paused to protect unrelated data.";
   private const long maximumDatabaseBytes = 512L * 1024 * 1024;
-  // 51 is the guarded actual source schema; 73 remains covered by the prior additive fixtures.
-  // Preserve the exact stored version on mutable open; never migrate unknown versions.
-  private static bool SupportedSchemaVersion(ulong version) => version is 51 or 73;
+  // Schema 52 adds RealmOnlineAsset with an embedded File usage and an indexed LastAccessed.
+  // Its complete schema was qualified with shared files and unselected records.
+  private const string Schema52Fingerprint = "01dcc02e584669576e4d30adb7db1b72ae8a0e7c5bb7f525ed7bd96acbedcde9";
+  private static bool SupportedSchema(ulong version,string? fingerprint) =>
+    version is 51 or 73 || version==52 && fingerprint==Schema52Fingerprint;
   internal static bool IsHash(string? value) => value is { Length: 64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
   internal static string Digest(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 
@@ -280,7 +282,7 @@ public static class LibrarySourceDeletion
   }, Protocol.JsonSettings));
   private static void ValidatePlan(LibrarySourceDeletionPlan plan)
   {
-    if (plan == null || plan.Version != 1 || !SupportedSchemaVersion(plan.SchemaVersion) ||
+    if (plan == null || plan.Version != 1 || !SupportedSchema(plan.SchemaVersion,plan.SchemaFingerprint) ||
         !new[] {plan.RootIdentity,plan.DatabaseIdentity,plan.DatabaseSha256,plan.SchemaFingerprint,plan.Token}.All(IsHash) ||
         plan.Records == null || plan.Records.Count is < 1 or > 128 || plan.Records.Any(r=>r == null || !Guid.TryParseExact(r.ScoreId,"D",out _) ||
           !IsHash(r.BeforeFingerprint) || !IsHash(r.AfterFingerprint) || r.RetainedFiles == null || r.RetainedFiles.Count > 128 ||
@@ -334,7 +336,8 @@ public static class LibrarySourceDeletion
     }),Protocol.JsonSettings));
   internal static void ValidateWriteSchema(Realm realm)
   {
-    if(!SupportedSchemaVersion(StoredSchemaVersion(realm))) throw new LibrarySourceException("unsupported-schema");
+    ulong version=StoredSchemaVersion(realm);
+    if(!SupportedSchema(version,version==52?SchemaFingerprint(realm):null)) throw new LibrarySourceException("unsupported-schema");
     Require("Score","ID",PropertyType.Guid,null,true);
     Require("Score","DeletePending",PropertyType.Bool);
     Require("Score","Files",PropertyType.Object|PropertyType.Array,"RealmNamedFileUsage");

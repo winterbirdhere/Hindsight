@@ -3,7 +3,8 @@ import { extname, join, resolve } from "path";
 import { setImmediate } from "timers/promises";
 import { createHash } from "crypto";
 import { readReplayHeader } from "@rewind/osu-local/osr-reader/header";
-import { inspectReplayFile, ReplayFileStamp, freshContentIdentityMetadata, withoutFreshContentIdentity } from "./replay-file";
+import type { ReplayBlockDecoder } from "@rewind/osu-local/osr-reader";
+import { inspectReplayFile, ReplayFileStamp, freshContentIdentityMetadata, cachedReplayMetadata, fatalReplayInspectionError } from "./replay-file";
 import type { LibraryLocationObservation, LibrarySourceScanProgress } from "../../../../../shared/replay-library";
 import { closeSourceHandle, recordSourceCleanupFailure } from "../library-source-state";
 
@@ -11,6 +12,7 @@ export type FileSourceObservation = LibraryLocationObservation;
 export interface ReplayFolderScanOptions {
   signal?: AbortSignal;
   checkpoint?: () => Promise<void>;
+  decodeSubmission?: ReplayBlockDecoder;
   /** Only used with a main-owned native broker that independently confirms helper drainage. */
   waitForNative?:<T>(work:Promise<T>)=>Promise<T>;
   cached?: (sourceKey: string) => Promise<FileSourceObservation | undefined>;
@@ -64,17 +66,17 @@ export async function* scanReplayFolder(directory: string, options: ReplayFolder
         const previous = await cached?.(sourceKey);
         if (previous?.available && previous.sha256 && previous.locator === locator &&
             JSON.stringify(previous.metadata.stamp) === JSON.stringify(stamp)) {
-          yield { ...previous, metadata: withoutFreshContentIdentity(previous.metadata) };
+          yield { ...previous, metadata: await cachedReplayMetadata(locator, previous.sha256, stamp, previous.metadata, signal, options.decodeSubmission) };
           continue;
         }
         const header = await readReplayHeader(locator, signal, error => recordSourceCleanupFailure(signal, "Replay header close failed", error));
         yield { sourceKey, locator, sha256: null, available: false, metadata: { header, fileState: "indexing" } };
         await checkpoint();
-        const verified = await inspectReplayFile(locator, signal, checkpoint);
+        const verified = await inspectReplayFile(locator, signal, checkpoint, undefined, options.decodeSubmission);
         yield { sourceKey, locator, sha256: verified.sha256, available: true,
           metadata: { header: verified.header, stamp: verified.stamp, ...freshContentIdentityMetadata(verified), fileState: "readable", validation: "header-only" } };
       } catch (error) {
-        if (signal?.aborted) throw error;
+        if (signal?.aborted || fatalReplayInspectionError(error)) throw error;
         yield { sourceKey, locator, sha256: null, available: false, metadata: { fileState: "error",
           reason: typeof (error as Error).message === "string" ? (error as Error).message : "Replay read failed" } };
       }

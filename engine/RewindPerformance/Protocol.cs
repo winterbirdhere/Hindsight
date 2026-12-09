@@ -26,8 +26,10 @@ public sealed class EngineRequest
 
 public sealed class CalculationRequest
 {
+  private string? scope;
+  [JsonIgnore] internal bool ScopeProvided { get; private set; }
   /// <summary>Absent preserves the viewer timeline; full-map never computes prefixes.</summary>
-  public string? Scope { get; set; }
+  public string? Scope { get => scope; set { scope = value; ScopeProvided = true; } }
   public string Mode { get; set; } = "";
   public APIMod[] Mods { get; set; } = [];
   public ScoreState[] States { get; set; } = [];

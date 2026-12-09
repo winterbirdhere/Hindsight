@@ -39,13 +39,22 @@ import { OnlineBeatmapLookupService } from "../common/OnlineBeatmapLookupService
 import { PerformanceTimelineService } from "../analysis/performance/PerformanceTimelineService";
 import { SliderTextureManager } from "../renderers/components/sliders/SliderTextureManager";
 import { isLazerReplay } from "../../model/OsuReplay";
+import { findCursorIntroSkip } from "./replay-cursor-frames";
 import { formatReplayMods, IDLE_LOAD_STATE, LoadedMap, ReplayLoadState } from "./replay-load-state";
 import type { LibraryReplayResources } from "../library/library-replay-resources";
 import { LibraryResourceCleanupError } from "../library/library-replay-resources";
 import { isLibraryCurrentReplayReceipt } from "../../../../../shared/library-current-replay";
 import type { LibraryCurrentReplayReceipt } from "../../../../../shared/library-current-replay";
+import type { LibraryComboIdentity } from "../../../../../shared/library-query";
+import { LIBRARY_STORYBOARD_MAX_BYTES } from "../../../../../shared/library-resources";
 import { currentReplayBinding } from "../library/library-current-replay-publisher";
 import type { LibraryCurrentReplayPublisher } from "../library/library-current-replay-publisher";
+
+function firstObjectTime(beatmap: Beatmap): number | undefined {
+  const first = beatmap.hitObjects[0];
+  if (!first) return undefined;
+  return isHitCircle(first) ? first.hitTime : first.startTime;
+}
 
 interface LibraryReplaySource {
   open(id: string, signal: AbortSignal): Promise<LibraryReplayResources>;
@@ -113,6 +122,7 @@ export class ScenarioManager {
   private comparisonLoadSequence = 0;
   private currentBlueprint?: Blueprint;
   private currentBeatmapMd5?: string;
+  private fullMapComboIdentity?: Readonly<LibraryComboIdentity>;
   private initialized = false;
   private beforeReplayChange?: () => Promise<void>;
   private librarySource?: LibraryReplaySource;
@@ -165,6 +175,9 @@ export class ScenarioManager {
   getBeatmapMetadata(): Readonly<BlueprintMetadata> | undefined {
     return this.currentBlueprint?.blueprintInfo.metadata;
   }
+  getFullMapComboIdentity(): Readonly<LibraryComboIdentity> | undefined {
+    return this.fullMapComboIdentity;
+  }
 
   /** Finish cancelling an export before releasing the replay/audio it owns. */
   setBeforeReplayChange(callback: () => Promise<void>) {
@@ -215,6 +228,7 @@ export class ScenarioManager {
     this.gameSimulator.clear();
     this.currentBlueprint = undefined;
     this.currentBeatmapMd5 = undefined;
+    this.fullMapComboIdentity = undefined;
     this.gameLoop.stopTicker();
     // Export cancellation has completed before this method. Detach consumers before
     // revoking source URLs; route hiding deliberately does not call this method.
@@ -440,9 +454,12 @@ export class ScenarioManager {
       const blueprint = prepared?.blueprint ?? preparedFile?.blueprint ?? parseBlueprint(rawBlueprint);
       if (resources) {
         for (const name of resources.handle.storyboards) {
-          const bytes = await resources.optionalAsset(name, 4 * 1024 * 1024);
+          const bytes = await resources.optionalAsset(name, LIBRARY_STORYBOARD_MAX_BYTES);
           if (loadSequence !== this.loadSequence) return false;
-          if (bytes) blueprint.blueprintInfo.storyboardSamples.push(...parseStoryboardSampleEvents(Buffer.from(bytes).toString("utf8")));
+          if (bytes) {
+            const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8");
+            for (const sample of parseStoryboardSampleEvents(text)) blueprint.blueprintInfo.storyboardSamples.push(sample);
+          }
         }
       } else blueprint.blueprintInfo.storyboardSamples.push(...(await externalStoryboardSamples(absoluteFolderPath)));
       if (loadSequence !== this.loadSequence) return false;
@@ -515,7 +532,7 @@ export class ScenarioManager {
       this.gameClock.setSpeed(1.0);
       this.gameClock.seekTo(0);
       this.beatmapManager.setBeatmap(beatmap);
-      this.replayManager.setMainReplay(replay);
+      this.replayManager.setMainReplay(replay, firstObjectTime(beatmap));
       this.currentBlueprint = blueprint;
       this.currentBeatmapMd5 = replay.beatmapMd5;
 
@@ -549,6 +566,13 @@ export class ScenarioManager {
       if (loadSequence !== this.loadSequence) return false;
 
       this.gameLoop.startTicker();
+      const replaySha256 = replay.replayContentSha256;
+      if (replaySha256 && /^[a-f0-9]{64}$/.test(replaySha256) && beatmapContentSha256 && /^[a-f0-9]{64}$/.test(beatmapContentSha256) &&
+        /^[a-f0-9]{32}$/.test(checksum) && (!resources || (resources.handle.replaySha256 === replaySha256 && resources.handle.beatmapMd5 === checksum))) {
+        this.fullMapComboIdentity = Object.freeze({ replaySha256, mapSha256: beatmapContentSha256, mapMd5: checksum,
+          ruleset: isLazerReplay(replay) ? beatmap.lazerModSettings.classic ? "lazer-classic" : "lazer" : "stable",
+          ...(resources ? { replayId: resources.handle.replayId } : {}) });
+      }
       this.scenario$.next({ status: "DONE" });
       this.loadState$.next({ phase: "ready" });
       if (this.lifecycle.enabled) this.lifecycle.record("scenario-ready", this, { sequence: attempt });
@@ -613,10 +637,14 @@ export class ScenarioManager {
 
   // This is just the NM view of a beatmap
   async loadBeatmap(blueprintId: string) {
+    const sequence = ++this.loadSequence;
     await this.cancelLibraryCandidate();
+    if (sequence !== this.loadSequence) return;
     if (this.lifecycle.enabled) this.lifecycle.record("scenario-beatmap-attempt", this);
     this.currentReplayPublisher?.clear();
     if (this.beforeReplayChange) await this.beforeReplayChange();
+    if (sequence !== this.loadSequence) return;
+    this.fullMapComboIdentity = undefined;
     this.gameSimulator.clearMissExplanations();
     // Set speed to 1.0
     this.gameClock.setBaseRate(1.0);
@@ -671,7 +699,7 @@ export class ScenarioManager {
           frames: state.secondary.cursorFrames,
           excludedRanges: state.secondary.cursorExcludedRanges ?? [],
           coordinateComparable: state.result.compatibility.sameCoordinateTransform,
-        });
+        }, findCursorIntroSkip(replay, firstObjectTime(beatmap)));
       }
       return state;
     } catch (error) {

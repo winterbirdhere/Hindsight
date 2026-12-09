@@ -139,62 +139,83 @@ export function LibraryPopover({
   title,
   variant,
   anchor,
+  placementAnchor = anchor,
   onClose,
+  onEscape = onClose,
+  onOutsideClose = onClose,
   children,
 }: {
   title: string;
-  variant?: "compact" | "confirmation";
+  variant?: "compact" | "confirmation" | "filter";
   anchor: HTMLElement | null;
+  placementAnchor?: HTMLElement | null;
   onClose(): void;
+  onEscape?(): void;
+  onOutsideClose?(): void;
   children: ReactNode;
 }) {
-  const width = variant === "compact" ? 224 : 352;
+  const isFilter = variant === "filter";
+  const width = isFilter ? 372 : variant === "compact" ? 224 : 352;
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ top: 90, left: 24, maxHeight: 0 });
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  const outsideClose = useRef(onOutsideClose);
+  outsideClose.current = onOutsideClose;
+  const restoreAnchor = useRef(true);
+  const focusKey = isFilter ? undefined : title;
   useLayoutEffect(() => {
     const place = () => {
-      const rect = anchor?.getBoundingClientRect();
-      const top = Math.max(8, Math.min((rect?.bottom ?? 84) + 7, window.innerHeight - 160));
+      const rect = placementAnchor?.getBoundingClientRect();
+      const top = Math.max(8, Math.min((rect?.bottom ?? 84) + (isFilter ? 8 : 7), window.innerHeight - 160));
+      const inset = isFilter ? 8 : 16;
+      const left = isFilter && rect ? rect.right - width : rect?.left ?? 24;
+      const availableHeight = window.innerHeight - top - 8;
       setPosition({
         top,
-        left: Math.max(16, Math.min(rect?.left ?? 24, window.innerWidth - width - 16)),
-        maxHeight: Math.max(0, window.innerHeight - top - 8),
+        left: Math.max(inset, Math.min(left, window.innerWidth - width - inset)),
+        maxHeight: Math.max(0, isFilter ? Math.min(availableHeight, window.innerHeight - 190) : availableHeight),
       });
     };
     place();
     window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [isFilter, placementAnchor, width]);
+  useLayoutEffect(() => {
+    restoreAnchor.current = true;
     (
       ref.current?.querySelector<HTMLElement>("[data-initial-focus]") ??
       ref.current?.querySelector<HTMLElement>("input,button,select,textarea")
     )?.focus();
     return () => {
-      window.removeEventListener("resize", place);
-      if (anchor?.isConnected) anchor.focus();
+      if (restoreAnchor.current && anchor?.isConnected) anchor.focus();
     };
-  }, [anchor, title, width]);
+  }, [anchor, focusKey]);
   useEffect(() => {
     const outside = (event: PointerEvent) => {
-      if (!ref.current?.contains(event.target as Node) && !anchor?.contains(event.target as Node)) closeRef.current();
+      const target = event.target;
+      if (!(target instanceof Node) || ref.current?.contains(target) || anchor?.contains(target)) return;
+      if (isFilter) {
+        if (placementAnchor?.contains(target) || (target instanceof Element && target.closest("[data-library-clear-filter]"))) return;
+        restoreAnchor.current = false;
+      }
+      outsideClose.current();
     };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
-  }, [anchor]);
+  }, [anchor, isFilter, placementAnchor]);
   return (
     <div
-      className={variant ? `lib-popover lib-popover-${variant}` : "lib-popover"}
+      className={isFilter ? "lib-popover lib-filter-panel" : variant ? `lib-popover lib-popover-${variant}` : "lib-popover"}
       ref={ref}
       role="dialog"
       aria-label={title}
-      style={{ ...position, width }}
+      style={{ ...position, width, ...(isFilter ? { maxWidth: "calc(100vw - 16px)" } : {}) }}
       onKeyDown={(e) => {
         if (e.key === "Tab" && document.querySelector('[aria-modal="true"]')) {
           const targets = Array.from(
             ref.current?.querySelectorAll<HTMLElement>(
               'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary:not([tabindex="-1"]),[tabindex="0"]',
             ) ?? [],
-          ).filter((node) => !node.hidden);
+          ).filter((node) => !node.hidden && (!isFilter || node.tabIndex >= 0 && focusSurfaceVisible(node)));
           const first = targets[0],
             last = targets[targets.length - 1];
           if (
@@ -208,34 +229,42 @@ export function LibraryPopover({
         }
         if (e.key === "Escape") {
           e.stopPropagation();
-          onClose();
+          onEscape();
         }
       }}
     >
-      <div className="lib-row">
+      {!isFilter && <div className="lib-row">
         <strong className="lib-spacer" title={variant === "compact" ? title : undefined}>
           {title}
         </strong>
         <LibraryButton aria-label={`Close ${title}`} onClick={onClose}>
           <LibraryIcon name="close" />
         </LibraryButton>
-      </div>
+      </div>}
       {children}
     </div>
   );
 }
-export function LibraryDialog({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
+export function LibraryDialog({ title, variant = "drawer", descriptionId, onClose, children }: {
+  title: string;
+  variant?: "drawer" | "confirmation";
+  descriptionId?: string;
+  onClose(): void;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useLibraryFocusTrap(ref, true);
   return (
     <>
-      <button type="button" className="lib-scrim" aria-label={`Close ${title}`} tabIndex={-1} onClick={onClose} />
+      <button type="button" className={variant === "confirmation" ? "lib-scrim lib-confirmation-scrim" : "lib-scrim"}
+        aria-label={`Close ${title}`} tabIndex={-1} onClick={onClose} />
       <div
         ref={ref}
-        className="lib-dialog"
+        className={`lib-dialog lib-dialog-${variant}`}
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        aria-describedby={descriptionId}
         onKeyDown={(event) => {
           if (event.key === "Escape" && !document.querySelector(".lib-popover")) {
             event.stopPropagation();
@@ -243,14 +272,14 @@ export function LibraryDialog({ title, onClose, children }: { title: string; onC
           }
         }}
       >
-        <div className="lib-row" style={{ marginBottom: 20 }}>
+        {variant === "drawer" && <div className="lib-row" style={{ marginBottom: 20 }}>
           <strong className="lib-spacer" style={{ fontSize: 16 }}>
             {title}
           </strong>
           <LibraryButton data-initial-focus aria-label={`Close ${title}`} onClick={onClose}>
             <LibraryIcon name="close" />
           </LibraryButton>
-        </div>
+        </div>}
         {children}
       </div>
     </>

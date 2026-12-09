@@ -3,10 +3,11 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { parseReplayHeader, readWithDecompressor } from "@rewind/osu-local/osr-reader";
 import type { ReplayBlockDecoder } from "@rewind/osu-local/osr-reader";
 import type { LibraryReplayData } from "../../../../shared/library-replay-data";
+import { LIBRARY_STORYBOARD_MAX_BYTES } from "../../../../shared/library-resources";
 import { isLosslessLibraryJson } from "../../../../shared/library-json";
 import type { LibraryLocationRefresh, LibraryOpenLocation, LibraryOpenMap } from "./library-store";
 import type { LazerResource, LazerSource, LazerSourceScore } from "./sources/lazer-source";
-import { readVerifiedLibraryResource } from "./library-resource-reader";
+import { isIndependentLazerMap, readManagedLibraryResource, readVerifiedLibraryResource } from "./library-resource-reader";
 import { readOptionalSavedScore } from "../saved-score-source";
 import { matchesSavedScore } from "./sources/stable-scores-source";
 import { LibraryAssetUnavailableError } from "./library-resource-errors";
@@ -72,7 +73,7 @@ export async function prepareLibraryReplay(ticket: LibraryOpenLocation, native: 
   const data: LibraryReplayData = {
     gameMode: decoded.gameMode, gameVersion: decoded.gameVersion, beatmapMD5: header.beatmapMD5, playerName: decoded.playerName,
     replayMD5: decoded.replayMD5, number_300s: decoded.number_300s, number_100s: decoded.number_100s, number_50s: decoded.number_50s,
-    misses: decoded.misses, score: decoded.score, max_combo: decoded.max_combo, perfect_combo: decoded.perfect_combo, mods: decoded.mods,
+    gekis: decoded.gekis, katus: decoded.katus, misses: decoded.misses, score: decoded.score, max_combo: decoded.max_combo, perfect_combo: decoded.perfect_combo, mods: decoded.mods,
     life_bar: decoded.life_bar, replay_data: decoded.replay_data, lazerMods: decoded.lazerMods, lazerScoreInfo: decoded.lazerScoreInfo,
     replayContentSha256: resource.sha256,
     // node-osr actually emits Date despite its historical number declaration. Preserve epoch time over JSON.
@@ -111,6 +112,11 @@ function assetName(value: string): string {
       name.split("/").some(part => !part || part === "." || part === ".." || /[. ]$/.test(part))) throw new Error("Invalid map asset name");
   return name;
 }
+function assetReadLimit(name: string) {
+  return name.toLowerCase().endsWith(".osb")
+    ? { maxBytes: LIBRARY_STORYBOARD_MAX_BYTES, omitIfOversized: true }
+    : { maxBytes: 128 * 1024 * 1024 };
+}
 async function withinRoot(root: string, file: string, optional = false): Promise<string> {
   const actualRoot = await realpath(root);
   let actualFile: string;
@@ -127,30 +133,64 @@ async function withinRoot(root: string, file: string, optional = false): Promise
   return actualFile;
 }
 
+type MapMediaLookup = Pick<LazerSource, "resolveMap">;
+export async function resolveIndependentMapMedia(candidate: LibraryOpenMap, native: MapMediaLookup, signal?: AbortSignal) {
+  if (!isIndependentLazerMap(candidate)) throw Error("Invalid independent map declaration");
+  const result = await native.resolveMap(candidate.directory,candidate.md5,signal,{expectedMapSha256:candidate.metadata.nativeMapSha256,includeAssets:true});
+  signal?.throwIfAborted();
+  const media = result.resolvedMap;
+  if (!result.ok || result.status !== "ready" || result.cursorToken !== candidate.metadata.nativeMapToken ||
+      !media || !usable(media.beatmap) || media.beatmap.md5 !== candidate.md5 || media.beatmap.sha256 !== candidate.metadata.nativeMapSha256 ||
+      relative(candidate.locator,media.beatmap.path) !== "") throw Error("Native map media declaration changed or is unavailable");
+  return media;
+}
+function withoutMapAssets(map: Resource, ticket?: LibraryOpenMap): PreparedLibraryMap {
+  return {map,ticket,storyboards:[],assetManifestComplete:false,readAsset:async()=>{
+    throw Error("Map assets were not requested");
+  }};
+}
+function withNativeMapAssets(map: Resource, native: Pick<LazerSourceScore,"assets"|"assetManifestComplete">, ticket?: LibraryOpenMap): PreparedLibraryMap {
+  const assets = new Map(native.assets.map(asset => [asset.name.toLowerCase(), asset]));
+  return {map,ticket,assetManifestComplete:native.assetManifestComplete === true,
+    storyboards:native.assets.filter(asset => asset.name.toLowerCase().endsWith(".osb")).map(asset => asset.name).sort(),
+    readAsset:async(name,cancellation)=>{
+      cancellation?.throwIfAborted();
+      const asset=assets.get(assetName(name).toLowerCase());
+      if ((!asset && native.assetManifestComplete === true) || asset?.resource.status === "missing")
+        throw new LibraryAssetUnavailableError("Native map asset is absent");
+      const limit = assetReadLimit(name);
+      if (limit.omitIfOversized && asset?.resource.status === "resource-limit") {
+        const { bytes } = asset.resource;
+        if (typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes > limit.maxBytes)
+          throw new LibraryAssetUnavailableError("Optional asset exceeds size limit");
+      }
+      if (!asset || !usable(asset.resource)) throw Error("Native map asset could not be verified");
+      const expected = { sha256: asset.resource.sha256, ...limit };
+      return ticket ? readManagedLibraryResource(ticket.directory,asset.resource.path,expected,cancellation)
+        : readVerifiedLibraryResource(asset.resource.path,expected,cancellation);
+    }};
+}
 export async function prepareLibraryMap(replay: PreparedLibraryReplay, candidate?: LibraryOpenMap, signal?: AbortSignal,
-  checkpoint: () => Promise<void> = () => setImmediate()): Promise<PreparedLibraryMap> {
+  checkpoint: () => Promise<void> = () => setImmediate(), options:{includeAssets?:boolean;native?:MapMediaLookup}={}): Promise<PreparedLibraryMap> {
   await checkpoint(); signal?.throwIfAborted();
-  const native = replay.nativeScore;
+  const native = replay.nativeScore, md5=replay.data.beatmapMD5;
   if (!candidate && native && usable(native.beatmap)) {
-    const map = await readVerifiedLibraryResource(native.beatmap.path, { sha256: native.beatmap.sha256,
-      md5: replay.data.beatmapMD5, maxBytes: 16 * 1024 * 1024 }, signal, checkpoint);
-    const assets = new Map(native.assets.map(asset => [asset.name.toLowerCase(), asset]));
-    signal?.throwIfAborted();
-    return { map, assetManifestComplete: native.assetManifestComplete === true,
-      storyboards: native.assets.filter(asset => asset.name.toLowerCase().endsWith(".osb")).map(asset => asset.name).sort(),
-      readAsset: async (name, cancellation) => {
-        cancellation?.throwIfAborted();
-        const asset = assets.get(assetName(name).toLowerCase());
-        if ((!asset && native.assetManifestComplete === true) || asset?.resource.status === "missing")
-          throw new LibraryAssetUnavailableError("Native map asset is absent");
-        if (!asset || !usable(asset.resource)) throw new Error("Native map asset could not be verified");
-        return readVerifiedLibraryResource(asset.resource.path, { sha256: asset.resource.sha256, maxBytes: 128 * 1024 * 1024 }, cancellation);
-      } };
+    const map = await readVerifiedLibraryResource(native.beatmap.path, {sha256:native.beatmap.sha256,md5,maxBytes:16*1024*1024},signal,checkpoint);
+    return options.includeAssets === false ? withoutMapAssets(map) : withNativeMapAssets(map,native);
   }
-  if (!candidate || candidate.md5 !== replay.data.beatmapMD5 || typeof candidate.metadata.songsRoot !== "string" || !isAbsolute(candidate.metadata.songsRoot))
+  if (candidate?.kind === "lazer") {
+    if (!isIndependentLazerMap(candidate) || candidate.md5 !== md5) throw Error("Independent map identity disagrees with replay");
+    const map=await readManagedLibraryResource(candidate.directory,candidate.locator,{sha256:candidate.metadata.nativeMapSha256,md5,maxBytes:16*1024*1024},signal,checkpoint);
+    if (options.includeAssets === false) return withoutMapAssets(map,candidate);
+    if (!options.native) throw Error("Native map media lookup unavailable");
+    const media=await resolveIndependentMapMedia(candidate,options.native,signal);
+    return withNativeMapAssets(map,media,candidate);
+  }
+  if (!candidate || candidate.kind !== "stable" || candidate.md5 !== md5 || typeof candidate.metadata.songsRoot !== "string" || !isAbsolute(candidate.metadata.songsRoot))
     throw new Error("Matching beatmap is unavailable");
   const path = await withinRoot(candidate.metadata.songsRoot, candidate.locator);
   const map = await readVerifiedLibraryResource(path, { md5: replay.data.beatmapMD5, maxBytes: 16 * 1024 * 1024 }, signal, checkpoint);
+  if (options.includeAssets === false) return withoutMapAssets(map,candidate);
   const folder = dirname(path);
   const storyboards: string[] = []; let entries = 0;
   for await (const entry of await opendir(folder)) {
@@ -165,6 +205,6 @@ export async function prepareLibraryMap(replay: PreparedLibraryReplay, candidate
     readAsset: async (name, cancellation) => {
       cancellation?.throwIfAborted();
       const path = await withinRoot(folder, resolve(join(folder, assetName(name))), true);
-      return readVerifiedLibraryResource(path, { maxBytes: 128 * 1024 * 1024 }, cancellation);
+      return readVerifiedLibraryResource(path, assetReadLimit(name), cancellation);
     } };
 }

@@ -4,8 +4,8 @@ import { LibraryLzmaClient } from "./library-lzma-client";
 import { LazerSource,matchesLibraryArtworkLookup } from "./sources/lazer-source";
 import { readVerifiedNativeArtworkName } from "./library-passive-resources";
 import { sourceMapEvidence } from "./library-source-binding";
-import { prepareLibraryReplay, prepareLibraryMap, LibraryOriginLookup } from "./library-selected-resources";
-import { readVerifiedLibraryResource } from "./library-resource-reader";
+import { prepareLibraryReplay, prepareLibraryMap, resolveIndependentMapMedia, LibraryOriginLookup } from "./library-selected-resources";
+import { isIndependentLazerMap, isLocalLibraryResourcePath, readVerifiedLibraryResource } from "./library-resource-reader";
 import type { LibraryOpenLocation, LibraryOpenMap } from "./library-store";
 import type { LibraryUtilityResponse } from "./library-utility-server";
 import { LibraryNativeAdmission, LibraryNativeDrainError } from "./library-native-admission";
@@ -19,7 +19,8 @@ import { LibraryStableStageRegistry,isLibraryStableStageOwnerProcess } from "./l
 import type { LibraryStableStageRecovery,LibraryStableStageOwnerProcess } from "./library-stable-deletion-stage";
 
 export interface LibraryResourceConfiguration { nativeExecutable: string; originFile: string; background?: boolean;nativeAdmission?:boolean;deletionAppDirectory?:string;deletionStageOwnerId?:string;deletionRetiredStageOwnerIds?:string[];deletionStageOwnerProcess?:LibraryStableStageOwnerProcess }
-export type LibraryResourceOperation = "begin" | "prepare-map" | "transfer" | "chunk" | "release" | "control" | "describe-analysis" | "begin-performance" | "calculate-performance" | "performance-score" | "probe-incident-evidence" | "resolve-passive-native" | "resolve-passive-artwork" | "inspect-stable-deletion" | "prepare-stable-deletion" | "inspect-stable-stages" | "handoff-stable-stage" | "discard-stable-stage" | "recover-stable-stages" | "retire-stable-stage";
+export type LibraryResourceOperation = "begin" | "resolve-foreground-map" | "prepare-map" | "transfer" | "chunk" | "release" | "control" | "describe-analysis" | "begin-performance" | "calculate-performance" | "performance-score" | "probe-incident-evidence" | "resolve-passive-native" | "resolve-passive-artwork" | "resolve-passive-map-artwork" | "inspect-stable-deletion" | "prepare-stable-deletion" | "inspect-stable-stages" | "handoff-stable-stage" | "discard-stable-stage" | "recover-stable-stages" | "retire-stable-stage";
+type PassiveNative = Pick<LazerSource, "resolveScore" | "resolveArtwork" | "resolveMap" | "close">;
 const stageIdentity=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown, max = 128): value is string => typeof value === "string" && value.length > 0 && value.length <= max;
@@ -34,7 +35,8 @@ function replayTicket(value: unknown): value is LibraryOpenLocation {
     ["stable", "replays", "lazer", "imported"].includes(String(value.kind)) && (value.sha256 === null || hash(value.sha256, 64));
 }
 function mapTicket(value: unknown): value is LibraryOpenMap {
-  return baseTicket(value) && value.kind === "stable" && text(value.generation) && hash(value.md5, 32) && absolute(value.locator);
+  return baseTicket(value) && text(value.generation) && hash(value.md5, 32) && absolute(value.locator) &&
+    (value.kind === "stable" || isIndependentLazerMap(value as unknown as LibraryOpenMap));
 }
 
 function createSessions(config: LibraryResourceConfiguration,broker?:LibraryNativeAdmission): LibraryResourceSessions {
@@ -68,7 +70,8 @@ function createSessions(config: LibraryResourceConfiguration,broker?:LibraryNati
   const sessions: LibraryResourceSessions = new LibraryResourceSessions({
     prepareReplay: (ticket, signal, checkpoint) => prepareLibraryReplay(ticket, selectedNative, decoder.decode, signal, origin, checkpoint,
       {savedCauseEvidence:!config.background,includeAssets:!config.background}),
-    prepareMap: prepareLibraryMap,
+    prepareMap: (replay,candidate,signal,checkpoint) => prepareLibraryMap(replay,candidate,signal,checkpoint,{includeAssets:!config.background,native}),
+    resolveForegroundMap: (directory,md5,signal) => native.resolveMap(directory,md5,signal,{includeAssets:false}),
     ...(config.background&&broker?{
       preparePerformanceMap:prepareLibraryPerformanceMap,
       preparePerformanceScore:(ticket:LibraryOpenLocation,signal:AbortSignal,checkpoint:()=>Promise<void>)=>prepareLibraryPerformanceScore(ticket,decoder.decode,signal,origin,checkpoint),
@@ -86,7 +89,7 @@ function createSessions(config: LibraryResourceConfiguration,broker?:LibraryNati
 export class LibraryResourceServer {
   private sessions?: LibraryResourceSessions;
   private configuration?: LibraryResourceConfiguration;
-  private passiveNative?: Pick<LazerSource, "resolveScore" | "resolveArtwork" | "close">;
+  private passiveNative?: PassiveNative;
   private readonly passivePending = new Map<string, { controller: AbortController; work: Promise<unknown> }>();
   private readonly stablePending = new Map<string, { controller: AbortController; work: Promise<unknown> }>();
   private stages?:LibraryStableStageRegistry;
@@ -96,7 +99,7 @@ export class LibraryResourceServer {
   constructor(private readonly send: (response: LibraryUtilityResponse) => void,
     private readonly create: (config: LibraryResourceConfiguration,admission?:LibraryNativeAdmission) => LibraryResourceSessions = createSessions,
     private readonly nativeAdmission?:LibraryNativeAdmission,
-    private readonly createPassiveNative: (config: LibraryResourceConfiguration, admission: LibraryNativeAdmission) => Pick<LazerSource, "resolveScore" | "resolveArtwork" | "close"> =
+    private readonly createPassiveNative: (config: LibraryResourceConfiguration, admission: LibraryNativeAdmission) => PassiveNative =
       (config, admission) => new LazerSource(() => config.nativeExecutable, admission)) {}
   async receive(value: unknown): Promise<void> {
     if (!record(value) || !text(value.id)) return;
@@ -175,17 +178,37 @@ export class LibraryResourceServer {
       try{return await pending.work;}finally{if(this.stablePending.get(sessionId)===pending)this.stablePending.delete(sessionId);}
     }
     if(this.stablePending.size&&method!=="release")throw Error("Stable deletion resource is busy");
-    if (method === "resolve-passive-native" || method === "resolve-passive-artwork") {
+    if (method === "resolve-foreground-map") {
+      if (!absolute(args.directory) || !isLocalLibraryResourcePath(args.directory as string) || !hash(args.md5,32))
+        throw Error("Invalid foreground map discovery");
+      return this.sessions.resolveForegroundMap(args.sessionId,args.directory as string,args.md5 as string);
+    }
+    if (method === "resolve-passive-native" || method === "resolve-passive-artwork" || method === "resolve-passive-map-artwork") {
       if (!this.configuration?.background || !this.configuration.nativeAdmission || !this.nativeAdmission) throw Error("Passive native resources require broker admission");
-      if (!replayTicket(args.ticket) || args.ticket.kind !== "lazer" || args.ticket.sha256 === null || !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(args.ticket.sourceKey)) throw Error("Invalid passive native replay ticket");
       if (this.passivePending.size) throw Error("Passive native resolver is busy");
-      const ticket = args.ticket, sessionId = args.sessionId, expectedReplaySha256 = args.ticket.sha256;
+      const sessionId = args.sessionId;
+      const candidate = method === "resolve-passive-map-artwork" && mapTicket(args.candidate) && isIndependentLazerMap(args.candidate) ? args.candidate : undefined;
+      const ticket = replayTicket(args.ticket) && args.ticket.kind === "lazer" && args.ticket.sha256 !== null &&
+        /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(args.ticket.sourceKey) ? args.ticket : undefined;
+      if (method === "resolve-passive-map-artwork" ? !candidate : !ticket) throw Error("Invalid passive native resource ticket");
       const native = this.passiveNative ??= this.createPassiveNative(this.configuration, this.nativeAdmission);
       const controller = new AbortController(), pending = { controller, work: Promise.resolve<unknown>(undefined) };
-      const artwork=method==="resolve-passive-artwork",timer=artwork?setTimeout(()=>controller.abort(Error("Passive artwork resolution timed out")),15_000):undefined;
+      const artwork=method!=="resolve-passive-native",timer=artwork?setTimeout(()=>controller.abort(Error("Passive artwork resolution timed out")),15_000):undefined;
       this.passivePending.set(sessionId, pending);
       pending.work = Promise.resolve().then(async () => {
         controller.signal.throwIfAborted();
+        if (candidate) {
+          const beatmap={status:"unverified" as const,path:candidate.locator,sha256:candidate.metadata.nativeMapSha256,md5:candidate.md5};
+          const selection=await readVerifiedNativeArtworkName(candidate.directory,beatmap,controller.signal);
+          if (!selection) return {beatmap,assets:[],assetManifestComplete:false};
+          const media=await resolveIndependentMapMedia(candidate,native,controller.signal);
+          const assets=media.assets.filter(asset=>asset.name.toLowerCase()===selection.name.toLowerCase());
+          if (assets.length>1) throw Error("Ambiguous native artwork name");
+          return {beatmap:media.beatmap,assets,assetManifestComplete:false,
+            ...(media.assetManifestComplete ? {artworkLookup:{...selection,complete:true}} : {})};
+        }
+        if (!ticket?.sha256) throw Error("Invalid passive native replay ticket");
+        const expectedReplaySha256=ticket.sha256;
         const result = await native.resolveScore(ticket.directory, ticket.sourceKey, expectedReplaySha256, controller.signal,...(artwork?[{includeAssets:false}]:[]));
         controller.signal.throwIfAborted();
         if (!result.ok || result.status !== "ready" || result.scores?.length !== 1 || result.scores[0].id !== ticket.sourceKey || result.scores[0].replay.sha256 !== ticket.sha256) throw Error("Passive native source changed or is unavailable");

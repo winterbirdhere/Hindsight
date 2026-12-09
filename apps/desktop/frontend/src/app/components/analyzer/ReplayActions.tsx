@@ -30,7 +30,7 @@ import { centerUp, DockButtonLabel, dockIconButton, dockTextButton, useDockLabel
 import { MoreIcon } from "./icons";
 import { useScreenshot } from "../../hooks/screenshot";
 import { useInspector } from "../../providers/InspectorProvider";
-import { useAnalysisApp } from "../../providers/TheaterProvider";
+import { useAnalysisApp, useCommonManagers } from "../../providers/TheaterProvider";
 import { preventPointerFocus } from "../../utils/focus";
 import { REWIND_COLORS } from "../../styles/tokens";
 import { analyzeFullMap } from "../../services/analysis/full-map-analysis";
@@ -38,6 +38,7 @@ import { buildFullMapAnalysisViewModel } from "../../services/analysis/full-map-
 import type { ReplayComparisonState } from "../../services/common/game/GameSimulator";
 import { isHitCircle, isSlider, type ReplayAnalysisRuleset } from "@osujs/core";
 import { frontendAPI } from "../../api";
+import type { LibraryComboIdentity, LibraryComboScore } from "../../../../../shared/library-query";
 import { collectReplayAimEvidence } from "../../services/analysis/aim-consistency";
 import { collectFullMapAimScatter } from "../../services/analysis/full-map-aim-scatter";
 import { summarizeReplayEvents } from "../../services/analysis/replay-events";
@@ -53,8 +54,46 @@ const noReplayDim = { opacity: 0.38, "&.Mui-disabled": { color: REWIND_COLORS.te
 /** The ⋮ menu's icons are 18 px, the size of the dock's text-button icons plus two. */
 const menuIconSx = { "& .MuiListItemIcon-root .MuiSvgIcon-root": { fontSize: 18 } } as const;
 
+/** At most one passive read is in flight. A new score, map or substantive Library update invalidates its answer. */
+function useFullMapCombo(identity: Readonly<LibraryComboIdentity> | undefined) {
+  const [result, setResult] = useState<{ identity: Readonly<LibraryComboIdentity>; score: LibraryComboScore }>();
+  useEffect(() => {
+    setResult(undefined);
+    if (!identity) return;
+    let current = true, pending = false, ready = true, revision = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = async () => {
+      if (!current || pending || !ready) return;
+      const requested = revision;
+      pending = true;
+      try {
+        const score = await frontendAPI.library.request({method: "query-combo", identity}) as LibraryComboScore | null;
+        if (current && revision === requested && score && ["fc","pfc"].includes(score.comboTier)) setResult({identity, score});
+      } catch {
+        // The Library may be unavailable while the viewer is open.
+      } finally {
+        pending = false;
+        if (current && ready && revision !== requested && timer === undefined) void read();
+      }
+    };
+    const unsubscribe = frontendAPI.library.onChanged?.(event => {
+      if (event.statusOnly) return;
+      revision++;
+      ready = event.ready;
+      setResult(undefined);
+      clearTimeout(timer);
+      timer = ready ? setTimeout(() => { timer = undefined; void read(); }, 120) : undefined;
+    });
+    void read();
+    return () => { current = false; clearTimeout(timer); unsubscribe?.(); };
+  }, [identity]);
+  return identity && result?.identity === identity ? result.score : undefined;
+}
+
 /** `replayReady` defaults to true: a caller that does not track the load state keeps today's behaviour. */
 export function ReplayActions({ settings, replayReady = true }: { settings?: ReactNode; replayReady?: boolean } = {}) {
+  const { beatmapBackgroundSettingsStore } = useCommonManagers();
+  const background = useObservable(() => beatmapBackgroundSettingsStore.settings$, beatmapBackgroundSettingsStore.settings);
   const libraryUi=useLibraryUi();
   const fullMapRequest=useObservable(()=>libraryUi?.fullMapRequest$??of(0),0);
   const stableSettingsRequest=useObservable(()=>libraryUi?.stableSettingsRequest$??of(0),0);
@@ -83,6 +122,9 @@ export function ReplayActions({ settings, replayReady = true }: { settings?: Rea
   const replayEvents = useObservable(() => analyzer.gameSimulator.replayEvents$, []);
   const lazerAvailable = useObservable(() => analyzer.gameSimulator.lazerAvailable$, false);
   const rulesetFocus = useObservable(() => analyzer.gameSimulator.rulesetFocus$, "stable");
+  const identity = analysisOpen && replayReady ? analyzer.scenarioManager.getFullMapComboIdentity?.() : undefined;
+  const recordingRuleset = identity?.ruleset === "lazer-classic" ? "lazer" : identity?.ruleset;
+  const comboEvidence = useFullMapCombo(rulesetFocus === recordingRuleset ? identity : undefined);
   const performanceRevision = useObservable(() => analyzer.performanceTimeline.changed$, 0);
   const fullMapPerformance = useMemo(
     () => (analysisOpen ? analyzer.performanceTimeline.fullMap(rulesetFocus) : undefined),
@@ -320,10 +362,13 @@ export function ReplayActions({ settings, replayReady = true }: { settings?: Rea
       {analysisViewModel && (
         <FullMapAnalysisDialog
           open={analysisOpen}
+          backgroundDim={background.fullMapDim}
+          backgroundUrl={analysisOpen ? libraryUi?.snapshot().nowPlaying?.artUrl : undefined}
           viewModel={analysisViewModel}
           performance={fullMapPerformance}
           errorCauses={errorCauses}
           replayValidation={validation}
+          comboEvidence={comboEvidence}
           canSwitchRuleset={lazerAvailable}
           onSwitchRuleset={handleSwitchAnalysisRuleset}
           onOpenReplayAt={(timeMs) => {

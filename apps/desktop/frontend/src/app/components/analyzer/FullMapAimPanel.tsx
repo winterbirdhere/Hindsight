@@ -1,12 +1,12 @@
 import { Box } from "@mui/material";
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import type { FullMapAimPoint, FullMapAimScatter } from "../../services/analysis/full-map-aim-scatter";
 import { REWIND_COLORS } from "../../styles/tokens";
+import { FullMapCursorHead } from "./FullMapCursorHead";
 import { finite } from "./full-map-format";
 import {
   FULL_MAP_HEAD_HEIGHT,
   fullMapPanel,
-  fullMapPanelFoot,
   fullMapPanelHead,
   fullMapSectionLabel,
   inSmallWindow,
@@ -20,38 +20,77 @@ const DOT_RADIUS = 0.022;
 const RING_RADIUS = 0.05;
 /** A ring is drawn no further out than this, along its own direction: past it the cursor was simply elsewhere. */
 const RING_MAX_DISTANCE = 1.3;
-/** Half the length of the mean's cross, in radii. */
-const MEAN_ARM = 0.06;
 /** A mean under half a percent of a radius is on neither side. */
 const MEAN_MIN_PERCENT = 0.5;
 
-/** What the head, the foot's two lines and the two gaps between them take of the panel's height, as set below. */
-const FOOT_LINE_HEIGHT = 17;
-/** The ring caption's line is kept even when empty, so the plot is the same size for every replay and ruleset. */
-const FOOT_LINES = 2;
-const PANEL_GAP = 10;
-/** The band's height less all of that is the plot's side: the plot is as wide as the band is tall. */
-const PLOT_SIDE = `calc(100cqh - ${FULL_MAP_HEAD_HEIGHT + FOOT_LINE_HEIGHT * FOOT_LINES + PANEL_GAP * 2}px)`;
+const HEAD_GAP = 12;
+const KEY_GAP = 6;
+const KEY_LINE_HEIGHT = 18.2; // 13px type at the page's 1.4 line height.
+const PLOT_SIDE = `clamp(180px, calc(100cqh - ${FULL_MAP_HEAD_HEIGHT + HEAD_GAP + KEY_LINE_HEIGHT + KEY_GAP}px), 280px)`;
 /** The plot's side where the band stacks and has no height of its own. */
 const SMALL_WINDOW_PLOT_SIDE = 280;
 
 // Drawn in this order: the best hits first, so the rarer 100s and 50s are not buried.
 const VERDICTS = [
-  { verdict: "GREAT", color: REWIND_COLORS.judgement300 },
-  { verdict: "OK", color: REWIND_COLORS.judgement100 },
-  { verdict: "MEH", color: REWIND_COLORS.judgement50 },
+  { verdict: "GREAT", label: "300", color: REWIND_COLORS.judgement300 },
+  { verdict: "OK", label: "100", color: REWIND_COLORS.judgement100 },
+  { verdict: "MEH", label: "50", color: REWIND_COLORS.judgement50 },
 ] as const;
+
+const AIM_KEY = [...VERDICTS, { label: "Miss", color: REWIND_COLORS.judgementMiss }];
+
+function AimKey() {
+  return (
+    <Box
+      data-testid="aim-key"
+      sx={{
+        display: "flex",
+        justifyContent: "center",
+        gap: "12px",
+        mt: `${KEY_GAP}px`,
+        fontSize: 13,
+        lineHeight: `${KEY_LINE_HEIGHT}px`,
+        color: REWIND_COLORS.textTertiary,
+        whiteSpace: "nowrap",
+      }}
+    >
+      {AIM_KEY.map(({ label, color }) => {
+        const ring = label === "Miss";
+        return (
+          <span key={label}>
+            <Box
+              component="i"
+              aria-hidden="true"
+              sx={{
+                display: "inline-block",
+                width: ring ? 8 : 7,
+                height: ring ? 8 : 7,
+                boxSizing: "border-box",
+                borderRadius: "50%",
+                mr: "5px",
+                verticalAlign: ring ? 0 : "1px",
+                backgroundColor: ring ? "transparent" : color,
+                border: ring ? `1.5px solid ${color}` : undefined,
+              }}
+            />
+            {label}
+          </span>
+        );
+      })}
+    </Box>
+  );
+}
 
 /** A circle as two arcs, drawn from its left point. */
 const circleArcs = (radius: number) =>
   `a${radius} ${radius} 0 1 0 ${radius * 2} 0a${radius} ${radius} 0 1 0 ${-radius * 2} 0`;
-const DOT_ARCS = circleArcs(DOT_RADIUS);
 const RING_ARCS = circleArcs(RING_RADIUS);
 
 /** One path of small discs, a subpath each. Built with a loop: a spread of ten thousand points would overflow the stack. */
-function dotsPath(points: readonly FullMapAimPoint[]): string {
+function dotsPath(points: readonly FullMapAimPoint[], radius: number): string {
+  const arcs = circleArcs(radius);
   const parts: string[] = [];
-  for (const point of points) parts.push(`M${(point.x - DOT_RADIUS).toFixed(3)} ${point.y.toFixed(3)}${DOT_ARCS}`);
+  for (const point of points) parts.push(`M${(point.x - radius).toFixed(3)} ${point.y.toFixed(3)}${arcs}`);
   return parts.join("");
 }
 
@@ -68,7 +107,7 @@ function ringsPath(misses: readonly MissPoint[]): string {
   return parts.join("");
 }
 
-/** The mean's cross, as the name says it: along the movement first, then across it. */
+/** The mean's position in the plot description: along the movement first, then across it. */
 function meanClause(mean: { x: number; y: number }): string {
   const along =
     Math.abs(mean.x) * 100 >= MEAN_MIN_PERCENT
@@ -96,12 +135,29 @@ function missClause(misses: readonly MissPoint[]): string {
   } off it`;
 }
 
-function accessibleName(count: number, mean: { x: number; y: number } | null, misses: readonly MissPoint[]): string {
+function accessibleName(
+  count: number,
+  mean: FullMapAimScatter["mean"],
+  misses: readonly MissPoint[],
+  { omittedCount, omittedMissCount }: FullMapAimScatter,
+): string {
   const hits = `${count} ${count === 1 ? "hit" : "hits"} around the circle's centre`;
-  return `Aim: ${hits}${mean ? `, ${meanClause(mean)}` : ""}${missClause(misses)}`;
+  const sentences = [
+    `Aim: ${hits}${mean ? `, ${meanClause(mean)}` : ""}${missClause(misses)}.`,
+    "Offsets are turned so the movement into each note runs left to right.",
+  ];
+  if (misses.length || omittedMissCount) {
+    sentences.push("Rings show where the cursor was when each missed note was due.");
+  }
+  if (omittedMissCount) {
+    sentences.push(`${omittedMissCount} ${omittedMissCount === 1 ? "miss" : "misses"} could not be placed.`);
+  }
+  if (omittedCount) {
+    const phrase = omittedCount === 1 ? "hit without a direction is" : "hits without a direction are";
+    sentences.push(`${omittedCount} ${phrase} left out.`);
+  }
+  return sentences.join(" ");
 }
-
-const lineStyle = { stroke: REWIND_COLORS.hairline, strokeWidth: 1, vectorEffect: "non-scaling-stroke" } as const;
 
 /**
  * Every successful circle / slider-head hit at the cursor's place on its circle, turned so the movement runs to the
@@ -109,6 +165,7 @@ const lineStyle = { stroke: REWIND_COLORS.hairline, strokeWidth: 1, vectorEffect
  * (`container-type: size`), which sizes the square: the plot's side is `100cqh` less the panel's own parts.
  */
 export function FullMapAimPanel({ aim }: { aim: FullMapAimScatter }) {
+  const gradientId = useId();
   const { points } = aim;
   // A mean that is not a number is neither drawn nor named.
   const mean = aim.mean && finite(aim.mean.x) && finite(aim.mean.y) ? aim.mean : null;
@@ -117,47 +174,27 @@ export function FullMapAimPanel({ aim }: { aim: FullMapAimScatter }) {
     const drawable = points.filter((point) => finite(point.x) && finite(point.y));
     return VERDICTS.map(({ verdict, color }) => {
       const ofVerdict = drawable.filter((point) => point.verdict === verdict);
-      return { verdict, color, count: ofVerdict.length, d: dotsPath(ofVerdict) };
+      const radius = verdict === "GREAT" ? DOT_RADIUS : DOT_RADIUS * 1.2;
+      return { verdict, color, count: ofVerdict.length, d: dotsPath(ofVerdict, radius) };
     });
   }, [points]);
   const drawnCount = dots.reduce((total, dot) => total + dot.count, 0);
   const rings = useMemo(() => aim.misses.filter((miss) => finite(miss.x) && finite(miss.y)), [aim.misses]);
   // No hit to draw: a bare circle would read as perfect aim, and rings alone as aim evidence they are not.
-  const drawable = drawnCount > 0;
-  // The foot is two lines, the movement caption always the lower one; the ring line above it may be blank.
-  // The visible text is short enough for a square a few hundred pixels wide and never carries a count; the hover
-  // text is the full sentences, with the counts.
-  const showRingLine = rings.length > 0 || aim.omittedMissCount > 0;
-  const missCount = aim.omittedMissCount;
-  const hitCount = aim.omittedCount;
-  const footLines = [
-    {
-      text: "Rings: cursor at each miss",
-      title: `Rings show where the cursor was when each missed note was due.${
-        missCount > 0 ? ` ${missCount} ${missCount === 1 ? "miss" : "misses"} could not be placed.` : ""
-      }`,
-      shown: showRingLine,
-    },
-    {
-      text: "Movement runs left to right",
-      title: `Offsets are turned so the movement into each note runs left to right.${
-        hitCount > 0
-          ? ` ${hitCount} ${hitCount === 1 ? "hit without a direction is" : "hits without a direction are"} left out.`
-          : ""
-      }`,
-      shown: true,
-    },
-  ].map((line) => (line.shown ? line : { ...line, text: "", title: "" }));
-
+  const drawable = aim.available && drawnCount > 0;
   return (
-    <Box component="section" aria-label="Aim" sx={{ ...fullMapPanel, gap: `${PANEL_GAP}px` }}>
-      <Box sx={fullMapPanelHead}>
+    <Box
+      component="section"
+      aria-label="Aim"
+      sx={{ ...fullMapPanel, width: "min-content", ...inSmallWindow({ width: "auto" }) }}
+    >
+      <Box sx={{ ...fullMapPanelHead, mb: `${HEAD_GAP}px` }}>
         <Box component="h2" sx={{ ...fullMapSectionLabel, m: 0 }}>
-          AIM
+          Aim
         </Box>
       </Box>
-      {aim.available && drawable ? (
-        <>
+      {drawable ? (
+        <Box sx={{ flex: "1 1 0", minHeight: 0, display: "grid", placeItems: "center", ...inSmallWindow({ flex: "none" }) }}>
           <Box
             data-testid="aim-plot"
             sx={{
@@ -169,7 +206,7 @@ export function FullMapAimPanel({ aim }: { aim: FullMapAimScatter }) {
           >
             <svg
               role="img"
-              aria-label={accessibleName(drawnCount, mean, rings)}
+              aria-label={accessibleName(drawnCount, mean, rings, aim)}
               viewBox={VIEW_BOX}
               style={{
                 position: "absolute",
@@ -180,15 +217,25 @@ export function FullMapAimPanel({ aim }: { aim: FullMapAimScatter }) {
                 overflow: "visible",
               }}
             >
-              <circle
-                r={1}
-                fill={REWIND_COLORS.inset}
-                stroke="rgba(255,255,255,0.45)"
-                strokeWidth={1.5}
-                vectorEffect="non-scaling-stroke"
-              />
-              <circle r={0.5} fill="none" {...lineStyle} />
-              <path d="M-1 0H1M0 -1V1" fill="none" {...lineStyle} />
+              <defs>
+                <radialGradient id={gradientId} cx={0.45} cy={0.3} r={0.8}>
+                  <stop offset={0} stopColor="#2e3039" />
+                  <stop offset={1} stopColor="#0c0d10" />
+                </radialGradient>
+              </defs>
+              <circle r={1} fill={`url(#${gradientId})`} fillOpacity={0.92} />
+              {[0.89, 0.52].map((radius) => (
+                <circle
+                  key={radius}
+                  r={radius}
+                  fill="none"
+                  stroke={REWIND_COLORS.hairlineSoft}
+                  strokeWidth={1}
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
+              <path d="M-1 0H1M0 -1V1" fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+              <circle r={1} fill="none" stroke="rgba(255,255,255,0.7)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
               {dots.map((dot) => (
                 <path
                   key={dot.verdict}
@@ -196,7 +243,7 @@ export function FullMapAimPanel({ aim }: { aim: FullMapAimScatter }) {
                   data-count={dot.count}
                   d={dot.d}
                   fill={dot.color}
-                  fillOpacity={0.7}
+                  fillOpacity={dot.verdict === "GREAT" ? 0.78 : 1}
                 />
               ))}
               {rings.length > 0 ? (
@@ -206,45 +253,14 @@ export function FullMapAimPanel({ aim }: { aim: FullMapAimScatter }) {
                   d={ringsPath(rings)}
                   fill="none"
                   stroke={REWIND_COLORS.judgementMiss}
-                  strokeWidth={1.5}
+                  strokeWidth={1.6}
                   vectorEffect="non-scaling-stroke"
                 />
               ) : null}
-              {mean ? (
-                <path
-                  data-testid="aim-mean"
-                  d={`M${(mean.x - MEAN_ARM).toFixed(3)} ${mean.y.toFixed(3)}h${MEAN_ARM * 2}M${mean.x.toFixed(3)} ${(
-                    mean.y - MEAN_ARM
-                  ).toFixed(3)}v${MEAN_ARM * 2}`}
-                  fill="none"
-                  stroke={REWIND_COLORS.textPrimary}
-                  strokeWidth={1.5}
-                  vectorEffect="non-scaling-stroke"
-                />
-              ) : null}
+              {mean && <FullMapCursorHead testId="aim-mean" cx={mean.x} cy={mean.y} r={0.038} />}
             </svg>
           </Box>
-          <Box
-            sx={{
-              ...fullMapPanelFoot,
-              // Lines the width of the plot, not wider: the captions do not widen the column.
-              display: "block",
-              width: 0,
-              minWidth: "100%",
-              lineHeight: `${FOOT_LINE_HEIGHT}px`,
-            }}
-          >
-            {footLines.map((line, index) => (
-              <Box
-                key={index}
-                title={line.title || undefined}
-                sx={{ height: FOOT_LINE_HEIGHT, overflow: "hidden", textOverflow: "ellipsis" }}
-              >
-                {line.text}
-              </Box>
-            ))}
-          </Box>
-        </>
+        </Box>
       ) : (
         <Box role="status" sx={{ alignSelf: "center", maxWidth: 240, color: REWIND_COLORS.textTertiary }}>
           {aim.available
@@ -252,6 +268,7 @@ export function FullMapAimPanel({ aim }: { aim: FullMapAimScatter }) {
             : (aim.unavailableReason ?? "Aim positions are unavailable.")}
         </Box>
       )}
+      {drawable && <AimKey />}
     </Box>
   );
 }

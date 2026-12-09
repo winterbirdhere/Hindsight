@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'RewindPerformance'">
+    <RestoreLockedMode>true</RestoreLockedMode>
+  </PropertyGroup>
+  <!-- Sentry's generated assembly attribute includes the absolute checkout directory. -->
+  <Target Name="OmitSentryProjectDirectoryAttribute" AfterTargets="WriteSentryAttributes">
+    <ItemGroup>
+      <Compile Remove="$(SentryAttributesFilePath)" />
+    </ItemGroup>
+  </Target>
+</Project>

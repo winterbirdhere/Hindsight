@@ -1,6 +1,7 @@
 import { BehaviorSubject } from "rxjs";
 import type {
   LibraryQuery,
+  LibraryQueryBandPage,
   LibraryQueryDetail,
   LibraryQueryPage,
   LibrarySnapshotReference,
@@ -8,7 +9,7 @@ import type {
 } from "../../../../../shared/library-query";
 import { LIBRARY_SORTS, validateLibraryQuery } from "../../../../../shared/library-query";
 import { LibraryQueryClient, libraryQueryErrorCode } from "./library-query-client";
-import { normalizeLibraryPreferences, type LibraryPreferences } from "./library-preferences";
+import { normalizeLibraryPreferences, type LibraryPreferences, type LibraryRememberSelection, type LibraryRulesBadge } from "./library-preferences";
 
 export type LibraryFocusRequest = ({ kind: "item"; id: string } | { kind: "first-result" | "search" }) & {
   sequence: number;
@@ -16,13 +17,16 @@ export type LibraryFocusRequest = ({ kind: "item"; id: string } | { kind: "first
 export interface LibraryViewSnapshot {
   route: "viewer" | "library";
   query: LibraryQuery;
-  page: LibraryQueryPage | null;
+  page: (LibraryQueryPage & { joinedBands?: LibraryQueryBandPage }) | null;
   pageStart: number;
   selectedId: string | null;
   selected: LibraryQueryDetail | null;
   detailLoading: boolean;
   view: "grid" | "list";
   sidebarShown: boolean;
+  rulesBadge: LibraryRulesBadge;
+  rememberSelection: LibraryRememberSelection;
+  welcomeSkipped: boolean;
   width: number;
   scrollTop: number;
   scrollLeft: number;
@@ -59,6 +63,10 @@ function selectedReturnWindow(state: LibraryViewSnapshot, id: string | null) {
 }
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+/** The query with Me in place of any Player filter, other filters kept: the first-time names setup's result. */
+export function libraryMeQuery(query: LibraryQuery): LibraryQuery {
+  return { ...query, filters: [...(query.filters ?? []).filter(filter => filter.field !== "player"), { field: "player", values: [], me: true }] };
+}
 function normalized(input: LibraryQuery): LibraryQuery {
   validateLibraryQuery(input);
   const sort = input.sort ?? "pp";
@@ -94,13 +102,14 @@ function matchingKey(query: LibraryQuery): string {
   return JSON.stringify(canonical({ search: query.search ?? "", filters, scope: query.scope ?? { kind: "all" } }));
 }
 
-/** One renderer-session owner outside library React mounts. Only deliberate layout,
- * sort and Me/Everyone choices survive a new session through the settings adapter. */
+/** One renderer-session owner outside Library React mounts. The settings adapter
+ * restores layout, sort and the specific filters the user chose to remember. */
 export class LibraryViewState {
   readonly state$: BehaviorSubject<LibraryViewSnapshot>;
   private closed = false;
   private visited = false;
   private querySequence = 0;
+  private interactivePage?: Promise<LibraryQueryPage | undefined>;
   private selectionSequence = 0;
   private navigationSequence = 0;
   private focusSequence = 0;
@@ -118,7 +127,7 @@ export class LibraryViewState {
     this.state$ = new BehaviorSubject<LibraryViewSnapshot>({
       route: "viewer",
       query: normalized({ sort: this.preferences.sort, direction: this.preferences.direction,
-        filters: this.preferences.me ? [{ field: "player", values: [], me: true }] : [] }),
+        filters: this.preferences.rememberedFilters }),
       page: null,
       pageStart: 0,
       selectedId: null,
@@ -126,6 +135,9 @@ export class LibraryViewState {
       detailLoading: false,
       view: this.preferences.view,
       sidebarShown: this.preferences.sidebarShown,
+      rulesBadge: this.preferences.rulesBadge,
+      rememberSelection: this.preferences.rememberSelection,
+      welcomeSkipped: this.preferences.welcomeSkipped,
       width: options.width ?? 1280,
       scrollTop: 0,
       scrollLeft: 0,
@@ -154,9 +166,9 @@ export class LibraryViewState {
   }
   private persistPreferences(): void {
     if (this.closed) return;
-    const { query, view, sidebarShown } = this.snapshot();
-    const next = normalizeLibraryPreferences({ view, sidebarShown, sort: query.sort, direction: query.direction,
-      me: query.filters?.some(filter => filter.field === "player" && filter.me === true) });
+    const { query, view, sidebarShown, rulesBadge, rememberSelection, welcomeSkipped } = this.snapshot();
+    const next = normalizeLibraryPreferences({ view, sidebarShown, rulesBadge, sort: query.sort, direction: query.direction,
+      rememberSelection, rememberedFilters: query.filters, welcomeSkipped });
     if (JSON.stringify(next) === JSON.stringify(this.preferences)) return;
     this.preferences = next;
     try { this.options.persistPreferences?.(next); }
@@ -199,7 +211,7 @@ export class LibraryViewState {
       ...(JSON.stringify(query) !== JSON.stringify(this.snapshot().query) ? { page: null, pageStart: 0 } : {}),
     });
     this.persistPreferences();
-    await this.refresh(changed);
+    await this.refresh(changed, undefined, true);
   }
   async setSort(sort: LibrarySort): Promise<void> {
     if (!Object.prototype.hasOwnProperty.call(LIBRARY_SORTS, sort)) throw new Error("Invalid library sort");
@@ -213,6 +225,26 @@ export class LibraryViewState {
   }
   async clearFilters(): Promise<void> {
     await this.commitQuery({ ...this.snapshot().query, filters: [] });
+  }
+  setRememberSelection(field: keyof LibraryRememberSelection, enabled: boolean): void {
+    if (this.closed) return;
+    if ((field !== "mods" && field !== "player") || typeof enabled !== "boolean") throw new Error("Invalid selection preference");
+    const { rememberSelection } = this.snapshot();
+    if (rememberSelection[field] === enabled) return;
+    this.patch({ rememberSelection: { ...rememberSelection, [field]: enabled } });
+    this.persistPreferences();
+  }
+  setRulesBadge(value: LibraryRulesBadge): void {
+    if (this.closed) return;
+    if (value !== "stable" && value !== "lazer") throw new Error("Invalid rules badge");
+    if (value === this.snapshot().rulesBadge) return;
+    this.patch({ rulesBadge: value });
+    this.persistPreferences();
+  }
+  skipWelcome(): void {
+    if (this.closed || this.snapshot().welcomeSkipped) return;
+    this.patch({ welcomeSkipped: true });
+    this.persistPreferences();
   }
   setView(view: "grid" | "list"): void {
     if (view !== "grid" && view !== "list") throw new Error("Invalid library view");
@@ -237,14 +269,26 @@ export class LibraryViewState {
       throw new Error("Invalid library scroll position");
     this.patch({ scrollTop, scrollLeft });
   }
-  async refresh(reconcileSelection = false, retainedLimit?: number): Promise<void> {
+  private async readInteractivePage(query: LibraryQuery, sequence: number): Promise<LibraryQueryPage | undefined> {
+    // A utility read already sent cannot be recalled. Admit only the newest
+    // input when that read settles; local query state changes immediately.
+    if (this.interactivePage) {
+      await this.interactivePage.catch(() => undefined);
+      if (!this.live(sequence)) return undefined;
+    }
+    const page = this.client.page(query);
+    this.interactivePage = page;
+    try { return await page; }
+    finally { if (this.interactivePage === page) this.interactivePage = undefined; }
+  }
+  async refresh(reconcileSelection = false, retainedLimit?: number, interactive = false): Promise<void> {
     if (this.closed) return;
     const sequence = ++this.querySequence,
       query = { ...copy(this.snapshot().query), ...(retainedLimit ? { limit: retainedLimit } : {}) },
       selectedId = this.snapshot().selectedId;
     this.patch({ loading: true, error: null });
     try {
-      const page = await this.client.page(query);
+      const page = await (interactive ? this.readInteractivePage(query, sequence) : this.client.page(query));
       if (!this.live(sequence) || page === undefined) return;
       this.patch({ page, pageStart: 0, loading: false, updating: false, error: null });
       if (reconcileSelection && selectedId && this.snapshot().selectedId === selectedId) {
@@ -269,6 +313,23 @@ export class LibraryViewState {
     this.windowRefresh = work;
     try { await promise; }
     finally { if (this.windowRefresh === work) this.windowRefresh = undefined; }
+  }
+  async repairPageBands(): Promise<LibraryQueryBandPage | undefined> {
+    const prior = this.snapshot(), sequence = this.querySequence, intent = this.pageIntent();
+    if (prior.route !== "library" || !prior.page || prior.loading || prior.loadingMore) return undefined;
+    const limit = Math.min(128, Math.max(prior.query.limit ?? 64, prior.page.items.length));
+    const awayFromHead = prior.pageStart > 0 || prior.scrollTop > 0;
+    const anchorId = awayFromHead ? prior.page.items[0]?.id : undefined;
+    const pair = await this.client.pageWithBands({ ...prior.query, limit }, anchorId);
+    const current = this.snapshot();
+    if (!pair || !this.live(sequence) || intent !== this.pageIntent() || current.route !== "library" ||
+      current.query !== prior.query || current.page !== prior.page || current.loadingMore ||
+      (current.pageStart > 0 || current.scrollTop > 0) !== awayFromHead ||
+      pair.page.revision !== pair.bands.revision) return undefined;
+    const lostAnchor = anchorId !== undefined && pair.anchorFound === false;
+    this.patch({ page: { ...pair.page, joinedBands: pair.bands }, pageStart: pair.pageStart,
+      ...(lostAnchor ? { scrollTop: 0, scrollLeft: 0 } : {}) });
+    return pair.bands;
   }
   private pageIntent(): string {
     return `${this.pageCommandSequence}:${this.navigationSequence}`;

@@ -134,9 +134,8 @@ function tintMatrix(color: readonly number[]): string {
   return `${color[0] / 255} 0 0 0 0 0 ${color[1] / 255} 0 0 0 0 0 ${color[2] / 255} 0 0 0 0 0 1 0`;
 }
 
-function modBadge(mod: FullMapModIconKey): string {
+function modBadge(symbol: string, color: ModColor): string {
   const attribution = FULL_MAP_MOD_ICON_ATTRIBUTION.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const color = MOD_COLORS[mod];
   // Match osu!web's color-mix(in srgb-linear, black, background 10%) without
   // requiring color-mix support in Electron. Black shadows and alpha are retained.
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="135" height="100" viewBox="0 0 135 100">
@@ -150,17 +149,25 @@ function modBadge(mod: FullMapModIconKey): string {
 </filter>
 </defs>
 <image x="0" y="0" width="135" height="100" href="${MOD_BADGE_BACKGROUND}" filter="url(#badge-color)"/>
-<image x="2" y="4" width="131" height="92" preserveAspectRatio="xMidYMid meet" href="${
-    MOD_SYMBOLS[mod]
-  }" filter="url(#symbol-dark)"/>
+<image x="2" y="4" width="131" height="92" preserveAspectRatio="xMidYMid meet" href="${symbol}" filter="url(#symbol-dark)"/>
 </svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
 // Build once at module load; playback only reuses the embedded SVGs.
 export const FULL_MAP_MOD_ICONS: Readonly<Record<FullMapModIconKey, string>> = Object.freeze(
-  Object.fromEntries((Object.keys(MOD_SYMBOLS) as FullMapModIconKey[]).map((mod) => [mod, modBadge(mod)])) as Record<
-    FullMapModIconKey,
-    string
-  >,
+  Object.fromEntries(
+    (Object.keys(MOD_SYMBOLS) as FullMapModIconKey[]).map((mod) => [mod, modBadge(MOD_SYMBOLS[mod], MOD_COLORS[mod])]),
+  ) as Record<FullMapModIconKey, string>,
 );
+
+// Hindsight drew this symbol for the library's rules badge. It is separate from the osu! artwork above.
+// Source: docs/design/library-rules-badge/lz-symbol.svg
+export const LAZER_RULES_SYMBOL_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="84" viewBox="0 0 120 84">
+<g fill="#fff" transform="translate(24 27) scale(1.2)">
+<path d="M0 0H7.5V17.5H26V25H0Z"/>
+<path d="M31 0H60V7L42.5 18H60V25H31V18L48.5 7H31Z"/>
+</g>
+</svg>`;
+
+export const LAZER_RULES_BADGE_ICON = modBadge(`data:image/svg+xml,${encodeURIComponent(LAZER_RULES_SYMBOL_SVG)}`, CONVERSION);

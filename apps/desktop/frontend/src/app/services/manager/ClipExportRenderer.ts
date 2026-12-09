@@ -9,6 +9,7 @@ import type { ClipExportOptions } from "./clip-export-types";
 import { drawSidePanel } from "./clip-side-panel-canvas";
 import type { ReadoutModel, ReadoutSettings } from "../analysis/readout-model";
 import { rewindFontsReady } from "../../styles/fonts";
+import type { EndScreenRenderer } from "./end-screen/EndScreenRenderer";
 
 /** What the clip's column shows: the clip's display settings, with stats and timing gated by the options. */
 export function clipReadoutSettings(
@@ -42,8 +43,10 @@ export class ClipExportRenderer {
   private readonly pixels: Uint8Array;
   private readonly settings: Readonly<ReplayDisplaySettings>;
   private readonly showsColumn: boolean;
-  /** Whether the last render composed the stats column onto the canvas. */
-  private columnDrawn = false;
+  /** Only postprocessed frames need a 2D canvas readback. */
+  private frameContext?: CanvasRenderingContext2D;
+  private screenOutput?: CanvasRenderingContext2D;
+  private replayOnCanvas = false;
   private disposed = false;
   private captureLayers?: { dispose(): void };
 
@@ -155,9 +158,9 @@ export class ClipExportRenderer {
         this.renderer.gl.UNSIGNED_BYTE,
         this.pixels,
       );
-      if (this.mirrorCanvas || this.showsColumn) this.output.putImageData(this.imageData, 0, 0);
-      this.columnDrawn = false;
-      this.columnDrawn = this.drawStats();
+      this.replayOnCanvas = this.mirrorCanvas || this.showsColumn;
+      if (this.replayOnCanvas) this.output.putImageData(this.imageData, 0, 0);
+      this.frameContext = this.drawStats() ? this.output : undefined;
     } finally {
       if (previousTarget && (!previousTarget.baseTexture || previousTarget.baseTexture.destroyed)) {
         // A slider can be evicted between offline frames. Its old texture frame
@@ -171,6 +174,25 @@ export class ClipExportRenderer {
         this.renderer.renderingToScreen = previousRenderingToScreen;
       }
     }
+  }
+
+  renderEndScreenFrame(endScreen: Pick<EndScreenRenderer, "compose">, u: number, replayVisible: boolean): void {
+    if (this.disposed) throw new Error("The clip renderer has been disposed");
+    if (!this.screenOutput) {
+      const canvas = this.canvas.ownerDocument.createElement("canvas");
+      canvas.width = this.canvas.width;
+      canvas.height = this.canvas.height;
+      const context = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
+      if (!context) throw new Error("The end screen output canvas is unavailable");
+      this.screenOutput = context;
+    }
+    if (replayVisible && !this.replayOnCanvas) {
+      this.output.putImageData(this.imageData, 0, 0);
+      this.replayOnCanvas = true;
+    }
+    this.screenOutput.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    endScreen.compose(this.screenOutput, replayVisible ? this.canvas : undefined, u);
+    this.frameContext = this.screenOutput;
   }
 
   /** Draws the stats column over the composed frame. Returns whether it drew anything. */
@@ -189,10 +211,8 @@ export class ClipExportRenderer {
   /** Top-left RGBA rows, including the stats column when the last render drew it. */
   readFrame(): Uint8ClampedArray {
     if (this.disposed) throw new Error("The clip renderer has been disposed");
-    // The column is composed after the GPU readback. Read it too, rather than
-    // submitting the reusable GPU buffer with the statistics missing.
-    return this.columnDrawn
-      ? this.output.getImageData(0, 0, this.canvas.width, this.canvas.height).data
+    return this.frameContext
+      ? this.frameContext.getImageData(0, 0, this.canvas.width, this.canvas.height).data
       : this.imageData.data;
   }
 
@@ -202,6 +222,8 @@ export class ClipExportRenderer {
     try {
       this.endCapture();
     } finally {
+      this.frameContext = undefined;
+      this.screenOutput = undefined;
       this.target.destroy(true);
     }
   }

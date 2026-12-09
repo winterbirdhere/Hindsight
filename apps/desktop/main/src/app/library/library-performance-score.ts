@@ -29,24 +29,28 @@ const acronyms:Record<OsuClassicMod,string>={TOUCH_DEVICE:"TD",EASY:"EZ",HALF_TI
   DOUBLE_TIME:"DT",NIGHT_CORE:"NC",HIDDEN:"HD",FLASH_LIGHT:"FL",AUTO_PLAY:"AT",AUTO_PILOT:"AP",RELAX:"RX",SPUN_OUT:"SO",SCORE_V2:"V2"};
 const supportedMask=Object.values(ReplayModBit).reduce((mask,value)=>mask|value,0);
 
+function performanceProfile(mode:PerformanceMode,mods:readonly LazerMod[]|null):Profile|Unknown {
+  const value=mapPerformanceIdentity("0".repeat(64),mode,mods);
+  return value.state==="ready"?{state:"known",mode,mods:value.mods,inputKey:metricInputKey({version:"library-score-profile-v1",mode,mods:value.mods})}:value;
+}
+
+export function libraryStablePerformanceProfile(modsBitmask:unknown):Profile|Unknown {
+  if(!count(modsBitmask)||(modsBitmask&~supportedMask)!==0)return unknown("unsupported-legacy-mod-mask");
+  return performanceProfile("stable",modsFromBitmask(modsBitmask).map(mod=>({acronym:acronyms[mod]})));
+}
+
 export function resolveLibraryPerformanceProfile(input:LibraryPerformanceScoreEvidence):Profile|Unknown {
   if(input.trailerStatus==="invalid"||input.embeddedRequired&&!input.trailer)return unknown("embedded-native-metadata-unavailable");
   const native=input.native&&!input.native.isLegacyScore?input.native:undefined;
   const intrinsic=input.nativeRequired||!!native||!!input.trailer||(input.header?.version??0)>=30000000;
-  let mode:PerformanceMode="stable",mods:readonly LazerMod[]|null=null;
+  let mods:readonly LazerMod[]|null;
   if(input.trailer)mods=input.trailer.mods;
   else if(input.nativeConflict||input.profileConflict)return unknown("conflicting-score-profile-evidence");
   else if(native)mods=Array.isArray(native.mods)?native.mods:null;
   else if(intrinsic||input.origin==="lazer")return unknown("native-mod-settings-unavailable");
   else if(input.origin==="unknown")return unknown("recording-origin-unavailable");
-  else {
-    const mask=input.header?.modsBitmask;
-    if(!count(mask)||(mask&~supportedMask)!==0)return unknown("unsupported-legacy-mod-mask");
-    mods=modsFromBitmask(mask).map(mod=>({acronym:acronyms[mod]}));
-  }
-  if(intrinsic||input.origin==="lazer")mode=mods?.some(mod=>record(mod)&&mod.acronym==="CL")?"lazer-classic":"lazer";
-  const value=mapPerformanceIdentity("0".repeat(64),mode,mods);
-  return value.state==="ready"?{state:"known",mode,mods:value.mods,inputKey:metricInputKey({version:"library-score-profile-v1",mode,mods:value.mods})}:value;
+  else return libraryStablePerformanceProfile(input.header?.modsBitmask);
+  return performanceProfile(mods?.some(mod=>record(mod)&&mod.acronym==="CL")?"lazer-classic":"lazer",mods);
 }
 
 const aliases={great:["Great","great"],ok:["Ok","ok"],meh:["Meh","meh"],miss:["Miss","miss"],
@@ -90,9 +94,10 @@ export function qualifyLibraryAggregateScore(input:LibraryPerformanceScoreEviden
         return unknown("saved-score-unavailable");
       const basic=[header.counts.great,header.counts.ok,header.counts.meh,header.counts.miss] as const;
       if(!basic.every(count)||basic.reduce((a,b)=>a+b,0)!==map.objectCount)return unknown("aggregate-object-coverage-incomplete");
-      const scoreV1=!profile.mods.some(mod=>mod.acronym==="V2"||mod.acronym==="SV2");
-      if(scoreV1&&!count(header.score))return unknown("saved-score-v1-unavailable");
-      const values={mode:"stable" as const,basic,maxCombo:header.maxCombo,...(scoreV1?{legacyScoreV1:header.score}:{})};
+      // Normal PP for Relax uses a reconstructed no-RX score. The saved RX total uses a different multiplier.
+      const useSavedTotal=!profile.mods.some(mod=>mod.acronym==="RX"||mod.acronym==="V2"||mod.acronym==="SV2");
+      if(useSavedTotal&&!count(header.score))return unknown("saved-score-v1-unavailable");
+      const values={mode:"stable" as const,basic,maxCombo:header.maxCombo,...(useSavedTotal?{legacyScoreV1:header.score}:{})};
       return{state:"known",profile,score:{...values,evidenceKey:metricInputKey(values)}};
     }
     if(input.nativeConflict&&!input.trailer)return unknown("conflicting-native-score-evidence");

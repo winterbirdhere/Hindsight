@@ -10,7 +10,11 @@ import { indexStableMaps, scanStableMaps } from "./sources/stable-maps-source";
 import { LibraryRebuildCoordinator } from "./library-rebuild-coordinator";
 import { LibraryUpdatePolicy } from "./library-update-policy";
 import { watchLibrarySource } from "./library-source-watch";
-import { LazerSource } from "./sources/lazer-source";
+import { isMapInspection,LazerSource } from "./sources/lazer-source";
+import type { NativeMapMemo,NativeMapSource } from "./library-native-map-catalogue";
+import { NativeMapLookupError } from "./library-native-map-catalogue";
+import { randomUUID } from "crypto";
+import { LibraryActivityGate } from "./library-activity-gate";
 import { scanLazerSource } from "./sources/lazer-scan";
 import { scanImportedReplays } from "./sources/imported-source";
 import { LibraryOriginIndex, LibraryOriginSnapshot, libraryOriginRevision, readLibraryOrigins } from "./library-origin-index";
@@ -20,6 +24,8 @@ import type { LibraryPreparedTarget, LibraryPreparationTicket } from "./library-
 import type { LibraryConsumedOrigin, LibraryNumericalInputRecipe } from "../../../../shared/library-analysis";
 import type { LibraryMetricTicket,LibraryAnalysisSettings } from "../../../../shared/replay-library-metrics";
 import type { LibraryNativeAdmission } from "./library-native-admission";
+import type { ReplayBlockDecoder } from "@rewind/osu-local/osr-reader";
+import { LibraryLzmaClient } from "./library-lzma-client";
 import type { LibraryIncidentEvidenceReceipt } from "../../../../shared/library-incidents";
 import { LibraryQueryApi,LibraryQueryOperation } from "./library-query-api";
 import { LibraryUserMetadataApi,LibraryUserMetadataOperation } from "./library-user-metadata-api";
@@ -33,6 +39,11 @@ import { LibrarySourceDeletionDriver } from "./library-source-deletion-driver";
 import { sparseObservation } from "./library-sparse-observation";
 
 type LibraryServiceChange = {ready:boolean;resourceRevision?:string;resourceChanges?:LibraryResourceChanges;statusOnly?:true};
+interface NativeMapRequest {
+  abort:AbortController;
+  done:Promise<void>;
+  subscribers:Map<string,{resolve:(result:NativeMapMemo)=>void;reject:(error:unknown)=>void}>;
+}
 
 export interface LibraryConfiguredSource extends LibrarySourceRegistration { songsRoot?: string; configuration?: "automatic" | "configured" }
 export interface LibraryServiceConfiguration {
@@ -57,6 +68,14 @@ export class LibraryService {
   private readonly updates: LibraryUpdatePolicy;
   private readonly sources: LibraryConfiguredSource[];
   private readonly native: LazerSource;
+  private readonly submissionDecoder: LibraryLzmaClient;
+  private readonly brokeredNative:boolean;
+  private readonly nativeMapRequests=new Map<string,NativeMapRequest>();
+  private readonly nativeMapInterests=new Map<string,NativeMapRequest>();
+  private readonly nativeOpenClaims=new Map<string,{source:NativeMapSource;md5:string;expires:number}>();
+  private readonly nativeRepairGate=new LibraryActivityGate();
+  private nativeRepair?:{abort:AbortController;done:Promise<void>;next?:string};
+  private nativeMapDrainFailure?:Error;
   private readonly sourceWatch: LibraryNativeWatch;
   private readonly origins: LibraryOriginIndex;
   private readonly indexMaintenance:LibraryIndexMaintenance;
@@ -124,6 +143,7 @@ export class LibraryService {
 
   private constructor(config: LibraryServiceConfiguration, snapshot: LibraryOriginSnapshot,nativeAdmission?:LibraryNativeAdmission) {
     this.originSnapshot = snapshot;
+    this.brokeredNative=!!nativeAdmission;
     this.store = new LibraryStore(join(config.directory, "library.sqlite"), config.sessionId, sha => this.originSnapshot.state === "error"
       ? { client: "unknown", provenance: "unavailable" } : this.originSnapshot.entries.get(sha));
     this.metricApi = new LibraryMetricApi(this.store.metrics);
@@ -167,17 +187,26 @@ export class LibraryService {
       page: after => this.store.reprojectSourceMetrics(after, 1), complete: revision => this.store.completeSourceMetricRevision(revision),
     });
     const owned = join(config.directory, "imports");
-    this.importer = new ReplayImporter(this.store, owned);
+    const native = this.native = new LazerSource(() => config.nativeExecutable,nativeAdmission,true);
+    this.submissionDecoder = new LibraryLzmaClient(() => config.nativeExecutable, undefined, nativeAdmission);
+    const decodeSubmission: ReplayBlockDecoder = (bytes, request) => native.runAlongsideSourceReads(
+      signal => this.submissionDecoder.decode(bytes, { ...request, signal }), request.signal);
+    this.importer = new ReplayImporter(this.store, owned, decodeSubmission, !!nativeAdmission);
     this.sources = [...config.sources.map(source => ({ ...source })), { id: "imports", kind: "imported", directory: owned }];
-    const native = this.native = new LazerSource(() => config.nativeExecutable,nativeAdmission);
+    // Only a brokered decoder can acknowledge viewer priority while waiting on the external native permit.
+    const withScoreMetadata = (options: ReplayFolderScanOptions): ReplayFolderScanOptions => {
+      const waitForNative = nativeAdmission ? options.waitForNative : undefined;
+      return { ...options, waitForNative, decodeSubmission: waitForNative
+        ? (bytes, request) => waitForNative(decodeSubmission(bytes, request)) : decodeSubmission };
+    };
     this.sourceWatch = new LibraryNativeWatch(() => config.nativeExecutable);
     const adapters: Record<string, SourceScanAdapter> = Object.create(null);
     try {
       this.store.reconcileSources(this.sources);
       for (const source of this.sources) {
-        if (source.kind === "replays") adapters[source.id] = options => scanReplayFolder(source.directory, options);
+        if (source.kind === "replays") adapters[source.id] = options => scanReplayFolder(source.directory, withScoreMetadata(options));
         else if (source.kind === "lazer") adapters[source.id] = options => scanLazerSource(native, source.directory,
-          {...options,...(!nativeAdmission?{waitForNative:undefined}:{})});
+          withScoreMetadata(options));
         else if (source.kind === "stable") adapters[source.id] = async function* (this: LibraryService, options: SourceScanOptions) {
           try {
             await indexStableMaps(this.store, source.id, source.directory, resolve(source.songsRoot as string),
@@ -190,9 +219,9 @@ export class LibraryService {
             this.mapErrors.set(source.id, error instanceof Error ? error.message : "Map metadata index failed");
           }
           options.onProgress?.({ phase: "checking-replays", completed: 0, unit: "replay-observations" });
-          yield* scanStableScores(source.directory, options);
+          yield* scanStableScores(source.directory, withScoreMetadata(options));
         }.bind(this);
-        else adapters[source.id] = options => scanImportedReplays(this.importLocations(), options);
+        else adapters[source.id] = options => scanImportedReplays(this.importLocations(), withScoreMetadata(options));
       }
       const scanStates = new Map<string, string>();
       this.scans = new LibraryScanCoordinator(this.store, adapters, (status, statusOnly) => {
@@ -200,16 +229,20 @@ export class LibraryService {
         const key = JSON.stringify([status.state, status.error, status.failureReason]);
         if (scanStates.get(status.sourceId) === key) return;
         scanStates.set(status.sourceId, key);
+        if(this.sources.some(s=>s.id===status.sourceId&&s.kind==="lazer")&&["queued","complete","stopped","error"].includes(status.state)){
+          this.cancelNativeMapRequests();if(status.state==="complete")this.scheduleNativeMapRecovery(status.sourceId);
+        }
         this.publishLibraryChange();
       },sparseObservation);
       const rebuildAdapters = { ...adapters };
       const mapAdapters: ConstructorParameters<typeof LibraryRebuildCoordinator>[2] = Object.fromEntries(this.sources
         .filter(source => source.kind === "stable").map(source => [source.id,
-          (options: ReplayFolderScanOptions) => scanStableMaps(source.directory, resolve(source.songsRoot as string), options)]));
-      for (const source of this.sources) if (source.kind === "stable") rebuildAdapters[source.id] = options => scanStableScores(source.directory, options);
+          (options: ReplayFolderScanOptions) => scanStableMaps(source.directory, resolve(source.songsRoot as string), options,
+            this.store.stableMapRecoveryInputs(source.id))]));
+      for (const source of this.sources) if (source.kind === "stable") rebuildAdapters[source.id] = options => scanStableScores(source.directory, withScoreMetadata(options));
       this.rebuilds = new LibraryRebuildCoordinator(this.store, rebuildAdapters, mapAdapters, async () => {
         for (const source of this.sources) this.scans.stop(source.id);
-        await this.scans.idle();
+        await Promise.all([this.scans.idle(),this.drainNativeMapRequests()]);
       });
       this.updates = new LibraryUpdatePolicy(this.sources.map(source => source.id), this.store.updateMode(), {
         enabled: id => this.store.sourceEnabled(id), held: () => this.rebuilds.busy||this.deletionHeld,
@@ -262,13 +295,14 @@ export class LibraryService {
     if (this.deletionHeld) throw new Error("Library sources are busy with another deletion");
     this.checkDeletionConflicts();
     this.deletionHeld = true;
+    this.cancelNativeMapRequests();
     const release = () => {
       this.deletionHeld = false;
       if (!this.closing) { this.updates.resumePending(); this.indexMaintenance.wake(); }
     };
     try {
       await this.updates.yieldBackgroundScans();
-      await this.scans.drain();
+      await Promise.all([this.scans.drain(),this.drainNativeMapRequests()]);
     } catch (error) {
       // Neither the source adapters nor another operation may take this owner's place
       // while its scan cleanup is unverified. Preserve the original drain error.
@@ -364,6 +398,143 @@ export class LibraryService {
   prepareMap(md5: string, after?: LibraryLocationCursor, limit = 8) {
     this.checkOpen(); return this.store.openMapCandidates(md5, after, limit);
   }
+  private cancelNativeMapRequests():void {
+    this.nativeOpenClaims.clear();
+    if(this.nativeRepair){this.nativeRepair.next=undefined;this.nativeRepair.abort.abort();}
+    for(const request of this.nativeMapRequests.values())request.abort.abort(new Error("Native chart lookup superseded"));
+  }
+  private async drainNativeMapRequests():Promise<void> {
+    await Promise.allSettled([this.nativeRepair?.done,...[...this.nativeMapRequests.values()].map(request=>request.done)]);
+    if(this.nativeMapDrainFailure)throw this.nativeMapDrainFailure;
+  }
+  /** A successful native scan can supply a previously missing chart. Only failed exact-map
+   * requests are probed on a new source epoch. Positive map rows drive paged re-admission. */
+  private scheduleNativeMapRecovery(id:string):void {
+    if(this.closing||this.importAbort.signal.aborted||this.deletionHeld||this.rebuilds.busy)return;
+    if(this.nativeRepair){
+      if(this.nativeRepair.abort.signal.aborted)this.nativeRepair.next=id;
+      return;
+    }
+    const abort=new AbortController(),signal=abort.signal;
+    const done=this.nativeRepairGate.run(async()=>{
+      const source=this.store.nativeMaps.source(id);
+      this.store.nativeMaps.synchronize(id,source);
+      if(!source)return;
+      const progress=this.store.nativeMaps.recoveryProgress(source);if(progress.done)return;
+      const seen=new Set<string>();let chartError=progress.chartError;
+      let pages=0,after=progress.after;
+      do{
+        await this.nativeRepairGate.checkpoint(signal);
+        const page=this.store.nativeMaps.failurePage(after);pages++;
+        for(const md5 of page.hashes){
+          if(seen.has(md5))continue;
+          seen.add(md5);
+          await this.nativeRepairGate.checkpoint(signal);
+          try{const work=this.resolveNativeMap(md5);await (this.brokeredNative?this.nativeRepairGate.waitForExternal(work,signal):work);}
+          catch(error){signal.throwIfAborted();if(!(error instanceof NativeMapLookupError)||!error.chartSpecific)throw error;chartError??=error.message;}
+        }
+        after=page.next;
+      }while(after&&pages<16&&seen.size<=128-32);
+      signal.throwIfAborted();this.store.nativeMaps.finishRecovery(source,progress.failureRevision,after,chartError);
+      if(after||chartError)this.mapErrors.set(id,chartError??"Additional failed chart lookups remain for the next source check");
+      else this.mapErrors.delete(id);
+    },signal).catch(error=>{
+      if(!signal.aborted)this.mapErrors.set(id,String(error instanceof Error?error.message:error).slice(0,512));
+    }).finally(()=>{
+      const next=this.nativeRepair?.next;this.nativeRepair=undefined;
+      if(next)this.scheduleNativeMapRecovery(next);
+    });
+    this.nativeRepair={abort,done};
+  }
+  private nativeMapSource(md5:string){
+    this.checkOpen();
+    if(typeof md5!=="string"||!/^[a-f0-9]{32}$/.test(md5))throw Error("Invalid exact chart identity");
+    const registration=this.sources.find(source=>source.kind==="lazer");
+    return registration?this.store.nativeMaps.source(registration.id):undefined;
+  }
+  prepareCachedNativeMap(md5:string):NativeMapMemo {
+    this.checkOpen();
+    if(typeof md5!=="string"||!/^[a-f0-9]{32}$/.test(md5))throw Error("Invalid exact chart identity");
+    const registration=this.sources.find(source=>source.kind==="lazer");
+    if(!registration||!this.store.nativeMaps.hasIndexedPositive(registration.id,md5))return{items:[]};
+    const source=this.nativeMapSource(md5);
+    return source?this.store.nativeMaps.cached(source,md5)??{items:[]}:{items:[]};
+  }
+  private lookupSource(md5:string) {
+    const source=this.nativeMapSource(md5),registration=this.sources.find(s=>s.kind==="lazer");
+    if(this.nativeMapDrainFailure)throw this.nativeMapDrainFailure;
+    if(!registration||!this.store.sourceEnabled(registration.id))return undefined;
+    this.store.nativeMaps.synchronize(registration.id,source);
+    if(!source)throw Error("Configured native chart source unavailable");
+    if(this.rebuilds.busy||this.deletionHeld)throw Error("Native chart source is busy");
+    return source;
+  }
+  /** The ordinary viewer already owns foreground demand. Its resource session queries the
+   * exact map while the background native admission bridge stays held. */
+  prepareNativeMapLookup(md5:string):NativeMapMemo|{claim:{id:string;md5:string;sourceId:string;directory:string}} {
+    const source=this.lookupSource(md5);if(!source)return{items:[]};
+    const memo=this.store.nativeMaps.cached(source,md5);if(memo)return memo;
+    const now=performance.now();
+    for(const [id,claim] of this.nativeOpenClaims)if(claim.expires<=now)this.nativeOpenClaims.delete(id);
+    if(this.nativeOpenClaims.size>=4)throw Error("Foreground chart lookup capacity reached");
+    const id=randomUUID();
+    this.nativeOpenClaims.set(id,{source,md5,expires:now+30_000});
+    return{claim:{id,md5,sourceId:source.id,directory:source.directory}};
+  }
+  commitNativeMapLookup(id:string,result:unknown):NativeMapMemo {
+    this.checkOpen();
+    const claim=this.nativeOpenClaims.get(id);this.nativeOpenClaims.delete(id);
+    if(!claim||claim.expires<=performance.now()||this.deletionHeld||this.rebuilds.busy)throw Error("Foreground chart lookup expired");
+    if(!isMapInspection(result,claim.source.directory,claim.md5))throw Error("Invalid foreground chart lookup response");
+    return this.store.nativeMaps.record(claim.source,claim.md5,result);
+  }
+  releaseNativeMapLookup(id:string):null {this.nativeOpenClaims.delete(id);return null;}
+  async resolveNativeMap(md5:string,lookupId:string=randomUUID()):Promise<NativeMapMemo> {
+    if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(lookupId)||this.nativeMapInterests.has(lookupId))throw Error("Invalid native chart lookup identity");
+    const source=this.lookupSource(md5);
+    if(!source)return {items:[]};
+    const memo=this.store.nativeMaps.cached(source,md5);if(memo)return memo;
+    if(this.viewerDemand&&!this.brokeredNative)throw Error("Native chart source is busy");
+    const key=JSON.stringify([source.id,source.revision,source.stamp,md5]);
+    let request=this.nativeMapRequests.get(key);
+    if(this.nativeMapInterests.size>=8||!request&&this.nativeMapRequests.size>=4)throw Error("Native chart lookup capacity reached");
+    if(!request){
+      const owned:NativeMapRequest={abort:new AbortController(),done:Promise.resolve(),subscribers:new Map()};
+      this.nativeMapRequests.set(key,owned);request=owned;
+      const retire=()=>{
+        this.nativeMapRequests.delete(key);
+        for(const id of owned.subscribers.keys())this.nativeMapInterests.delete(id);
+      };
+      owned.done=Promise.resolve().then(async()=>{
+        const signal=owned.abort.signal;signal.throwIfAborted();
+        const result=await this.native.resolveMap(source.directory,md5,signal);
+        signal.throwIfAborted();this.checkOpen();
+        const memo=this.store.nativeMaps.record(source,md5,result);
+        retire();
+        for(const interest of owned.subscribers.values())interest.resolve(memo);
+      }).catch(error=>{
+        if(error instanceof Error&&"libraryNativeOwnershipUncertain" in error&&error.libraryNativeOwnershipUncertain===true)this.nativeMapDrainFailure??=error;
+        retire();
+        for(const interest of owned.subscribers.values())interest.reject(error);
+      }).finally(()=>owned.subscribers.clear());
+    }
+    request.abort.signal.throwIfAborted();
+    this.nativeMapInterests.set(lookupId,request);
+    return new Promise<NativeMapMemo>((resolve,reject)=>request.subscribers.set(lookupId,{resolve,reject}));
+  }
+  async cancelNativeMapLookup(lookupId:string):Promise<null> {
+    const request=this.nativeMapInterests.get(lookupId),subscriber=request?.subscribers.get(lookupId);
+    if(!request||!subscriber)return null;
+    const reason=new Error("Native chart lookup cancelled");
+    if(request.subscribers.size===1){
+      request.abort.abort(reason);await request.done;
+      if(this.nativeMapDrainFailure)throw this.nativeMapDrainFailure;
+    }else{
+      request.subscribers.delete(lookupId);this.nativeMapInterests.delete(lookupId);
+      subscriber.reject(reason);
+    }
+    return null;
+  }
   commitOpen(ticket: LibraryLocationTicket, observation: LibraryLocationRefresh, map?: LibraryMapTicket) {
     this.checkOpen(); return this.store.commitLocationRefresh(ticket, observation, map);
   }
@@ -374,29 +545,37 @@ export class LibraryService {
     this.source(id); if (!this.store.sourceEnabled(id)) throw new Error("Source is disabled");
     if (this.rebuilds.busy) throw new Error("Library rebuild is active"); this.origins.refresh(); this.updates.scanNow(id);
   }
-  stop(id: string): void { this.source(id); this.updates.stop(id); this.rebuilds.stop(); }
+  stop(id: string): void { if(this.source(id).kind==="lazer")this.cancelNativeMapRequests(); this.updates.stop(id); this.rebuilds.stop(); }
   rebuild(): void {
     if(this.deletionHeld)throw new Error("Source deletion is active");
-    this.checkOpen(); this.checkRecovered(); this.rebuilds.start(this.sources.filter(source => this.store.sourceEnabled(source.id)).map(source => source.id));
-    void this.rebuilds.idle().then(() => { if (!this.closing) { this.origins.refresh(); this.updates.resumePending(); } });
+    this.checkOpen(); this.checkRecovered(); this.cancelNativeMapRequests(); this.rebuilds.start(this.sources.filter(source => this.store.sourceEnabled(source.id)).map(source => source.id));
+    void this.rebuilds.idle().then(() => { if (!this.closing) {
+      const native=this.sources.find(source=>source.kind==="lazer");
+      if(this.rebuilds.status().state==="complete"&&native&&this.store.sourceEnabled(native.id))this.scheduleNativeMapRecovery(native.id);
+      this.origins.refresh(); this.updates.resumePending(); } });
   }
   stopRebuild(): void { this.checkOpen(); this.rebuilds.stop(); }
   setSourceEnabled(id: string, enabled: boolean): void {
     if(this.deletionHeld)throw new Error("Source deletion is active");
     if (this.source(id).kind === "imported") throw new Error("Explicit imports remain enabled");
     if(this.store.sourceEnabled(id)===enabled)return;
+    if(this.source(id).kind==="lazer")this.cancelNativeMapRequests();
     this.updates.stop(id); this.rebuilds.stop(); this.store.setSourceEnabled(id, enabled); this.updates.sourceChanged(id);
+    if(enabled&&this.source(id).kind==="lazer")this.scheduleNativeMapRecovery(id);
     // Query membership/display truth precedes separate durable availability admission.
     // Neither restarts the independent whole-library origin/version reconciliation pass.
   }
   async setViewerDemand(active: boolean,sparseRequestId?:string): Promise<void> {
-    this.checkOpen(); this.viewerDemand=active; await Promise.all([this.scans.setViewerDemand(active,sparseRequestId), this.importer.setViewerDemand(active), this.rebuilds.setViewerDemand(active), this.origins.setViewerDemand(active),this.indexMaintenance.setViewerDemand(active)]);
+    this.checkOpen(); this.viewerDemand=active;
+    const directReaders=active&&!this.brokeredNative?Promise.all([...this.nativeMapRequests.values()].map(request=>request.done)):undefined;
+    await Promise.all([directReaders,this.nativeRepairGate.setDemand(active),this.scans.setViewerDemand(active,sparseRequestId),this.importer.setViewerDemand(active),this.rebuilds.setViewerDemand(active),this.origins.setViewerDemand(active),this.indexMaintenance.setViewerDemand(active)]);
+    if(this.nativeMapDrainFailure)throw this.nativeMapDrainFailure;
     if(!active&&this.store.capabilityRecoveryPending())this.indexMaintenance.wake();
   }
   // Source-operation idle intentionally excludes viewer-parked metric maintenance.
   async idle(): Promise<void> { await this.recovery; await this.rebuilds.idle(); await this.updates.idle(); await this.scans.idle(); }
   async settleSourceMetrics(): Promise<void> { this.checkOpen(); await this.recovery; await this.origins.drain(); }
-  async settleIndexMaintenance():Promise<void> {this.checkOpen();await this.indexMaintenance.drain();}
+  async settleIndexMaintenance():Promise<void> {this.checkOpen();await this.nativeRepair?.done;await this.indexMaintenance.drain();}
   async importReplays(paths: readonly string[]):Promise<LibraryImportSummary> {
     this.checkOpen();
     if(this.deletionHeld)throw new Error("Source deletion is active");
@@ -412,11 +591,12 @@ export class LibraryService {
   close(): Promise<void> {
     if (!this.closing) {
       this.updates.close();
+      this.cancelNativeMapRequests();
       this.importAbort.abort();
       this.closing = (async () => {
         try {
           await this.deletionCoordinator.close();
-          const outcomes = await Promise.allSettled([this.recovery, this.rebuilds.close(), this.scans.close(), this.native.close(), this.sourceWatch.close(), this.origins.close(),this.indexMaintenance.close(), this.updates.idle(), ...this.imports]);
+          const outcomes = await Promise.allSettled([this.drainNativeMapRequests(),this.recovery,this.rebuilds.close(),this.scans.close(),this.native.close(),this.submissionDecoder.close(),this.sourceWatch.close(),this.origins.close(),this.indexMaintenance.close(),this.updates.idle(),...this.imports]);
           const failure = outcomes.find(outcome => outcome.status === "rejected" && outcome.reason?.name !== "AbortError");
           if (failure?.status === "rejected") throw failure.reason;
         }

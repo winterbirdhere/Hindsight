@@ -9,7 +9,7 @@ export function libraryQueryReadiness(db:ReadDatabase):LibraryQueryReadiness {
   const version=Number(db.prepare("PRAGMA user_version").get()?.user_version);
   // Older draft29 databases predate passive metric-owner lookup. Even an empty queue cannot
   // admit its SQL until the writer installs the actual capability and invalidates old groups.
-  if(version===29){
+  if(version>=29&&version<=31){
     if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='content_identity_metric_owners'").get())return "updating";
     const columns=new Set(db.prepare("PRAGMA table_info(content_identity_metric_owners)").all().map(row=>String(row.name)));
     if(["replay_id","owner_id"].some(column=>!columns.has(column)))return "updating";
@@ -20,7 +20,7 @@ export function libraryQueryReadiness(db:ReadDatabase):LibraryQueryReadiness {
   if(!dirty&&!scopes)return "settled";
   // 28 adds the deletion journal/tombstones; 29 retains these overlay guards with the capability above.
   // Unknown versions stay fenced when pending work requires a live overlay.
-  if(![24,25,26,27,28,29].includes(version)||tables.size!==2)return "updating";
+  if(![24,25,26,27,28,29,30,31].includes(version)||tables.size!==2)return "updating";
   const required:Record<string,string[]>={query_projection:["visible","source_mask","c_identity","analysis_algorithm","analysis_without_c"],
     query_projection_dirty:["flags"],query_projection_scopes:["kind"],sources:["id","kind","enabled","configured","config_revision"],locations:["replay_id","source_id","source_key","sha256","available"],
     incident_recipes:["replay_id","source_id","source_key","source_config_revision","source_epoch","location_epoch","scope","evidence"],

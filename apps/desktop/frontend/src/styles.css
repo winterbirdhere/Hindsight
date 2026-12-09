@@ -1,3 +1,19 @@
+@font-face {
+  font-family: "Hindsight Tabular";
+  src: url("~@fontsource/geist/files/geist-latin-300-normal.woff2") format("woff2");
+  font-weight: 300;
+  font-style: normal;
+  font-feature-settings: "tnum";
+}
+
+@font-face {
+  font-family: "Hindsight Tabular";
+  src: url("~@fontsource/geist/files/geist-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-feature-settings: "tnum";
+}
+
 html,
 body,
 #root {

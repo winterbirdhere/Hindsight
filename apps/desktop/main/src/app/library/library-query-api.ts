@@ -1,10 +1,10 @@
-import type { LibraryFacetField, LibraryFilter, LibraryQuery } from "../../../../shared/library-query";
+import type { LibraryComboIdentity, LibraryFacetField, LibraryFilter, LibraryQuery } from "../../../../shared/library-query";
 import { validateLibraryQuery } from "../../../../shared/library-query";
 import { assertLibraryQueryResponse, LibraryQueryReader } from "./library-query";
 import { LibraryQuerySnapshots } from "./library-query-snapshots";
 
-export const LIBRARY_QUERY_OPERATIONS=["query-page","query-preview","query-facets","query-bands","query-reveal","query-window","query-detail",
-  "query-same-map","query-collections","query-memberships","query-snapshot-create","query-snapshot-neighbors","query-snapshot-release","query-player-names"] as const;
+export const LIBRARY_QUERY_OPERATIONS=["query-page","query-page-bands","query-preview","query-facets","query-bands","query-reveal","query-window","query-detail",
+  "query-combo","query-same-map","query-collections","query-memberships","query-snapshot-create","query-snapshot-neighbors","query-snapshot-release","query-player-names","query-navigation-counts","query-most-replayed-maps"] as const;
 export type LibraryQueryOperation=typeof LIBRARY_QUERY_OPERATIONS[number];
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==="object"&&!Array.isArray(value);
 function options(value:unknown):Record<string,unknown>|undefined {if(value===undefined)return undefined;if(!record(value))throw new Error("Invalid library query options");return value;}
@@ -20,13 +20,17 @@ export class LibraryQueryApi {
     const opts=options(args.options);let result:unknown;
     switch(method){
       case "query-page":result=this.reader.page(query);break;
+      case "query-navigation-counts":result=this.reader.navigationCounts();break;
+      case "query-page-bands":result=this.reader.pageWithBands(query,args.anchorId as string|undefined);break;
       case "query-preview":result=this.reader.preview(query,args.draft as LibraryFilter|undefined);break;
       case "query-player-names":result={names:this.reader.playerNames()};break;
+      case "query-most-replayed-maps":result=this.reader.mostReplayedMaps(opts);break;
       case "query-facets":result=this.reader.facets(query,args.field as LibraryFacetField,opts);break;
       case "query-bands":result=this.reader.bands(query,opts);break;
       case "query-reveal":result=this.reader.reveal(query,args.replayId as string);break;
       case "query-window":result=this.reader.window(query,args.replayId as string,opts as {before:number});break;
       case "query-detail":result=this.reader.detail(args.replayId as string);break;
+      case "query-combo":result=this.reader.combo(args.identity as LibraryComboIdentity);break;
       case "query-same-map":result=this.reader.sameMap(args.replayId as string,query);break;
       case "query-collections":result=this.reader.collectionsPage(opts);break;
       case "query-memberships":result=this.reader.membershipsPage(args.replayId as string,opts);break;

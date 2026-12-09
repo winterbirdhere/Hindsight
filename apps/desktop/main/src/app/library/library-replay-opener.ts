@@ -1,4 +1,6 @@
 import { randomUUID } from "crypto";
+import { isIndependentLazerMap,isLocalLibraryResourcePath } from "./library-resource-reader";
+import { LibraryNativeDrainError } from "./library-native-admission";
 import type { LibraryReplayHandle, LibraryResourceChunk, LibraryResourceTransfer } from "../../../../shared/library-resources";
 import type { LibraryOperation } from "./library-process-client";
 import type { LibraryResourceOperation } from "./library-resource-server";
@@ -18,6 +20,7 @@ interface Dependencies {
   analysis?: boolean;
   observeLocation?(ticket:LibraryOpenLocation):void;
   observeMap?(ticket:LibraryOpenMap):void;
+  beforeNativeMap?():Promise<void>;
   metadata(method: LibraryOperation, args?: Record<string, unknown>): Promise<unknown>;
   resources: { request(method: LibraryResourceOperation, args?: Record<string, unknown>): Promise<unknown>; close(): Promise<void> };
   /** Internal alternate transaction for background preparation; the foreground default is unchanged. */
@@ -38,6 +41,40 @@ const text = (value: unknown) => typeof value === "string" && value.length > 0 &
 const cursor = (value: unknown): value is LibraryLocationCursor => !!value && typeof value === "object" && !Array.isArray(value) &&
   "sourceId" in value && text(value.sourceId) && "sourceKey" in value && typeof value.sourceKey === "string" &&
   value.sourceKey.length > 0 && value.sourceKey.length <= 32768;
+/** Only active score preparation and explicit replay opening use the native chart lookup. */
+function singleNativeMap(response:unknown,md5:string):LibraryOpenMap|undefined {
+  const page=response as {items:LibraryOpenMap[]};
+  if(!page || !Array.isArray(page.items) || page.items.length>1 || page.items.length===1 && !page.items[0])throw new Error("Invalid native chart response");
+  const map=page.items[0];
+  if(map && (map.md5!==md5 || !map.metadata || typeof map.directory!=="string" || typeof map.locator!=="string" || !isIndependentLazerMap(map)))
+    throw new Error("Invalid native chart ticket");
+  return map;
+}
+export async function resolveLibraryNativeMap(metadata:Dependencies["metadata"],md5:string,signal:AbortSignal):Promise<LibraryOpenMap|undefined> {
+  signal.throwIfAborted();
+  const lookupId=randomUUID();
+  const lookup=metadata("resolve-native-map",{md5,lookupId});
+  let cancellation:Promise<unknown>|undefined;
+  let rejectCancellation!:(failure:unknown)=>void;
+  const cancellationFailure=new Promise<never>((_,reject)=>{rejectCancellation=reject;});
+  const cancel=()=>{
+    cancellation??=Promise.resolve().then(()=>metadata("cancel-native-map-lookup",{lookupId})).then(ack=>{
+      if(ack!==null)throw new Error("Native chart lookup cancellation was not acknowledged");
+    }).catch(error=>{
+      throw new LibraryNativeDrainError(error instanceof Error?error.message:"Native chart lookup cancellation failed");
+    });
+    void cancellation.catch(rejectCancellation);
+  };
+  signal.addEventListener("abort",cancel,{once:true});
+  if(signal.aborted)cancel();
+  try{
+    const result=await Promise.race([lookup,cancellationFailure]);
+    signal.throwIfAborted();return singleNativeMap(result,md5);
+  }finally{
+    signal.removeEventListener("abort",cancel);
+    if(cancellation)await cancellation;
+  }
+}
 export class LibraryExactMapUnavailableError extends Error {
   constructor(readonly replayId: string, readonly beatmapMd5: string) {
     super("Exact beatmap is unavailable in enabled sources"); this.name = "LibraryExactMapUnavailableError";
@@ -64,16 +101,25 @@ export class LibraryReplayOpener {
     const check = () => { entry.controller.signal.throwIfAborted(); assertCurrent(); if (this.closed) throw new Error("Library replay opener closed"); };
     let after: LibraryLocationCursor | undefined, attempted = 0, lastError: { value: unknown } | undefined;
     let unavailable: LibraryExactMapUnavailableError | undefined;
+    let deferred: { ticket:LibraryOpenLocation; md5:string; sha256:string } | undefined;
+    let canResolve=true, nativeOnly=false;
+    const resolve = async (md5:string) => {
+      canResolve=false;check();
+      if(!this.deps.analysis)return this.foregroundMap(entry,md5,check);
+      await this.deps.beforeNativeMap?.(); check();
+      return resolveLibraryNativeMap(this.deps.metadata,md5,entry.controller.signal);
+    };
     try {
       do {
         check();
-        const page = await this.deps.metadata("prepare-open", { replayId, ...(this.deps.analysis ? {analysis:true} : {}), ...(after ? { after } : {}) }) as { items: LibraryOpenLocation[]; next?: LibraryLocationCursor };
+        const page: {items:LibraryOpenLocation[]; next?:LibraryLocationCursor} = nativeOnly && deferred ? {items:[deferred.ticket]} :
+          await this.deps.metadata("prepare-open", { replayId, ...(this.deps.analysis ? {analysis:true} : {}), ...(after ? { after } : {}) }) as { items: LibraryOpenLocation[]; next?: LibraryLocationCursor };
         check();
         if (!Array.isArray(page.items) || page.items.length > 8 || (page.next !== undefined &&
             (!cursor(page.next) || !page.items.length || JSON.stringify(page.next) === JSON.stringify(after))))
           throw new Error("Invalid selected replay location page");
         for (const ticket of page.items) {
-          if (++attempted > 64) throw new Error("Selected replay location attempt limit reached");
+          if (!nativeOnly && ++attempted > 64) throw new Error("Selected replay location attempt limit reached");
           if(reread){
             const original=reread.location;
             if(ticket.replayId!==original.replayId||ticket.sourceId!==original.sourceId||ticket.sourceKey!==original.sourceKey||
@@ -88,7 +134,17 @@ export class LibraryReplayOpener {
                 typeof prepared.receipt.sha256 !== "string" || !/^[a-f\d]{64}$/.test(prepared.receipt.sha256) ||
                 typeof prepared.nativeMap !== "boolean")
               throw new Error("Invalid verified replay receipt");
-            const map = await this.prepareMap(entry, prepared, check, replayId,reread); check();
+            if(nativeOnly && (deferred?.md5!==prepared.beatmapMd5 || deferred.sha256!==prepared.receipt.sha256))
+              throw new Error("Selected replay changed during native chart lookup");
+            const map = await this.prepareMap(entry, prepared, check, replayId, reread, nativeOnly, async()=>{
+              if(deferred && deferred.md5!==prepared.beatmapMd5){
+                canResolve=false;throw new Error("Selected replay locations disagree on exact map identity");
+              }
+              deferred??={ticket,md5:prepared.beatmapMd5,sha256:prepared.receipt.sha256!};
+              // Follow each existing score-backed and indexed route first. Reuse the last verified session if possible.
+              if(canResolve && !page.next && ticket===page.items[page.items.length-1])return resolve(prepared.beatmapMd5);
+              return undefined;
+            }); check();
             const publication={ticket,observation:prepared.receipt,...(map.ticket?{map:map.ticket}:{})};
             let descriptor: LibraryNumericalResourceDescriptor | undefined;
             if (this.deps.currentReplay && !this.deps.publish) {
@@ -125,13 +181,17 @@ export class LibraryReplayOpener {
             } else lastError = { value: error };
             try { if (currentReplay) await this.deps.currentReplay?.release(currentReplay); }
             finally { await this.releaseAttempt(entry); }
+            if(error instanceof LibraryNativeDrainError)throw error;
             check();
             if(reread)throw error;
           }
         }
         if (page.next && !page.items.length) throw new Error("Selected replay page did not advance");
         after = page.next;
-      } while (after);
+        if(nativeOnly)break;
+        // Later replay locations may have failed before reading a replay. Reopen the previously verified score once.
+        nativeOnly=!after && canResolve && deferred!==undefined;
+      } while (after || nativeOnly);
       if (lastError) throw lastError.value;
       throw unavailable ?? new Error("No enabled source can open this replay");
     } catch (error) {
@@ -139,7 +199,25 @@ export class LibraryReplayOpener {
       entry.controller.abort(); await this.releaseAttempt(entry); throw error;
     }
   }
-  private async prepareMap(entry: Entry, replay: PreparedReplay, check: () => void, replayId: string,reread?:LibraryRereadSelection): Promise<PreparedMap> {
+  private async foregroundMap(entry:Entry,md5:string,check:()=>void):Promise<LibraryOpenMap|undefined> {
+    const result=await this.deps.metadata("prepare-native-map-lookup",{md5}) as {claim?:{id:string;md5:string;sourceId:string;directory:string}};
+    if(!result?.claim){check();return singleNativeMap(result,md5);}
+    const {id,directory,sourceId}=result.claim;
+    if(!text(id))throw new Error("Invalid foreground chart claim");
+    try{
+      check();
+      if(result.claim.md5!==md5 || !text(sourceId) || typeof directory!=="string" || directory.length>32768 || !isLocalLibraryResourcePath(directory))
+        throw new Error("Invalid foreground chart claim");
+      const observation=await this.deps.resources.request("resolve-foreground-map",{sessionId:entry.sessionId,directory,md5});
+      check();
+      const page=await this.deps.metadata("commit-native-map-lookup",{claimId:id,result:observation});
+      check();const map=singleNativeMap(page,md5);
+      if(map && (map.sourceId!==sourceId || map.directory!==directory))throw new Error("Foreground chart source changed");
+      return map;
+    }finally{await this.deps.metadata("release-native-map-lookup",{claimId:id});}
+  }
+  private async prepareMap(entry: Entry, replay: PreparedReplay, check: () => void, replayId: string,reread:LibraryRereadSelection|undefined,
+    nativeOnly: boolean, resolveNative:()=>Promise<LibraryOpenMap|undefined>): Promise<PreparedMap> {
     const verify = (map: PreparedMap) => {
       if (map.md5 !== replay.beatmapMd5 || !/^[a-f\d]{64}$/.test(map.sha256) || !Array.isArray(map.storyboards) ||
           map.storyboards.length > 8192 || !map.storyboards.every(name => typeof name === "string" && name.length <= 512) ||
@@ -147,14 +225,14 @@ export class LibraryReplayOpener {
       return map;
     };
     let lastError: unknown, after: LibraryLocationCursor | undefined, attempted = 0;
-    if (replay.nativeMap&&!reread?.map) {
+    if (!nativeOnly && replay.nativeMap&&!reread?.map) {
       try { const map = await this.deps.resources.request("prepare-map", { sessionId: entry.sessionId }) as PreparedMap; check();
         if(reread&&map.ticket)throw new Error("Selected native map resource changed");
         return verify(map); }
       catch (error) { if(reread)throw error;lastError = error; check(); }
     }
     if(reread&&!reread.map)throw new Error("Selected native map is unavailable");
-    do {
+    while(!nativeOnly) {
       const page = await this.deps.metadata("prepare-map", { md5: replay.beatmapMd5, ...(after ? { after } : {}) }) as { items: LibraryOpenMap[]; next?: LibraryLocationCursor };
       check();
       if (!Array.isArray(page.items) || page.items.length > 8 || (page.next !== undefined &&
@@ -172,7 +250,28 @@ export class LibraryReplayOpener {
         } catch (error) { if(reread)throw error;lastError = error; check(); }
       }
       after = page.next;
-    } while (after);
+      if(!after)break;
+    }
+    const priorMap=reread?.map as LibraryOpenMap|undefined;
+    if(!reread || priorMap?.kind==="lazer"){
+      // A stale publication can reread its original, still-current native chart. It may not discover a replacement.
+      const candidate=priorMap ? singleNativeMap(await this.deps.metadata("prepare-map",{md5:replay.beatmapMd5,cachedNativeOnly:true}),replay.beatmapMd5) :
+        await resolveNative();
+      check();
+      if(priorMap && !candidate)throw new Error("Selected native chart is no longer available");
+      if(candidate){
+        if(priorMap && (!sameMap(priorMap,candidate) || priorMap.generation!==candidate.generation))
+          throw new Error("Selected native chart changed during preparation");
+        this.deps.observeMap?.(candidate);
+        const map=await this.deps.resources.request("prepare-map",{sessionId:entry.sessionId,candidate}) as PreparedMap;
+        check();
+        if(!map?.ticket || !sameMap(candidate,map.ticket) || candidate.generation!==map.ticket.generation ||
+          map.sha256!==candidate.metadata.nativeMapSha256)throw new Error("Selected native chart identity changed");
+        const verified=verify(map);
+        const ticket={...candidate,verifiedMapSha256:verified.sha256};
+        return {...verified,ticket};
+      }
+    }
     if (!replay.nativeMap && attempted === 0) throw new LibraryExactMapUnavailableError(replayId, replay.beatmapMd5);
     throw lastError ?? new Error("Exact beatmap could not be verified");
   }
@@ -214,7 +313,10 @@ export class LibraryReplayOpener {
       for (const entry of this.entries.values()) { entry.controller.abort(); entry.sessionId = undefined; entry.ready = false; }
       this.entries.clear();
       this.closing = (async () => {
-        const results = await Promise.allSettled([this.deps.resources.close(), Promise.allSettled([...this.operations])]);
+        const draining=Promise.allSettled([...this.operations]).then(results=>{
+          for(const item of results)if(item.status==="rejected" && item.reason instanceof LibraryNativeDrainError)throw item.reason;
+        });
+        const results = await Promise.allSettled([this.deps.resources.close(), draining]);
         const failed = results.find(result => result.status === "rejected"); if (failed?.status === "rejected") throw failed.reason;
       })();
     }

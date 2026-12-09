@@ -1,10 +1,12 @@
-import { LIBRARY_P_PRODUCER_VERSION } from "./library-performance-versions";
+import { LIBRARY_P_PRODUCER_VERSION, STABLE_RELAX_SCORE_REASON } from "./library-performance-versions";
 import type { DatabaseSync } from "node:sqlite";
 import type { LibraryMetricResult,LibraryMetricSlot } from "../../../../shared/replay-library-metrics";
 import type { LibraryPerformanceDependencies } from "./library-performance-dependencies";
 import type { LibraryPreparedResult } from "./library-preparation-store";
 import { LibraryMetricStore,libraryCapabilityAttempt } from "./library-metric-store";
 import { metricInputKey } from "./library-source-metrics";
+import { libraryStablePerformanceProfile } from "./library-performance-score";
+import { ReplayModBit } from "@osujs/core";
 
 interface Recipe {version:1;dependencies:LibraryPerformanceDependencies;results:LibraryPreparedResult[]}
 const slots:LibraryMetricSlot[]=["calculated-map","aggregate-pp","fc-pp"];
@@ -15,6 +17,30 @@ function validateDependencies(value:LibraryPerformanceDependencies):void {
 }
 const profile=(value:unknown)=>value==="lazer-classic"?"lazer":value;
 
+// R57 recorded the exact normalized mod profile in the earned result. A current
+// header is a fast hint only: disabled, replaced or merged sources can lose it.
+function oldRelaxProfiles(){
+  const profiles=new Map<string,boolean>(),masks=new Set<number>();
+  let complete=false;
+  const add=(mask:number)=>{
+    if(masks.has(mask))return;
+    masks.add(mask);
+    const profile=libraryStablePerformanceProfile(mask);
+    if(profile.state==="known")profiles.set(profile.inputKey,(mask&ReplayModBit.RELAX)!==0 && (mask&ReplayModBit.SCORE_V2)===0);
+  };
+  return (hash:unknown,mask:unknown)=>{
+    if(typeof hash!=="string"||!/^[a-f0-9]{64}$/.test(hash))return false;
+    if(typeof mask==="number"&&Number.isSafeInteger(mask)&&mask>=0&&mask<=0x7fffffff)add(mask);
+    if(!profiles.has(hash)&&!complete){
+      // The R57 Stable adapter accepted bits 0..14 plus ScoreV2. The latter
+      // never used ScoreV1. Enumerate each historical RX mask at most once.
+      for(let m=ReplayModBit.RELAX;m<2*ReplayModBit.PERFECT;m++)if(m&ReplayModBit.RELAX)add(m);
+      complete=true;
+    }
+    return profiles.get(hash)===true;
+  };
+}
+
 /** Retains bounded P mathematics separately from per-metric visibility policy.
  * All methods are internal to the caller's SQLite transaction; none admit work. */
 export class LibraryPerformanceRecipeStore {
@@ -23,6 +49,66 @@ export class LibraryPerformanceRecipeStore {
   static migrate(db:DatabaseSync):void {
     db.exec(`CREATE TABLE performance_recipes(replay_id TEXT PRIMARY KEY REFERENCES replays(id),
       native_required INTEGER NOT NULL,embedded_required INTEGER NOT NULL,payload TEXT); PRAGMA user_version=14;`);
+  }
+  /** Writer-only v30→31 conversion. Old immutable mathematics remain in the cache;
+   * only current earned targets and the retained recipe that can rebind them change. */
+  static migrateStableRelax(db:DatabaseSync,refresh:(ids:string[])=>void):void {
+    const isOld=oldRelaxProfiles(),affected=new Set<string>();
+    const eligible=(value:LibraryMetricResult,mask:unknown)=>value.fields.pp?.state==="known"&&
+      value.provenance.ruleset==="stable"&&isOld(value.provenance.profileHash,mask);
+    const corrected=(value:LibraryMetricResult)=>{
+      const provenance={...value.provenance};delete provenance.profileHash;
+      return {inputKey:metricInputKey({version:LIBRARY_P_PRODUCER_VERSION,map:provenance.mapSha256,slot:"aggregate-pp",reason:STABLE_RELAX_SCORE_REASON}),
+        fields:{pp:{state:"unknown" as const,reason:STABLE_RELAX_SCORE_REASON}},provenance};
+    };
+    const mask="coalesce(json_extract(r.metadata,'$.header.modsBitmask'),json_extract(r.metadata,'$.savedScore.header.modsBitmask'))";
+    const putRecipe=db.prepare("UPDATE performance_recipes SET payload=? WHERE replay_id=?");
+    const formerRaw=new Map<string,string>();
+    for(const row of db.prepare(`SELECT p.replay_id,p.payload,${mask} AS mask FROM performance_recipes p JOIN replays r ON r.id=p.replay_id
+      WHERE EXISTS(SELECT 1 FROM json_each(p.payload,'$.results') WHERE json_extract(value,'$.slot')='aggregate-pp'
+        AND json_extract(value,'$.provenance.ruleset')='stable' AND json_extract(value,'$.fields.pp.state')='known') ORDER BY p.replay_id`).iterate()){
+      const id=String(row.replay_id),recipe=JSON.parse(String(row.payload)) as Recipe;
+      const raw=recipe.results.find(v=>v.slot==="aggregate-pp"&&v.stage==="P"&&v.producerVersion===LIBRARY_P_PRODUCER_VERSION);
+      if(!raw||!eligible(raw,row.mask))continue;
+      formerRaw.set(id,raw.inputKey);
+      Object.assign(raw,corrected(raw));
+      putRecipe.run(JSON.stringify(recipe),id);
+      affected.add(id);
+    }
+    const oldTargets=db.prepare(`SELECT t.replay_id,t.input_key,c.payload,${mask} AS mask FROM metric_targets t
+      JOIN replays r ON r.id=t.replay_id JOIN metric_results c ON c.replay_id=t.replay_id AND c.slot=t.slot AND c.stage=t.stage
+        AND c.input_key=t.input_key AND c.producer_version=t.producer_version
+      WHERE t.slot='aggregate-pp' AND t.stage='P' AND t.producer_version=? AND json_extract(c.payload,'$.provenance.ruleset')='stable'
+        AND json_extract(c.payload,'$.fields.pp.state')='known' ORDER BY t.replay_id`);
+    const insert=db.prepare(`INSERT INTO metric_results(replay_id,slot,stage,input_key,producer_version,payload)
+      VALUES(?,'aggregate-pp','P',?,?,?) ON CONFLICT(replay_id,slot,stage,input_key,producer_version) DO UPDATE SET payload=excluded.payload`);
+    const generation=db.prepare("UPDATE counters SET value=value+1 WHERE key='metric-generation' RETURNING value");
+    const rebind=db.prepare("UPDATE metric_targets SET input_key=?,generation=? WHERE replay_id=? AND slot='aggregate-pp'");
+    const retire=db.prepare("DELETE FROM metric_jobs WHERE replay_id=? AND slot='aggregate-pp' AND stage='P'");
+    for(const row of oldTargets.iterate(LIBRARY_P_PRODUCER_VERSION)){
+      const id=String(row.replay_id),old=JSON.parse(String(row.payload)) as LibraryMetricResult;
+      if(!eligible(old,row.mask))continue;
+      const next=corrected(old),raw=formerRaw.get(id),visibility=raw&&row.input_key===metricInputKey({version:"library-p-visibility-v1",raw,visibility:"passed"})?"passed":"independent-aggregate";
+      const key=metricInputKey({version:"library-p-visibility-v1",raw:next.inputKey,visibility});
+      insert.run(id,key,LIBRARY_P_PRODUCER_VERSION,JSON.stringify({fields:next.fields,provenance:next.provenance}));
+      rebind.run(key,Number(generation.get()?.value),id);retire.run(id);affected.add(id);
+    }
+    // A legacy recording can carry a source PP even without a P recipe.
+    // In the normal-scoring RX view its earned value still requires replay evidence.
+    for(const row of db.prepare(`SELECT q.id FROM query_projection q JOIN replays r ON r.id=q.id WHERE q.pp IS NOT NULL
+      AND (q.recording_client='stable' OR q.recording_client IS NULL)
+      AND ((instr(q.mod_tokens,'|5258|')>0 AND instr(q.mod_tokens,'|5632|')=0 AND instr(q.mod_tokens,'|535632|')=0)
+        OR (q.mod_tokens IS NULL AND ((${mask} & 128)<>0 OR EXISTS
+          (SELECT 1 FROM json_each(r.metadata,'$.nativeScore.mods') WHERE value='RX' OR type='object' AND json_extract(value,'$.acronym')='RX'))))
+      AND NOT EXISTS(SELECT 1 FROM metric_targets t JOIN metric_results c ON c.replay_id=t.replay_id AND c.slot=t.slot AND c.stage=t.stage
+        AND c.input_key=t.input_key AND c.producer_version=t.producer_version WHERE t.replay_id=q.id AND t.slot='aggregate-pp'
+          AND json_extract(c.payload,'$.fields.pp.state')='known')`).iterate())
+      affected.add(String(row.id));
+    const aliases=db.prepare("SELECT replay_id FROM content_identity_metric_owners WHERE owner_id=?");
+    for(const id of [...affected])for(const row of aliases.iterate(id))affected.add(String(row.replay_id));
+    const ids=[...affected];
+    for(let i=0;i<ids.length;i+=64)refresh(ids.slice(i,i+64));
+    db.exec("PRAGMA user_version=31");
   }
   requirements(id:string):{nativeRequired:boolean;embeddedRequired:boolean} {
     const row=this.db.prepare("SELECT native_required,embedded_required FROM performance_recipes WHERE replay_id=?").get(id);

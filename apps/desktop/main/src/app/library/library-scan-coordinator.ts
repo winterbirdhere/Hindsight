@@ -7,6 +7,7 @@ import type { LibrarySourceScanProgress } from "../../../../shared/replay-librar
 import type { LibraryResourceScanIntent } from "./library-update-policy";
 import { catchUpContentIdentity } from "./library-content-catchup";
 import { LibraryNativeDrainError } from "./library-native-admission";
+import { checkpointAfterExternal } from "./library-activity-gate";
 
 export type SourceScanState = "idle" | "queued" | "scanning" | "waiting-for-viewer" | "stopped" | "complete" | "error";
 export interface SourceScanStatus { sourceId: string; state: SourceScanState; observations: number; progress?: LibrarySourceScanProgress; error?: string; failureReason?: SourceScanFailureReason }
@@ -130,7 +131,7 @@ export class LibraryScanCoordinator {
   private async waitForNative<T>(sourceId:string,signal:AbortSignal,work:Promise<T>):Promise<T>{
     if(this.waitingExternal)throw new Error("Overlapping native admission wait");this.waitingExternal=true;
     if(this.viewerDemand){this.update(sourceId,"waiting-for-viewer");this.acknowledge();}
-    let result:T;try{result=await work;}finally{this.waitingExternal=false;}await this.checkpoint(sourceId,signal);return result;
+    return checkpointAfterExternal(work.finally(() => { this.waitingExternal = false; }), () => this.checkpoint(sourceId, signal), signal);
   }
 
   scan(sourceId: string, resourceIntent: LibraryResourceScanIntent = "refresh"): Promise<void> {

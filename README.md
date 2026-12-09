@@ -2,7 +2,7 @@
 
 Hindsight is a desktop replay library and analyzer for osu!standard, based on **[Rewind](https://github.com/abstrakt8/rewind) by abstrakt**.
 
-This source tree contains **Hindsight 0.1.0**. Its desktop build targets Windows x64. See [version notes](PREVIEW-NOTES.md) and [known limitations](KNOWN-LIMITATIONS.md).
+This source tree contains **Hindsight 0.9.0**. Its desktop build targets Windows x64. See [version notes](PREVIEW-NOTES.md) and [known limitations](KNOWN-LIMITATIONS.md).
 
 ## What it does
 
@@ -14,32 +14,6 @@ This source tree contains **Hindsight 0.1.0**. Its desktop build targets Windows
 - Customize the viewer and skins, take screenshots and export replay clips to MP4.
 
 Only osu!standard is supported. To find your highest difficulty full combo, choose **Result → FC** and sort by **Replay SR** from high to low. The filter includes recorded full combos and plays that complete replay analysis confirms as full combos. Plays with unresolved outcomes appear under **Unknown**. [How Result works](KNOWN-LIMITATIONS.md#result-and-fc)
-
-## Feature tour
-
-### Replay playback
-
-Pause on a pattern to compare the cursor with the K1 and K2 input history. The incident inspector shows the timing of the selected tap and the misses grouped with it.
-
-![Paused replay with the cursor, K1 and K2 input history, and the incident inspector.](apps/desktop/docs/screenshots/replay-playback.jpg)
-
-### Export an MP4 clip
-
-Open More replay actions and choose Export clip. Set the start and end, then choose the resolution, frame rate, speed and whether to include audio.
-
-![MP4 export panel with clip range, resolution, frame rate, speed and audio settings.](apps/desktop/docs/screenshots/clip-export.jpg)
-
-### Full-map analysis
-
-See where your aim landed and whether your taps were early or late. Compare judgements and error causes across the map, then click the graph to open the replay at that point.
-
-![Full-map analysis showing aim, hit timing, judgements, error causes and a graph across the play.](apps/desktop/docs/screenshots/full-map-analysis.jpg)
-
-### Replay library
-
-Search your library, filter by source or mods, and sort by PP. Each card puts grade, accuracy, combo and misses together.
-
-![Replay library with filters and replay cards sorted by performance points.](apps/desktop/docs/screenshots/replay-library.jpg)
 
 ## First setup
 

@@ -16,7 +16,7 @@ Analysis reconstructs gameplay under the selected profile; it is not automatical
 
 Playback performance during background calculations has yet to be fully measured.
 
-On older or very large libraries, the FC filter and its result count can take longer to appear.
+The first open of an older library may spend time building its Full Combo lookup index. Filter response times depend on the library and hardware. A replay with a long incident list can still take time to display its first frame.
 
 ## Windows distribution
 

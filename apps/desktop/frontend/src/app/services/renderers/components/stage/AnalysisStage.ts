@@ -138,12 +138,12 @@ export class AnalysisStage {
       this.prepareCaptureLayers(this.captureLayers.options, this.captureLayers.settings, true);
       return;
     }
-    this.foregroundHUDPreparer.updateHUD(liveHudSettings(this.replayDisplaySettingsStore.settings));
     const { keyOverlayLength } = this.replayDisplaySettingsStore.settings;
     if (this.keyPressOverlayPreparer.keyPressOverlay.length !== keyOverlayLength) {
       this.setKeyOverlayLength(keyOverlayLength);
       this.applyFrame(this.liveFrame);
     }
+    this.foregroundHUDPreparer.updateHUD(liveHudSettings(this.replayDisplaySettingsStore.settings));
     const keyPressOverlayVisible = this.replayDisplaySettingsStore.settings.keyOverlapEnabled;
     if (!keyPressOverlayVisible && this.keyPressOverlayPreparer.container.visible) {
       // The overlay listens for wheel input on window. Clear its hover state as
@@ -200,7 +200,13 @@ export class AnalysisStage {
     const keys = this.keyPressOverlayPreparer.container;
     const timing = this.foregroundHUDPreparer.stats;
     // UR and bias are drawn by the clip's stats column, never as Pixi text.
-    const captureSettings = { ...settings, ...options.displaySettings, unstableRateEnabled: false, timingBiasEnabled: false };
+    const captureSettings = {
+      ...settings,
+      ...options.displaySettings,
+      keyOverlapEnabled: options.showKeys,
+      unstableRateEnabled: false,
+      timingBiasEnabled: false,
+    };
     const showHitErrorBar = options.showHitErrorBar ?? options.showTiming;
     if (options.showKeys && (updateKeys || !keys.visible)) this.keyPressOverlayPreparer.update();
     keys.visible = options.showKeys;

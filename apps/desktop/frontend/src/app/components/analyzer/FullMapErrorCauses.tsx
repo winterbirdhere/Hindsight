@@ -14,11 +14,10 @@ import {
   fullMapPanelHead,
   fullMapSectionLabel,
   FullMapSegmented,
-  inSmallWindow,
 } from "./full-map-styles";
 
 /** Name, count, share; the bar runs under all three. */
-const COLUMNS = "minmax(0, 1fr) auto 76px";
+const COLUMNS = "1fr auto 72px";
 
 const FAMILY_ROWS: ReadonlyArray<{ family: ErrorCauseFamily; label: string }> = [
   { family: "aim", label: "Aim" },
@@ -26,16 +25,19 @@ const FAMILY_ROWS: ReadonlyArray<{ family: ErrorCauseFamily; label: string }> = 
   { family: "notelock", label: "Notelock" },
 ];
 
-const nameStyle = { fontSize: 13, fontWeight: 600, color: REWIND_COLORS.textPrimary } as const;
+const nameStyle = { fontSize: 19, lineHeight: 1.2, fontWeight: 600, color: REWIND_COLORS.textPrimary } as const;
 const countStyle = {
   fontFamily: REWIND_FONTS.ui,
-  fontSize: 16,
+  fontSize: 27,
   fontWeight: 500,
+  lineHeight: 1,
+  letterSpacing: "-0.01em",
+  textAlign: "right",
   fontVariantNumeric: "tabular-nums",
   color: REWIND_COLORS.textPrimary,
 } as const;
 const shareStyle = {
-  fontSize: 12.5,
+  fontSize: 14,
   textAlign: "right",
   fontVariantNumeric: "tabular-nums",
   color: REWIND_COLORS.textTertiary,
@@ -82,10 +84,10 @@ function breakdownCard(
   return rows.map((row) => ({ label: row.label, value: String(row.shown), share: row.shown / familyTotal }));
 }
 
-/** One kind of error in a bar: as wide as its share of every error counted. */
-function Segment({ kind, count, total, color }: { kind: string; count: number; total: number; color: string }) {
-  if (count <= 0 || total <= 0) return null;
-  return <Box data-kind={kind} sx={{ flex: `0 0 ${(count / total) * 100}%`, backgroundColor: color }} />;
+/** Each unit of flex represents one of the errors in the current filter. */
+function Segment({ kind, count, color }: { kind: string; count: number; color: string }) {
+  if (count <= 0) return null;
+  return <Box data-kind={kind} style={{ flex: count, backgroundColor: color }} />;
 }
 
 /** One line of the list: a name, how many errors, their share of all, and a bar of what kind of errors they are. */
@@ -111,16 +113,19 @@ function CauseRow({
       component="section"
       aria-label={`${label}: ${count.total}`}
       data-testid="error-cause-row"
+      data-zero={count.total === 0 || undefined}
       {...(card ? { tabIndex: 0 } : {})}
       sx={{
         display: "grid",
         gridTemplateColumns: COLUMNS,
         alignItems: "baseline",
-        rowGap: "7px",
+        rowGap: "10px",
+        pt: "14px",
+        "&[data-zero]": { opacity: 0.55 },
         "&:focus-visible": REWIND_FOCUS_RING,
       }}
     >
-      <Box component="span" sx={{ ...nameStyle, ...(quiet && { color: REWIND_COLORS.textTertiary, fontWeight: 500 }) }}>
+      <Box component="span" sx={{ ...nameStyle, ...(quiet && { color: REWIND_COLORS.textTertiary, fontWeight: 400 }) }}>
         {label}
       </Box>
       <Box
@@ -140,19 +145,22 @@ function CauseRow({
         sx={{
           gridColumn: "1 / -1",
           display: "flex",
-          height: 6,
-          borderRadius: "3px",
+          height: 4,
+          borderRadius: "2px",
           overflow: "hidden",
-          backgroundColor: REWIND_COLORS.inset,
+          backgroundColor: REWIND_COLORS.hairlineSoft,
         }}
       >
         {quiet ? (
-          <Segment kind="none" count={count.total} total={total} color={REWIND_COLORS.textDim} />
+          <Segment kind="none" count={count.total} color={REWIND_COLORS.textDim} />
         ) : (
           <>
-            <Segment kind="miss" count={count.miss} total={total} color={REWIND_COLORS.judgementMiss} />
-            <Segment kind="slider" count={count.slider} total={total} color={REWIND_COLORS.sliderBreak} />
+            <Segment kind="miss" count={count.miss} color={REWIND_COLORS.judgementMiss} />
+            <Segment kind="slider" count={count.slider} color={REWIND_COLORS.sliderBreak} />
           </>
+        )}
+        {count.total > 0 && (
+          <Box data-kind="remainder" style={{ flex: total - count.total, backgroundColor: "transparent" }} />
         )}
       </Box>
     </Box>
@@ -193,15 +201,10 @@ export function FullMapErrorCauses({
   const rowCount = (count: ErrorCauseCount) => (missesOnly ? missesOf(count) : count);
   const total = causes.status === "ready" ? (missesOnly ? missTotal : causes.total) : 0;
   return (
-    <Box
-      component="section"
-      aria-label="Error causes"
-      sx={{ ...fullMapPanel, gridTemplateRows: "auto minmax(0, 1fr)", ...inSmallWindow({ minHeight: 200 }) }}
-    >
-      <Box sx={fullMapPanelHead}>
-        {/* At the head's top, where the other panels' names are, whatever the filter beside it does to the head. */}
-        <Box component="h2" sx={{ ...fullMapSectionLabel, m: 0, alignSelf: "flex-start" }}>
-          ERROR CAUSES
+    <Box component="section" aria-label="Error causes" sx={{ ...fullMapPanel, display: "block" }}>
+      <Box sx={{ ...fullMapPanelHead, mb: "4px" }}>
+        <Box component="h2" sx={{ ...fullMapSectionLabel, m: 0 }}>
+          Error causes
         </Box>
         {canFilter ? (
           <FullMapSegmented
@@ -219,11 +222,10 @@ export function FullMapErrorCauses({
               ml: "auto",
               fontFamily: REWIND_FONTS.ui,
               fontSize: 12.5,
-              // The name's line, not the page's 1.4: a taller line would make the head taller and push the name down.
               lineHeight: `${FULL_MAP_HEAD_HEIGHT}px`,
-              fontWeight: 500,
+              fontWeight: 400,
               fontVariantNumeric: "tabular-nums",
-              color: REWIND_COLORS.textPrimary,
+              color: REWIND_COLORS.textTertiary,
             }}
           >
             {total} {missesOnly ? (total === 1 ? "miss" : "misses") : total === 1 ? "error" : "errors"}
@@ -231,7 +233,7 @@ export function FullMapErrorCauses({
         ) : null}
       </Box>
       {causes.status === "ready" ? (
-        <Box sx={{ display: "flex", flexDirection: "column", gap: "clamp(5px, 1.3vh, 16px)", pt: "2px", minHeight: 0 }}>
+        <Box>
           {FAMILY_ROWS.map(({ family, label }) => (
             <CauseRow
               key={family}

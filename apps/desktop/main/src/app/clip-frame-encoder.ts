@@ -32,12 +32,21 @@ export function validateClipVideo(value: unknown): ClipExportVideo {
   )
     throw new Error("Invalid native clip video settings.");
   const validated = video as ClipExportVideo;
+  const { audioFadeOutSeconds } = validated;
+  if (
+    audioFadeOutSeconds !== undefined &&
+    (!Number.isFinite(audioFadeOutSeconds) ||
+      audioFadeOutSeconds <= 0 ||
+      audioFadeOutSeconds > validated.frameCount / validated.fps)
+  )
+    throw new Error("The clip audio fade is invalid.");
   return {
     width: validated.width,
     height: validated.height,
     fps: validated.fps,
     frameCount: validated.frameCount,
     audio: validated.audio,
+    ...(audioFadeOutSeconds !== undefined ? { audioFadeOutSeconds } : {}),
   };
 }
 
@@ -338,7 +347,10 @@ export class FFmpegClipFrameEncoder implements ClipFrameEncoder {
       this.checkActive();
       return;
     }
-    const duration = (this.video.frameCount / this.video.fps).toFixed(12);
+    const duration = this.video.frameCount / this.video.fps;
+    const fade = this.video.audioFadeOutSeconds;
+    let audioFilter = `aresample=48000,asetpts=PTS-STARTPTS,apad,atrim=duration=${duration.toFixed(12)}`;
+    if (fade !== undefined) audioFilter += `,afade=t=out:st=${(duration - fade).toFixed(12)}:d=${fade}`;
     this.mux = this.start(
       [
         "-hide_banner",
@@ -353,20 +365,7 @@ export class FFmpegClipFrameEncoder implements ClipFrameEncoder {
         ...(audio ? ["-protocol_whitelist", "file", "-i", audio] : []),
         "-map",
         "0:v:0",
-        ...(audio
-          ? [
-              "-map",
-              "1:a:0",
-              "-c:a",
-              "aac",
-              "-b:a",
-              "192000",
-              "-ar",
-              "48000",
-              "-af",
-              `aresample=48000,asetpts=PTS-STARTPTS,apad,atrim=duration=${duration}`,
-            ]
-          : ["-an"]),
+        ...(audio ? ["-map", "1:a:0", "-c:a", "aac", "-b:a", "192000", "-ar", "48000", "-af", audioFilter] : ["-an"]),
         "-c:v",
         "copy",
         "-movflags",

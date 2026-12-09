@@ -2,6 +2,7 @@ import type { LibrarySourceKind } from "./replay-library";
 import type { LibraryCurrentReplayReceipt } from "./library-current-replay";
 
 export const LIBRARY_RESOURCE_CHANNEL = "library:resource";
+export const LIBRARY_STORYBOARD_MAX_BYTES = 32 * 1024 * 1024;
 /** A verified replay has no usable exact-map candidate in the current enabled index.
  * This is an attempt result, not a permanent claim about files outside that index. */
 export interface LibraryExactMapUnavailable {

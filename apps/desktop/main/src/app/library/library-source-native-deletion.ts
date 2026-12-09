@@ -18,6 +18,7 @@ const NATIVE_CONVERSION_REFUSAL="This local osu!lazer source requires an unsuppo
 const hash=(value:unknown):value is string=>typeof value==="string"&&/^[a-f\d]{64}$/.test(value);
 const guid=(value:unknown):value is string=>typeof value==="string"&&/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/.test(value);
 const object=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==="object"&&!Array.isArray(value);
+const supportedSchemaVersion = (value: unknown) => value === 51 || value === 52 || value === 73;
 const diagnosticOperations=["associations","prepare","reconcile","acquire","verify","commit","abort","close","guard-acquire","guard-verify"];
 const diagnosticPhases=["client-before-open","client-after-write-lock","held-client-check","root-open","immutable-lease-open","immutable-realm-open","identity-guard-open","mutable-realm-open","realm-write-lock","native-operation"];
 export interface LibraryNativeDeletionDiagnostic { operation:string;reason:string;subphase:string;nativeErrorCode?:32|33 }
@@ -43,7 +44,7 @@ export function nativeDeletionReply(reply:LibraryDeletionHelperReply,status:stri
 }
 export function validateNativeAssociations(value:unknown,directory:string,replaySha256s:string[],knownScoreIds:string[]):LibraryNativeDeletionAssociations{
   if(!object(value)||value.complete!==true||value.basis!=="native-content-addressed-metadata"||typeof value.sourceDirectory!=="string"||
-    win32.resolve(value.sourceDirectory).toLowerCase()!==win32.resolve(directory).toLowerCase()||(value.schemaVersion!==51&&value.schemaVersion!==73)||
+    win32.resolve(value.sourceDirectory).toLowerCase()!==win32.resolve(directory).toLowerCase()||!supportedSchemaVersion(value.schemaVersion)||
     ![value.rootIdentity,value.databaseIdentity,value.databaseSha256,value.schemaFingerprint].every(hash)||!Number.isSafeInteger(value.liveRecordsScanned)||Number(value.liveRecordsScanned)<0||Number(value.liveRecordsScanned)>500000||
     !Array.isArray(value.requestedReplaySha256s)||value.requestedReplaySha256s.length!==replaySha256s.length||new Set(value.requestedReplaySha256s).size!==replaySha256s.length||
     value.requestedReplaySha256s.some(item=>!replaySha256s.includes(String(item)))||!Array.isArray(value.records)||value.records.length>128||
@@ -61,7 +62,7 @@ export async function inspectNativeDeletion(executable:string,directory:string,r
 }
 export function validateNativeDeletionPlan(value:unknown,directory:string,selections:LibraryNativeDeletionSelection[]):LibraryNativeDeletionPlan {
   if(!object(value)||value.version!==1||typeof value.sourceDirectory!=="string"||win32.resolve(value.sourceDirectory).toLowerCase()!==win32.resolve(directory).toLowerCase()||
-    ![value.rootIdentity,value.databaseIdentity,value.databaseSha256,value.schemaFingerprint,value.token].every(hash)||(value.schemaVersion!==51&&value.schemaVersion!==73)||
+    ![value.rootIdentity,value.databaseIdentity,value.databaseSha256,value.schemaFingerprint,value.token].every(hash)||!supportedSchemaVersion(value.schemaVersion)||
     !Array.isArray(value.records)||value.records.length!==selections.length||value.records.length<1||value.records.length>128||Buffer.byteLength(JSON.stringify(value))>120*1024)
     throw new Error("Invalid native deletion plan");
   const seen=new Set<string>();

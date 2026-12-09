@@ -5,13 +5,14 @@ import { useReadoutModel } from "../../hooks/readout";
 import { useCommonManagers } from "../../providers/TheaterProvider";
 import { STATS_OVERLAY } from "../../screens/analyzer/analyzer-layout";
 import { REWIND_COLORS, REWIND_FONTS } from "../../styles/tokens";
+import { statsTextShadowCss } from "../../styles/stats-text-shadow";
 
 const Divider = () => <Box data-divider sx={{ height: "1px", backgroundColor: REWIND_COLORS.statDivider }} />;
 const mono = (weight: number, size: number) => ({ fontFamily: REWIND_FONTS.mono, fontWeight: weight, fontSize: size }) as const;
 // With the shade the text needs only a soft shadow. Without it the art can be any colour: a tight dark edge on every
 // side, then a soft halo.
-const SHADED_TEXT_SHADOW = "0 1px 3px rgba(0,0,0,0.85)";
-const OUTLINED_TEXT_SHADOW = "0 0 2px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.95), 0 1px 4px rgba(0,0,0,0.9), 0 0 12px rgba(0,0,0,0.6)";
+const SHADED_TEXT_SHADOW = statsTextShadowCss(true);
+const OUTLINED_TEXT_SHADOW = statsTextShadowCss(false);
 
 /** Live stats in the art margin left of the playfield (README §4.1). The live stage reserves its strip; the shell hides it only when the stage is under 460 px wide. */
 export function StatsOverlay() {

@@ -4,7 +4,7 @@ import { setImmediate } from "timers/promises";
 import { parseLibraryScoreEvents } from "@rewind/osu-local/db-reader/library-scores";
 import type { LibrarySavedScore } from "@rewind/osu-local/db-reader/library-scores";
 import type { ReplayHeader } from "@rewind/osu-local/osr-reader/header";
-import { inspectReplayFile, freshContentIdentityMetadata, withoutFreshContentIdentity } from "./replay-file";
+import { inspectReplayFile, freshContentIdentityMetadata, cachedReplayMetadata, fatalReplayInspectionError } from "./replay-file";
 import { assertSourceUnchanged, readSourceDatabase, sameSourceStamp, sourceStamp } from "./source-file";
 import type { FileSourceObservation, ReplayFolderScanOptions } from "./replays-folder-source";
 
@@ -37,14 +37,22 @@ export async function* scanStableScores(root: string, options: ReplayFolderScanO
       if (cached?.available && cached.sha256 && cached.locator === locator) {
         const info = await stat(locator, { bigint: true });
         if (info.isFile() && sameSourceStamp(cached.metadata.stamp, sourceStamp(info))) {
-          yield { ...cached, metadata: { ...withoutFreshContentIdentity(cached.metadata), ...metadata } };
+          const replayMetadata = await cachedReplayMetadata(locator, cached.sha256, sourceStamp(info), cached.metadata, signal, options.decodeSubmission);
+          yield { ...cached, metadata: { ...replayMetadata, ...metadata } };
           continue;
         }
       }
-      yield { ...base, sha256: null, available: false, metadata: { ...metadata, fileState: "indexing" } };
+      const previousScore = cached?.metadata.savedScore as Partial<LibrarySavedScore> | undefined;
+      const previousState = cached?.metadata.fileState;
+      const knownUnavailable = cached?.available === false && cached.locator === locator &&
+        cached.sourceKey === savedScore.sourceKey && previousScore?.sourceKey === savedScore.sourceKey &&
+        (previousState === "missing" || previousState === "conflict" || previousState === "error");
+      // The exact saved row is already visible. Recheck its file and publish the current outcome.
+      if (!knownUnavailable)
+        yield { ...base, sha256: null, available: false, metadata: { ...metadata, fileState: "indexing" } };
       await checkpoint();
       if (fileTime < BigInt(0)) throw new Error("Saved score timestamp cannot identify a Windows replay cache file");
-      const replay = await inspectReplayFile(locator, signal, checkpoint);
+      const replay = await inspectReplayFile(locator, signal, checkpoint, undefined, options.decodeSubmission);
       if (!matchesSavedScore(savedScore.header, replay.header)) {
         yield { ...base, sha256: null, available: false,
           metadata: { ...metadata, fileState: "conflict", reason: "Replay cache header disagrees with the saved score" } };
@@ -53,7 +61,7 @@ export async function* scanStableScores(root: string, options: ReplayFolderScanO
       yield { ...base, sha256: replay.sha256, available: true,
         metadata: { ...metadata, header: replay.header, stamp: replay.stamp, ...freshContentIdentityMetadata(replay), fileState: "readable", validation: "header-only" } };
     } catch (error) {
-      if (signal?.aborted) throw error;
+      if (signal?.aborted || fatalReplayInspectionError(error)) throw error;
       yield { ...base, sha256: null, available: false, metadata: { ...metadata,
         fileState: (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "error",
         reason: typeof (error as Error).message === "string" ? (error as Error).message : "Replay cache read failed" } };

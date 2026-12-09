@@ -6,6 +6,8 @@ import { FULL_MAP_TIMING_COLORS } from "./FullMapAnalysisCharts";
 import {
   clamp,
   finite,
+  formatMeanOffset,
+  formatMetric,
   formatPercent,
   formatSignedMilliseconds,
   formatWindow,
@@ -19,8 +21,6 @@ import {
   inSmallWindow,
 } from "./full-map-styles";
 
-/** The bars: the page's ink at a little over half strength, so the zero line reads over them. */
-const BAR_COLOR = "rgba(245,244,241,0.55)";
 /** Room above the bars for the mean's callout. */
 const CALLOUT_ROOM = 28;
 const STRIP_GAP = 4;
@@ -39,6 +39,13 @@ interface DrawnBin extends HitErrorHistogramBin {
   index: number;
   left: number;
   width: number;
+}
+
+export function binColor(bin: { startMs: number; endMs: number }, windows: Windows): string {
+  const distance = Math.abs((bin.startMs + bin.endMs) / 2);
+  if (distance <= windows.great) return REWIND_COLORS.judgement300;
+  if (distance <= windows.ok) return REWIND_COLORS.judgement100;
+  return REWIND_COLORS.judgement50;
 }
 
 /** The three windows when they can carry a plot: numbers, in order, and wider than nothing. */
@@ -75,6 +82,35 @@ const footValueStyle = {
   fontWeight: 500,
   fontVariantNumeric: "tabular-nums",
 } as const;
+
+function TimingFigure({ label, name, value, unit }: { label: string; name: string; value: string; unit?: string }) {
+  return (
+    <Box sx={{ whiteSpace: "nowrap" }}>
+      <Box
+        aria-label={name}
+        sx={{
+          fontFamily: REWIND_FONTS.ui,
+          fontSize: 34,
+          fontWeight: 300,
+          lineHeight: 0.95,
+          letterSpacing: "-0.03em",
+          fontVariantNumeric: "tabular-nums",
+        }}
+      >
+        {value}
+        {unit && (
+          <Box
+            component="span"
+            sx={{ ml: "4px", fontSize: 15, fontWeight: 400, letterSpacing: 0, color: REWIND_COLORS.textSecondary }}
+          >
+            {unit}
+          </Box>
+        )}
+      </Box>
+      <Box sx={{ mt: "7px", fontSize: 12.5, color: REWIND_COLORS.textTertiary }}>{label}</Box>
+    </Box>
+  );
+}
 
 function DistributionPlot({
   bins,
@@ -115,6 +151,8 @@ function DistributionPlot({
         display: "grid",
         gridTemplateRows: "minmax(0, 1fr) auto auto",
         boxSizing: "border-box",
+        flex: "1 1 0",
+        ...inSmallWindow({ height: 240, flex: "none" }),
         minHeight: 0,
         pt: `${CALLOUT_ROOM}px`,
       }}
@@ -167,9 +205,10 @@ function DistributionPlot({
             title={`${formatSignedMilliseconds(bin.startMs)} to ${formatSignedMilliseconds(bin.endMs)} · ${bin.count} ${
               bin.count === 1 ? "hit" : "hits"
             }`}
-            sx={{ position: "absolute", bottom: 0, borderRadius: 0, backgroundColor: BAR_COLOR }}
+            sx={{ position: "absolute", bottom: 0, borderRadius: 0, opacity: 0.82 }}
             // Each bin's own geometry is inline: one class for all of them, not one per bin.
             style={{
+              backgroundColor: binColor(bin, windows),
               left: `${bin.left}%`,
               width: `${bin.width}%`,
               height: `${(bin.count / tallest) * 100}%`,
@@ -284,6 +323,8 @@ export function FullMapTimingDistribution({
       tallest = Math.max(tallest, bin.count);
     });
   }
+  const ur = formatMetric(timing.unstableRate);
+  const mean = formatMeanOffset(timing.meanOffsetMs);
   const nothingToPlot = !windows ? "Timing windows unavailable" : total === 0 ? "No timing samples" : null;
 
   return (
@@ -298,12 +339,26 @@ export function FullMapTimingDistribution({
             )}, ${total} successful hits in the distribution`
           : "Hit-error distribution unavailable"
       }
-      sx={{ ...fullMapPanel, ...inSmallWindow({ minHeight: 260 }) }}
+      sx={fullMapPanel}
     >
       <Box sx={fullMapPanelHead}>
         <Box component="h2" sx={{ ...fullMapSectionLabel, m: 0 }}>
-          TIMING
+          Timing
         </Box>
+        {timing.available && (
+          <Box component="span" sx={{ fontSize: 12.5, lineHeight: 1, color: REWIND_COLORS.textTertiary }}>
+            {timing.sampleCount} timed {timing.sampleCount === 1 ? "hit" : "hits"}
+          </Box>
+        )}
+      </Box>
+      <Box sx={{ display: "flex", alignItems: "flex-end", gap: "40px", mb: "6px" }}>
+        <TimingFigure label="Unstable rate" name={`Overall UR ${ur}`} value={ur} />
+        <TimingFigure
+          label="Mean offset"
+          name={`Mean offset ${mean.value}${mean.unit ? ` ${mean.unit}` : ""}`}
+          value={mean.value}
+          unit={mean.unit}
+        />
       </Box>
       {windows && !nothingToPlot ? (
         <>
@@ -321,7 +376,7 @@ export function FullMapTimingDistribution({
                 {formatPercent(timing.earlyPercentage, 1)}
               </Box>
             </Box>
-            <Box component="span" sx={{ display: "flex", gap: "16px", fontVariantNumeric: "tabular-nums" }}>
+            <Box component="span" sx={{ display: "flex", gap: "12px", mx: "auto", fontVariantNumeric: "tabular-nums" }}>
               <Box component="span" sx={{ color: REWIND_COLORS.hitWindow300 }}>
                 300
               </Box>{" "}

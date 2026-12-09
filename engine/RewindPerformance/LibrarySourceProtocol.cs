@@ -18,8 +18,9 @@ public sealed class LibrarySourceRequest
   public string? ExpectedMapSha256 { get; set; }
   public string? ExpectedMapMd5 { get; set; }
   public string? AssetName { get; set; }
-  // Existing selected-resource callers need media; background calculations explicitly opt out.
-  public bool IncludeAssets { get; set; } = true;
+  private bool? includeAssets;
+  // Score selections include media by default. Exact map discovery requests only a chart declaration.
+  public bool IncludeAssets { get => includeAssets ?? (Operation != "resolve-map"); set => includeAssets = value; }
 }
 
 public sealed class LibrarySourceResponse
@@ -36,13 +37,27 @@ public sealed class LibrarySourceResponse
   public bool? Complete { get; set; }
   public List<LibrarySourceRowError> Errors { get; set; } = [];
   public string? ResolvedScoreId { get; set; }
+  [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+  public LibrarySourceMap? ResolvedMap { get; set; }
 }
+
+public sealed class LibrarySourceMap
+{
+  public required LibrarySourceResource Beatmap { get; init; }
+  public required LibrarySourceMapLabels MapMetadata { get; init; }
+  public List<LibrarySourceAsset> Assets { get; } = [];
+  public bool AssetManifestComplete { get; set; }
+}
+
+public sealed record LibrarySourceMapLabels(string? Title, string? Artist, string? DifficultyName, string? Mapper);
 
 public sealed record LibrarySourceRowError(string Id, string Status);
 
 public sealed class LibrarySourceScore
 {
   public string Id { get; set; } = "";
+  public string? OnlineScoreId { get; set; }
+  public string? LegacyOnlineScoreId { get; set; }
   public string PlayedAtTicks { get; set; } = "";
   public string? Player { get; set; }
   public long? Ruleset { get; set; }
@@ -111,7 +126,7 @@ public static class LibrarySourceProtocol
         line.Append((char)next);
       }
       var request = JsonConvert.DeserializeObject<LibrarySourceRequest>(line.ToString(), Protocol.JsonSettings);
-      if (request == null || request.Version != 1 || request.Operation is not ("inspect" or "scan-page" or "resolve-score" or "resolve-provisional-score" or "resolve-artwork") ||
+      if (request == null || request.Version != 1 || request.Operation is not ("inspect" or "scan-page" or "resolve-score" or "resolve-provisional-score" or "resolve-artwork" or "resolve-map") ||
           request.Limit < 1 || request.Limit > (request.Operation == "inspect" ? 8 : 32))
         throw new LibrarySourceException("invalid-source");
       using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -121,6 +136,7 @@ public static class LibrarySourceProtocol
         "resolve-score" => LibrarySourceReader.ResolveScore(request, cancellation.Token),
         "resolve-provisional-score" => LibrarySourceReader.ResolveProvisionalScore(request, cancellation.Token),
         "resolve-artwork" => LibrarySourceReader.ResolveArtwork(request, cancellation.Token),
+        "resolve-map" => LibrarySourceReader.ResolveMap(request, cancellation.Token),
         _ => LibrarySourceReader.ReadPage(request, cancellation.Token),
       };
       if (cancellation.IsCancellationRequested && response.Status == "cancelled") response.Status = "timeout";

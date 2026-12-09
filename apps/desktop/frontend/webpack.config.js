@@ -11,6 +11,8 @@ module.exports = (config, context) => {
     output: { globalObject: "globalThis" },
     externals: {
       // https://github.com/yan-foto/electron-reload/issues/71#issuecomment-588988382
+      // LZMA locates its worker relative to its installed package directory.
+      lzma: "commonjs lzma",
       fsevents: "require('fsevents')"
     }
   });

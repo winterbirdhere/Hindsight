@@ -3,6 +3,7 @@
  */
 
 import { GameState, LazerJudgement } from "./GameState";
+import { LazerAccuracyCounter } from "./LazerAccuracy";
 import { HitObjectType, SliderCheckPointType } from "../hitobjects/Types";
 import { MainHitObjectVerdict } from "./Verdicts";
 import { Beatmap } from "../beatmap/Beatmap";
@@ -181,27 +182,18 @@ export class GameplayInfoEvaluator {
   }
 }
 
-const lazerBasicScore: Record<MainHitObjectVerdict, number> = {
-  GREAT: 300,
-  OK: 100,
-  MEH: 50,
-  MISS: 0,
-};
-
 /** Native lazer combo and weighted-accuracy evaluation for osu!standard. */
 export class LazerGameplayInfoEvaluator {
   private judgementIndex = 0;
   private comboInfo: ReplayComboInformation = { maxComboSoFar: 0, currentCombo: 0 };
   private verdictCount: StableVerdictCount = { MISS: 0, MEH: 0, GREAT: 0, OK: 0 };
-  private actualAccuracyPoints = 0;
-  private maximumAccuracyPoints = 0;
+  private accuracyCounter = new LazerAccuracyCounter();
 
   private reset(): void {
     this.judgementIndex = 0;
     this.comboInfo = { maxComboSoFar: 0, currentCombo: 0 };
     this.verdictCount = { MISS: 0, MEH: 0, GREAT: 0, OK: 0 };
-    this.actualAccuracyPoints = 0;
-    this.maximumAccuracyPoints = 0;
+    this.accuracyCounter = new LazerAccuracyCounter();
   }
 
   private updateCombo(hit: boolean, missBreaksCombo = true): void {
@@ -211,40 +203,29 @@ export class LazerGameplayInfoEvaluator {
   }
 
   private evaluateJudgement(judgement: LazerJudgement): void {
+    this.accuracyCounter.add(judgement.result);
     switch (judgement.result) {
       case "GREAT":
       case "OK":
       case "MEH":
       case "MISS":
         this.verdictCount[judgement.result]++;
-        this.actualAccuracyPoints += lazerBasicScore[judgement.result];
-        this.maximumAccuracyPoints += 300;
         this.updateCombo(judgement.result !== "MISS");
         break;
       case "LARGE_TICK_HIT":
-        this.actualAccuracyPoints += 30;
-        this.maximumAccuracyPoints += 30;
         this.updateCombo(true);
         break;
       case "LARGE_TICK_MISS":
-        this.maximumAccuracyPoints += 30;
         this.updateCombo(false);
         break;
+      case "SMALL_TICK_MISS":
       case "SMALL_TICK_HIT":
-        this.actualAccuracyPoints += 10;
-        this.maximumAccuracyPoints += 10;
         // Classic tails affect accuracy; the parent awards the final combo.
         break;
-      case "SMALL_TICK_MISS":
-        this.maximumAccuracyPoints += 10;
-        break;
       case "SLIDER_TAIL_HIT":
-        this.actualAccuracyPoints += 150;
-        this.maximumAccuracyPoints += 150;
         this.updateCombo(true);
         break;
       case "IGNORE_MISS":
-        this.maximumAccuracyPoints += 150;
         // Native lazer's tail miss affects accuracy but not combo.
         this.updateCombo(false, false);
         break;
@@ -260,7 +241,7 @@ export class LazerGameplayInfoEvaluator {
     return {
       score: 0,
       verdictCounts: (["GREAT", "OK", "MEH", "MISS"] as const).map((result) => this.verdictCount[result]),
-      accuracy: this.maximumAccuracyPoints === 0 ? 1 : this.actualAccuracyPoints / this.maximumAccuracyPoints,
+      accuracy: this.accuracyCounter.accuracy,
       currentCombo: this.comboInfo.currentCombo,
       maxComboSoFar: this.comboInfo.maxComboSoFar,
     };

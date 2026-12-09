@@ -75,6 +75,10 @@ export class LibraryNumericalResources {
   private reading=false;
   constructor(private readonly deps:Dependencies) {
     this.opener=new LibraryReplayOpener({analysis:true,metadata:deps.metadata,resources:deps.resources,
+      beforeNativeMap:async()=>{
+        this.map=undefined;
+        if(!await this.eligible())throw new Error("Selected numerical source is no longer eligible");
+      },
       observeLocation:ticket=>{this.location={sourceId:ticket.sourceId,sourceConfigRevision:ticket.sourceConfigRevision};this.map=undefined;},
       observeMap:ticket=>{this.map={sourceId:ticket.sourceId,sourceConfigRevision:ticket.sourceConfigRevision};},publish:async publication=>{
       if((!this.preparation&&!this.execution)||this.closed)throw new Error("Numerical preparation expired");

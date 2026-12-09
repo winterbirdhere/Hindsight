@@ -105,12 +105,17 @@ export async function produceLibraryPerformance(map:LibraryPerformanceMapDescrip
     objectCount:current.objectCount,aggregateTimeMs:current.endTimeMs},score:qualified.score,mods:qualified.profile.mods,profileKey:qualified.profile.inputKey})
     :{state:"unknown" as const,reason:qualified.state==="unknown"?qualified.reason:"aggregate-score-unqualified"};
   const calculations:{slot:"aggregate-pp"|"fc-pp";field:"pp"|"ppIfFc";key:string;calculation?:PerformanceRequest["calculations"][number];value?:number}[]=[];
-  if(aggregate.state==="ready"&&current){
-    const fc={...aggregate.calculation,states:[fullComboPerformanceState(aggregate.calculation.states[0],current.maxCombo)]};
-    calculations.push({slot:"aggregate-pp",field:"pp",key:aggregate.inputKey,calculation:aggregate.calculation},
-      {slot:"fc-pp",field:"ppIfFc",key:metricInputKey({version:LIBRARY_FC_PERFORMANCE_VERSION,engine:PERFORMANCE_ENGINE_VERSION,map:map.sha256,calculation:fc}),calculation:fc});
-    for(const item of calculations){item.value=await ports.scalarCache.get(item.key,item.calculation!.mode);signal.throwIfAborted();}
-    const missing=calculations.filter(item=>item.value===undefined);
+  const unavailableKey=(slot:"aggregate-pp"|"fc-pp")=>metricInputKey({version:LIBRARY_P_PRODUCER_VERSION,map:map.sha256,slot,
+    reason:aggregate.state==="unknown"?aggregate.reason:"aggregate-unavailable"});
+  if(aggregate.state==="ready")calculations.push({slot:"aggregate-pp",field:"pp",key:aggregate.inputKey,calculation:aggregate.calculation});
+  else calculations.push({slot:"aggregate-pp",field:"pp",key:unavailableKey("aggregate-pp")});
+  const basis=aggregate.state==="ready"?aggregate.calculation:aggregate.fullComboBasis;
+  if(basis&&current){
+    const fc={...basis,states:[fullComboPerformanceState(basis.states[0],current.maxCombo)]};
+    calculations.push({slot:"fc-pp",field:"ppIfFc",key:metricInputKey({version:LIBRARY_FC_PERFORMANCE_VERSION,engine:PERFORMANCE_ENGINE_VERSION,map:map.sha256,calculation:fc}),calculation:fc});
+    const usable=calculations.filter(item=>item.calculation);
+    for(const item of usable){item.value=await ports.scalarCache.get(item.key,item.calculation!.mode);signal.throwIfAborted();}
+    const missing=usable.filter(item=>item.value===undefined);
     if(missing.length){
       const response=await ports.calculate(missing.map(item=>item.calculation!));signal.throwIfAborted();
       for(const [index,item] of missing.entries()){
@@ -120,10 +125,9 @@ export async function produceLibraryPerformance(map:LibraryPerformanceMapDescrip
         }
       }
     }
-  }else for(const [slot,field] of [["aggregate-pp","pp"],["fc-pp","ppIfFc"]] as const)
-    calculations.push({slot,field,key:metricInputKey({version:LIBRARY_P_PRODUCER_VERSION,map:map.sha256,slot,reason:aggregate.state==="unknown"?aggregate.reason:"aggregate-unavailable"})});
+  }else calculations.push({slot:"fc-pp",field:"ppIfFc",key:unavailableKey("fc-pp")});
   for(const item of calculations)results.push({slot:item.slot,stage:"P",inputKey:item.key,producerVersion:LIBRARY_P_PRODUCER_VERSION,
     provenance:{...provenance,...(profile.state==="known"?{ruleset:profile.mode}:{}),...(item.calculation?{profileHash:profile.state==="known"?profile.inputKey:"0".repeat(64)}:{})},
-    fields:{[item.field]:item.value!==undefined?known(item.value):unknown(aggregate.state==="unknown"?aggregate.reason:"aggregate-performance-unavailable")}});
+    fields:{[item.field]:item.value!==undefined?known(item.value):unknown(!item.calculation&&aggregate.state==="unknown"?aggregate.reason:"aggregate-performance-unavailable")}});
   signal.throwIfAborted();return results;
 }

@@ -1,6 +1,7 @@
 // Holds the replays
 import { injectable } from "inversify";
 import { OsuReplay } from "../../model/OsuReplay";
+import { CursorFramesAtTime, findCursorIntroSkip } from "./replay-cursor-frames";
 import { BehaviorSubject } from "rxjs";
 import type { ReplayFrame } from "@osujs/core";
 import type { CursorExcludedTimeRange } from "../analysis/replay-comparison";
@@ -16,7 +17,8 @@ export interface ComparisonCursorSource {
 
 @injectable()
 export class ReplayManager {
-  // mainReplay: OsuReplay | null = null;
+  private mainIntroSkip?: CursorFramesAtTime;
+  private comparisonIntroSkip?: CursorFramesAtTime;
   mainReplay$: BehaviorSubject<OsuReplay | null>;
   comparisonCursorSource$: BehaviorSubject<ComparisonCursorSource | null>;
 
@@ -29,15 +31,24 @@ export class ReplayManager {
     return this.mainReplay$.value;
   }
 
-  setMainReplay(replay: OsuReplay | null) {
+  getMainCursorFrames(time: number) {
+    return this.mainIntroSkip?.(time) ?? this.getMainReplay()?.frames;
+  }
+
+  setMainReplay(replay: OsuReplay | null, firstObjectTime?: number) {
+    this.mainIntroSkip = replay ? findCursorIntroSkip(replay, firstObjectTime) : undefined;
     this.mainReplay$.next(replay);
   }
 
-  getComparisonCursorSource() {
-    return this.comparisonCursorSource$.value;
+  getComparisonCursorSource(time?: number) {
+    const source = this.comparisonCursorSource$.value;
+    return source && this.comparisonIntroSkip && time !== undefined
+      ? { ...source, frames: this.comparisonIntroSkip(time) }
+      : source;
   }
 
-  setComparisonCursorSource(source: ComparisonCursorSource | null) {
+  setComparisonCursorSource(source: ComparisonCursorSource | null, introSkip?: CursorFramesAtTime) {
+    this.comparisonIntroSkip = introSkip;
     this.comparisonCursorSource$.next(source);
   }
 }

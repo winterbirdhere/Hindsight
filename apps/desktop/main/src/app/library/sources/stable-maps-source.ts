@@ -7,6 +7,7 @@ import type { LibraryMapObservation } from "../../../../../shared/replay-library
 import { readSourceDatabase, assertSourceUnchanged } from "./source-file";
 import type { ReplayFolderScanOptions } from "./replays-folder-source";
 import { recordSourceCleanupFailure } from "../library-source-state";
+import { StableMapRecovery } from "./stable-map-recovery";
 
 /** Source names are untrusted relative paths. A locator is still only a hint: resource use must
  * resolve real paths/links and verify actual MD5/SHA bytes separately. */
@@ -24,8 +25,10 @@ export async function indexStableMaps(store: LibraryStore, sourceId: string, dir
   options: Pick<ReplayFolderScanOptions, "signal" | "checkpoint" | "onProgress"> & { reuseEquivalentCatalog?: boolean } = {}): Promise<void> {
   const generation = store.beginMapScan(sourceId);
   try {
-    for await (const observation of scanStableMaps(directory, resolvedSongsRoot, options)) store.upsertMap({ ...observation, sourceId, generation });
-    store.finishMapScan(sourceId, generation, options.reuseEquivalentCatalog === true);
+    const recovery = store.stableMapRecoveryInputs(sourceId);
+    for await (const observation of scanStableMaps(directory, resolvedSongsRoot, options, recovery))
+      store.upsertMap({ ...observation, sourceId, generation });
+    store.finishMapScan(sourceId, generation, options.reuseEquivalentCatalog === true, recovery.cursor);
   } catch (error) {
     try { store.stopMapScan(sourceId, generation); }
     catch (cleanupError) { recordSourceCleanupFailure(options.signal, "Stable map generation cleanup failed", cleanupError); throw cleanupError; }
@@ -35,10 +38,13 @@ export async function indexStableMaps(store: LibraryStore, sourceId: string, dir
 
 /** Yielding this metadata does not publish it. Rebuilds stage it with their replay generation. */
 export async function* scanStableMaps(directory: string, resolvedSongsRoot: string,
-  options: Pick<ReplayFolderScanOptions, "signal" | "checkpoint" | "onProgress"> = {}): AsyncGenerator<Omit<LibraryMapObservation, "sourceId" | "generation">> {
+  options: Pick<ReplayFolderScanOptions, "signal" | "checkpoint" | "onProgress"> = {},
+  recoveryInputs?: ReturnType<LibraryStore["stableMapRecoveryInputs"]>): AsyncGenerator<Omit<LibraryMapObservation, "sourceId" | "generation">> {
   const { signal } = options;
   const checkpoint = async () => { signal?.throwIfAborted(); await (options.checkpoint?.() ?? setImmediate()); signal?.throwIfAborted(); };
   const songsRoot = resolve(resolvedSongsRoot);
+  const recovery = recoveryInputs && (recoveryInputs.hashes.size || recoveryInputs.previous.size)
+    ? new StableMapRecovery(recoveryInputs, songsRoot, checkpoint, signal) : undefined;
   const path = join(directory, "osu!.db");
     signal?.throwIfAborted();
     let completed = 0;
@@ -56,6 +62,7 @@ export async function* scanStableMaps(directory: string, resolvedSongsRoot: stri
       const tempos = timingPoints.filter(point => point.uninherited && point.beatLengthMs > 0)
         .map(point => 60000 / point.beatLengthMs).filter(Number.isFinite);
       const locator = candidatePath(songsRoot, parsed.folderName, parsed.fileName);
+      recovery?.observe(parsed, locator);
       options.onProgress?.({ phase: "reading-map-metadata", completed: ++completed, unit: "map-records" });
       yield {
         sourceKey: createHash("sha256").update(JSON.stringify([parsed.folderName, parsed.fileName, parsed.md5])).digest("hex"),
@@ -64,5 +71,6 @@ export async function* scanStableMaps(directory: string, resolvedSongsRoot: stri
           cachedNoModStars: noMod.length === 1 ? noMod[0] : null,
           cachedTempo: tempos.length ? { min: Math.min(...tempos), max: Math.max(...tempos) } : null } };
     }
+    if (recovery) yield* recovery.observations();
     await checkpoint(); await assertSourceUnchanged(path, database.stamp); signal?.throwIfAborted();
 }

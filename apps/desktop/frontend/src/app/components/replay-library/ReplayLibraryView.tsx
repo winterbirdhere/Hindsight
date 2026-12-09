@@ -1,5 +1,5 @@
 import { Box } from "@mui/material";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   LIBRARY_SORTS,
   parseLibraryQueryText,
@@ -16,6 +16,7 @@ import { LibraryDeletionDialog, LibraryDeletionNotice } from "./LibraryDeletion"
 import { libraryOpenButtonSx, libraryRefinementSx } from "./library-refinement-style";
 import { LibraryCollections, LibraryMemberships } from "./LibraryCollections";
 import {
+  FILTER_DIRECTORY_DESCRIPTION,
   FILTER_LABELS,
   LibraryFilters,
   LibraryQueryEditor,
@@ -29,6 +30,7 @@ import {
   libraryGradeColor,
 } from "./LibraryReplay";
 import { LibraryReplayRow } from "./LibraryListRow";
+import { LibraryRulesBadgeContext } from "./library-rules-badge";
 import { libraryListLayout, LIBRARY_LIST_HEADER_HEIGHT, LIBRARY_LIST_ROW_HEIGHT } from "./library-list-layout";
 import { LibrarySources, librarySourceNotFound, librarySourceProblems, librarySourceProgressText } from "./LibrarySources";
 import {
@@ -110,7 +112,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   const hasRows = page.items.length > 0;
   const width = useLibraryWidth();
   const [overlay, setOverlay] = useState(false);
-  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(!!props.initialSourcesOpen);
   const [filter, setFilter] = useState<{ anchor: HTMLElement; field?: LibraryFilterField } | null>(null);
   const [queryAnchor, setQueryAnchor] = useState<HTMLElement | null>(null);
   const [searchSuggestions, setSearchSuggestions] = useState(false);
@@ -148,7 +150,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
     if (page.total !== 0 || props.loading || props.updating || filter) return;
     if (removalResult?.scope === removalScope && removalResult.revision === page.revision) return;
     batch.started = true;
-    // Bounded by the twenty applied fields; each count is a passive indexed read.
+    // Each applied field needs at most one passive indexed count.
     // Revisions may advance faster than two passive previews finish. Complete one
     // same-query batch, then coalesce newer revisions into one follow-up batch.
     void (async () => {
@@ -192,9 +194,15 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   const main = useRef<HTMLElement>(null),
     results = useRef<HTMLDivElement>(null),
     search = useRef<HTMLInputElement>(null),
+    filtersButton = useRef<HTMLButtonElement>(null),
     sidebar = useRef<HTMLElement>(null),
     toggle = useRef<HTMLButtonElement>(null),
     sourcesButton = useRef<HTMLButtonElement>(null);
+  const restoreSearchFocus = useCallback(() => {
+    skipSearchFocus.current = true;
+    search.current?.focus();
+    skipSearchFocus.current = false;
+  }, []);
   const sourcesOpener = useRef<HTMLButtonElement | null>(null);
   const sourcesReturnFrame = useRef<number | null>(null);
   useEffect(
@@ -269,10 +277,11 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
       const topModal = Array.from(doc.querySelectorAll('[aria-modal="true"]')).at(-1);
       if (!destination?.isConnected || doc.querySelector(".lib-popover") || topModal && !topModal.contains(destination)) return;
       deletionRestoredFocus.current = destination;
-      destination.focus();
+      if (destination === search.current) restoreSearchFocus();
+      else destination.focus();
     });
     deletionReturnFrame.current = frame;
-  }, [deletionOpen, selected?.item.id, props.deletion?.result?.state, props.deletion?.result?.sourceDeletionComplete]);
+  }, [deletionOpen, selected?.item.id, props.deletion?.result?.state, props.deletion?.result?.sourceDeletionComplete, restoreSearchFocus]);
   useEffect(() => () => {
     if (deletionReturnFrame.current !== null) cancelAnimationFrame(deletionReturnFrame.current);
     deletionReturnFrame.current = null;
@@ -286,6 +295,8 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   const pagingBoundary = JSON.stringify([pagingQueryKey, pageStart, page.items[0]?.id, page.items.at(-1)?.id, page.next]);
   const resultsUnavailable = props.resultsUnavailable ?? (!page.items.length && !props.sources.status && !!props.sources.error && !props.loading && !props.updating);
   const pendingList = view === "list" && props.loading && !props.initialLoading;
+  const pendingSubmission = page.revision === undefined && !page.items.length && !resultsUnavailable && (props.loading || props.updating) &&
+    query.filters?.some(active => active.field === "submission");
   const onScrollTopChange = props.onScrollTopChange;
   const focusRequest = props.focusRequest;
   const membershipTarget = useRef(props.onMembershipTarget);
@@ -474,7 +485,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   useEffect(() => {
     if (deletionOpen || !focusRequest || handledFocus.current === focusRequest.sequence) return;
     if (focusRequest.kind === "search") {
-      search.current?.focus();
+      restoreSearchFocus();
       handledFocus.current = focusRequest.sequence;
       return;
     }
@@ -496,7 +507,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
       handledFocus.current = focusRequest.sequence;
     });
     return () => cancelAnimationFrame(frame);
-  }, [focusRequest, page.items, rows, resultOffset, deletionOpen]);
+  }, [focusRequest, page.items, rows, resultOffset, deletionOpen, restoreSearchFocus]);
   useLayoutEffect(() => {
     if (!revealRequest || handledReveal.current === revealRequest.sequence || !main.current) return;
     const band = pendingBand.current;
@@ -545,6 +556,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
       ) {
         event.preventDefault();
         search.current?.focus();
+        setSearchSuggestions(true);
       }
     };
     window.addEventListener("keydown", key);
@@ -660,6 +672,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
     );
   };
   return (
+    <LibraryRulesBadgeContext.Provider value={props.rulesBadge ?? "stable"}>
     <Box
       sx={[libraryViewSx, libraryRefinementSx]}
       data-testid="replay-library"
@@ -826,7 +839,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
               <div className="lib-title-group">
               <h1 className="lib-title">{scopeName}</h1>
               <span className="lib-mono lib-muted lib-title-count">
-                {resultsUnavailable ? "Count unavailable" : props.initialLoading ? "Reading replays…" : `${page.total.toLocaleString()} ${page.total === 1 ? "replay" : "replays"}`}
+                {resultsUnavailable ? "Count unavailable" : pendingSubmission ? "Checking scores…" : props.initialLoading ? "Reading replays…" : `${page.total.toLocaleString()} ${page.total === 1 ? "replay" : "replays"}`}
               </span>
               </div>
               <LibraryActivity sources={props.sources} loading={props.initialLoading} listedCount={props.scopeCounts?.all} announce={!sourcesOpen} onOpenSources={openSources} />
@@ -848,6 +861,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                     if (skipSearchFocus.current) skipSearchFocus.current = false;
                     else setSearchSuggestions(true);
                   }}
+                  onClick={() => setSearchSuggestions(true)}
                   onKeyDown={(event) => {
                     if (searchSuggestions && event.key === "Escape") {
                       event.stopPropagation();
@@ -925,15 +939,17 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                         <span className="lib-spacer">Browse all filters</span>
                         <LibraryIcon name="chevron" />
                       </LibraryButton>
-                      <p id="library-all-filters-description" className="lib-note">20 filters for beatmap, replay, analysis and library</p>
+                      <p id="library-all-filters-description" className="lib-note">{FILTER_DIRECTORY_DESCRIPTION}</p>
                     </div>
                   </div>
                 )}
               </div>
-              <LibraryButton className="lib-raised" onClick={(e) => setFilter({ anchor: e.currentTarget })}>
+              <button type="button" ref={filtersButton} className="lib-button lib-raised"
+                aria-haspopup="dialog" aria-expanded={!!filter}
+                onClick={(e) => setFilter(filter ? null : { anchor: e.currentTarget })}>
                 <LibraryIcon name="filter" />
                 Filters
-              </LibraryButton>
+              </button>
               <select
                 aria-label="Sort replays"
                 value={query.sort ?? "pp"}
@@ -1092,6 +1108,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                     </LibraryButton>
                     <LibraryButton
                       className="lib-filter-chip-remove"
+                      data-library-clear-filter
                       aria-label={`Remove ${FILTER_LABELS[active.field]} filter`}
                       onClick={() =>
                         onQueryChange({
@@ -1105,7 +1122,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                     </LibraryButton>
                   </span>
                 ))}
-                <LibraryButton onClick={() => onQueryChange({ ...query, filters: [], cursor: undefined })}>
+                <LibraryButton data-library-clear-filter onClick={() => onQueryChange({ ...query, filters: [], cursor: undefined })}>
                   Clear filters
                 </LibraryButton>
               </div>
@@ -1173,7 +1190,8 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                 Updating indexed results…
               </p>
             )}
-            {!page.items.length && !pendingList && (
+            {pendingSubmission && !pendingList && <p className="lib-note">Preparing score submission results…</p>}
+            {!page.items.length && !pendingList && !pendingSubmission && (
               <div className="lib-empty">
                 <h2>
                   {resultsUnavailable ? emptyLibraryMessage?.title : page.total
@@ -1306,7 +1324,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                   {pendingList && !page.items.length && (
                     <div role="row">
                       <div role="cell" aria-colspan={listLayout.columns.length} className="lib-note" style={{ padding: "16px 8px" }}>
-                        Loading replays…
+                        {pendingSubmission ? "Preparing score submission results…" : "Loading replays…"}
                       </div>
                     </div>
                   )}
@@ -1416,7 +1434,11 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
         )}
       </div>
       {filter && (
-        <LibraryFilters {...props} anchor={filter.anchor} initialField={filter.field} onClose={() => setFilter(null)} />
+        <LibraryFilters {...props} updating={props.updating || props.filterCountsUnavailable}
+          anchor={filter.anchor} placementAnchor={filtersButton.current} initialField={filter.field} onClose={restoreFocus => {
+          if (restoreFocus && !filter.anchor.isConnected) filtersButton.current?.focus();
+          setFilter(null);
+        }} />
       )}
       {queryAnchor && (
         <LibraryQueryEditor
@@ -1450,7 +1472,8 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
           onClose={closeSources}
         />
       )}
-      {props.deletion?.open && props.onDeletionAction && <LibraryDeletionDialog operation={props.deletion} sources={props.sources.status} onAction={deletionAction} />}
+      {props.deletion?.open && props.onDeletionAction && <LibraryDeletionDialog operation={props.deletion} onAction={deletionAction} />}
     </Box>
+    </LibraryRulesBadgeContext.Provider>
   );
 }

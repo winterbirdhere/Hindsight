@@ -11,6 +11,7 @@ import { FFmpegClipFrameEncoder } from "./clip-frame-encoder";
 import { registerLibraryRuntime } from "./library/library-runtime";
 import { createQuitBarrier } from "./quit-barrier";
 import { ReplayReadOwner } from "./replay-read-owner";
+import { OsuClientAssets } from "./osu-client-assets/osu-client-assets";
 
 async function userSelectDirectory(defaultPath: string) {
   const { canceled, filePaths } = await dialog.showOpenDialog({ defaultPath, properties: ["openDirectory"] });
@@ -84,7 +85,13 @@ function getPath(type: string) {
   return "";
 }
 
-export function setupEventListeners() {
+export function setupEventListeners(currentOsuFolder: () => string | null = () => null) {
+  const clientAssets = new OsuClientAssets(currentOsuFolder);
+  ipcMain.handle("osuClientAssets:probe", () => clientAssets.probe());
+  ipcMain.handle("osuClientAssets:load", async (_event, client: unknown) => {
+    if (client !== "stable" && client !== "lazer") throw new Error("Invalid osu! client.");
+    return clientAssets.load(client);
+  });
   const nativeExecutable = () =>
     join(
       app.isPackaged ? process.resourcesPath : process.cwd(),

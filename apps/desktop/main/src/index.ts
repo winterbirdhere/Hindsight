@@ -176,7 +176,7 @@ function handleActivate() {
   // use it instead of rendering a power-point presentation.
   app.commandLine.appendSwitch("ignore-gpu-blocklist");
 
-  setupEventListeners();
+  setupEventListeners(() => currentOsuFolder);
   ipcMain.handle("runAppMenuAction", (_event, action: unknown) => {
     if (action !== "openReplay") throw new Error("Unknown application action");
     return openReplay();

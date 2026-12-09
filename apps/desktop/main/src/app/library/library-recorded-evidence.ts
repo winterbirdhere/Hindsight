@@ -13,6 +13,29 @@ function evidenceRows(replayId: string, metadata: string): string {
   return `SELECT ${metadata} AS recorded_metadata UNION ALL SELECT l.metadata FROM locations l WHERE l.replay_id=${replayId}`;
 }
 
+/** Some early lazer exporters wrote version 128 and compared ending combo to
+ * the play's own maximum. Ignore the wrapper bit outside a dated Stable header.
+ * Both Stable sources record the stricter, slider-ends-included perfect flag. */
+export function libraryStablePerfectSql(replayId:string, metadata:string):string {
+  const field = (path:string) => json("observation",path);
+  const type = (path:string) => `json_type(observation,'$.${path}')`;
+  const flag = (header:string) => `CASE WHEN ${type(header+".perfectComboFlag")} IN ('true','false')
+    AND ${type(header+".mode")}='integer' AND ${field(header+".mode")}=0
+    AND ${type(header+".version")}='integer' AND ${field(header+".version")} BETWEEN 20070101 AND 29991231
+    AND coalesce(${field(header+".sourceFormat")},'stable')='stable' AND coalesce(${field(header+".nativeScoreInfo")},0)=0
+    THEN 1+${field(header+".perfectComboFlag")} ELSE 0 END`;
+  // One bit per observed boolean. OR merges the two headers in each observation.
+  // Across observations, distinct masks sum to at most 6. A negative veto wins
+  // even when other locations report both flags.
+  const mask = `CASE WHEN ${type("nativeScore.isLegacyScore")}='false' OR ${type("header.nativeScoreInfo")}='true'
+    OR ${field("header.sourceFormat")}='lazer' OR ${field("header.version")}>=30000000 THEN -8
+    ELSE (${flag("header")}) | (${flag("savedScore.header")}) END`;
+  return `(SELECT CASE WHEN flags<=0 THEN NULL WHEN flags=1 THEN 0 WHEN flags=2 THEN 1 ELSE -1 END
+    FROM (SELECT sum(DISTINCT ${mask}) AS flags FROM (
+      SELECT ${metadata} AS observation UNION ALL
+      SELECT l.metadata FROM locations l WHERE l.replay_id=${replayId} AND l.metadata IS NOT ${metadata})))`;
+}
+
 /** True only when a recorded ruleset ID is a known nonstandard mode. Missing mode
  * stays visible and is never silently asserted to be standard. */
 export function libraryKnownNonstandardSql(replayId: string, metadata: string): string {

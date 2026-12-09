@@ -5,7 +5,7 @@ import { preventPointerFocus } from "../../utils/focus";
 /** The type and panel styles the Full-map analysis page's panels share (the mock's `.stat`, `.panel`, `.segmented`). */
 
 /** One figure of the result row: its value, then its name beneath. */
-export const fullMapStat = { display: "flex", flexDirection: "column", gap: "9px", whiteSpace: "nowrap" } as const;
+export const fullMapStat = { display: "flex", flexDirection: "column", gap: "8px", whiteSpace: "nowrap" } as const;
 
 /** The name under a stat's value. */
 export const fullMapLabel = {
@@ -18,27 +18,37 @@ export const fullMapLabel = {
   color: REWIND_COLORS.textTertiary,
 } as const;
 
-/**
- * The height of a panel's head: the name's line. It is fixed, not "normal", so the four panels' names sit on one
- * line and the aim plot can be sized from it.
- */
-export const FULL_MAP_HEAD_HEIGHT = 14;
+/** Height of a panel heading row, including the space for its aside. */
+export const FULL_MAP_HEAD_HEIGHT = 26;
 
-/** The name at the head of a panel. */
-export const fullMapSectionLabel = { ...fullMapLabel, fontSize: 11, lineHeight: `${FULL_MAP_HEAD_HEIGHT}px` } as const;
-
-/** The mock's step before the result row wraps: a narrower gap, and the figures a size down. */
-export const NARROW_RESULT_ROW = "@media (max-width: 1180px)";
-
-/** The leading values of the result row. */
-export const fullMapBig = {
+export const fullMapSectionLabel = {
   fontFamily: REWIND_FONTS.ui,
-  fontSize: 42,
+  fontSize: 17,
+  fontWeight: 600,
+  lineHeight: 1,
+  color: REWIND_COLORS.textBright,
+  letterSpacing: "-0.005em",
+  textTransform: "none",
+} as const;
+
+/** The hero's accuracy, achieved performance and highest combo. */
+export const fullMapFigure = {
+  fontFamily: REWIND_FONTS.ui,
+  fontSize: 54,
   fontWeight: 300,
   lineHeight: 0.9,
-  letterSpacing: "-0.04em",
+  letterSpacing: "-0.035em",
   fontVariantNumeric: "tabular-nums",
-  [NARROW_RESULT_ROW]: { fontSize: 34 },
+  color: REWIND_COLORS.textPrimary,
+  whiteSpace: "nowrap",
+} as const;
+
+export const fullMapFigureLabel = {
+  fontFamily: REWIND_FONTS.ui,
+  fontSize: 12.5,
+  fontWeight: 400,
+  lineHeight: 1,
+  color: REWIND_COLORS.textTertiary,
 } as const;
 
 /** The other values of the result row. */
@@ -49,34 +59,38 @@ export const fullMapValue = {
   lineHeight: 0.9,
   letterSpacing: "-0.03em",
   fontVariantNumeric: "tabular-nums",
-  [NARROW_RESULT_ROW]: { fontSize: 24 },
 } as const;
 
 /** The unit after a value, inside the value's own element. */
-export const fullMapUnit = {
+export const fullMapFigureUnit = {
   fontFamily: REWIND_FONTS.ui,
-  fontSize: 13,
+  fontSize: 21,
   fontWeight: 400,
   letterSpacing: 0,
   color: REWIND_COLORS.textSecondary,
-  marginLeft: "5px",
+  marginLeft: "3px",
 } as const;
 
 /** A panel: its head, a body that takes the room left, and its foot. */
 export const fullMapPanel = {
-  display: "grid",
-  gridTemplateRows: "auto minmax(0, 1fr) auto",
-  gap: "10px",
+  display: "flex",
+  flexDirection: "column",
+  backgroundColor: "transparent",
+  boxShadow: "none",
+  borderRadius: "0px",
   minWidth: 0,
   minHeight: 0,
 } as const;
 
 /** A panel's head: its name, and what belongs beside the name at the right. */
 export const fullMapPanelHead = {
+  minHeight: FULL_MAP_HEAD_HEIGHT,
   display: "flex",
-  alignItems: "baseline",
+  alignItems: "center",
   justifyContent: "space-between",
-  gap: "16px",
+  gap: "12px",
+  mb: "12px",
+  flexShrink: 0,
   whiteSpace: "nowrap",
 } as const;
 
@@ -84,9 +98,13 @@ export const fullMapPanelHead = {
 export const fullMapPanelFoot = {
   display: "flex",
   justifyContent: "space-between",
-  gap: "16px",
-  fontSize: 12,
-  color: REWIND_COLORS.textSecondary,
+  alignItems: "baseline",
+  flexWrap: "wrap",
+  gap: "0 14px",
+  mt: "6px",
+  fontSize: 13,
+  lineHeight: 1.4,
+  color: REWIND_COLORS.textTertiary,
   whiteSpace: "nowrap",
 } as const;
 

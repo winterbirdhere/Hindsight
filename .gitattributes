@@ -26,3 +26,6 @@
 /resources/clip-media/*.md text eol=lf
 /resources/clip-media/restore.cjs text eol=lf
 /resources/third-party-notices/ffmpeg/*.zip -text
+
+# The small, original LZ lettermark is reviewable vector source.
+/docs/design/library-rules-badge/lz-symbol.svg !filter diff merge text eol=lf

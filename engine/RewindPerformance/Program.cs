@@ -52,6 +52,17 @@ if (args.Length == 1 && args[0] == "--library-process-identity")
   await LibraryProcessIdentity.RunIsolatedProcess(Console.In, output);
   return;
 }
+if (args.Length == 1 && args[0] == "--library-compact")
+{
+  LibraryCompactProtocol.Run(Console.In, output);
+  return;
+}
+if (args.Length == 1 && args[0] == "--library-timeline")
+{
+  using var input = Console.OpenStandardInput();
+  LibraryCompactProtocol.RunTimeline(input, output);
+  return;
+}
 var calculator = new PerformanceEngine();
 string? line;
 while ((line = Console.ReadLine()) != null)

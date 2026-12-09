@@ -1,6 +1,7 @@
 import type { LibraryCollectionPage, LibraryFacetField, LibraryFacetPage, LibraryFilter, LibraryMembershipPage,
-  LibraryQuery, LibraryQueryBandPage, LibraryQueryDetail, LibraryQueryPage, LibraryQueryPreview, LibraryQueryReveal,
+  LibraryQuery, LibraryQueryBandPage, LibraryQueryDetail, LibraryQueryPage, LibraryQueryPageWithBands, LibraryQueryPreview, LibraryQueryReveal,
   LibrarySnapshotNeighbors, LibrarySnapshotReference, LibraryQueryWindow } from "../../../../../shared/library-query";
+import type { LibraryMostReplayedMapPage } from "../../../../../shared/library-welcome";
 import { validateLibraryFilter, validateLibraryQuery } from "../../../../../shared/library-query";
 import type { LibraryPassiveRequest } from "../../../../../shared/replay-library";
 export type { LibraryPassiveRequest } from "../../../../../shared/replay-library";
@@ -33,8 +34,27 @@ export class LibraryQueryClient {
     catch(error){if(this.current(lane,sequence))throw error;return undefined;}
   }
   page(query:LibraryQuery):Promise<LibraryQueryPage|undefined>{validateLibraryQuery(query);return this.read("page",{method:"query-page",query});}
+  /** Welcome art for the picked names; never cancels, or is cancelled by, the visible Library page. */
+  welcomePage(query: LibraryQuery): Promise<LibraryQueryPage | undefined> {
+    validateLibraryQuery(query);
+    return this.read("welcome-page", { method: "query-page", query });
+  }
+  filterDatePage(query: LibraryQuery): Promise<LibraryQueryPage | undefined> {
+    validateLibraryQuery(query);
+    // An option count must never cancel the visible Library page, or vice versa.
+    return this.read("filter-date-options", { method: "query-page", query });
+  }
+  pageWithBands(query: LibraryQuery, anchorId?: string): Promise<LibraryQueryPageWithBands | undefined> {
+    validateLibraryQuery(query);
+    return this.read("page-bands", { method: "query-page-bands", query, ...(anchorId ? { anchorId } : {}) });
+  }
   bands(query:LibraryQuery,options?:{limit?:number;cursor?:string}):Promise<LibraryQueryBandPage|undefined>{validateLibraryQuery(query);return this.read("bands",{method:"query-bands",query,options});}
   facets(query:LibraryQuery,field:LibraryFacetField,options?:{search?:string;limit?:number;after?:string}):Promise<LibraryFacetPage|undefined>{validateLibraryQuery(query);return this.read(`facets:${field}`,{method:"query-facets",query,field,options});}
+  /** Welcome suggestions: never cancels, or is cancelled by, the Library's own facet reads. */
+  welcomeFacets(field:LibraryFacetField,options:{limit:number;order:"count"}):Promise<LibraryFacetPage|undefined>{return this.read("welcome-facets",{method:"query-facets",query:{},field,options});}
+  /** A typed name's count; its own lane so the suggestion refresh never cancels it. */
+  welcomeNameFacets(field:LibraryFacetField,options:{search:string;limit:number;order:"count"}):Promise<LibraryFacetPage|undefined>{return this.read("welcome-name",{method:"query-facets",query:{},field,options});}
+  mostReplayedMaps(limit:number):Promise<LibraryMostReplayedMapPage|undefined>{return this.read("welcome-maps",{method:"query-most-replayed-maps",options:{limit}});}
   reveal(query:LibraryQuery,replayId:string):Promise<LibraryQueryReveal|undefined>{validateLibraryQuery(query);return this.read("reveal",{method:"query-reveal",query,replayId});}
   window(query:LibraryQuery,replayId:string,options:{before:number}):Promise<LibraryQueryWindow|undefined>{validateLibraryQuery(query);return this.read("window",{method:"query-window",query,replayId,options});}
   detail(replayId:string):Promise<LibraryQueryDetail|null|undefined>{return this.read("detail",{method:"query-detail",replayId});}
