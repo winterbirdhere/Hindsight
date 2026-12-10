@@ -2,7 +2,7 @@
   "name": "hindsight",
   "productName": "Hindsight",
   "description": "Replay viewer and library for osu!standard.",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "private": true,
   "license": "MIT",
   "main": "index.js",

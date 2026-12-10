@@ -20,6 +20,12 @@ const CHECK_DELAY_MS = 200;
 const CONTENT_DELAY_MS = 200;
 const CONTENT_STAGGER_MS = 70;
 const FORM_WIDTH = 480;
+/** Let's go: the ring bursts and the form drops away for this long, then the Library takes over the logo. */
+export const SETUP_EXIT_MS = 280;
+export const LIBRARY_ROUTE = "/app/library";
+
+const prefersReducedMotion = (): boolean =>
+  typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)")?.matches === true;
 
 interface CheckResult {
   path: string;
@@ -42,8 +48,17 @@ async function userNameOrEmpty(): Promise<string> {
   }
 }
 
-/** Fades a block up into place once the logo has landed; no movement under reduced motion. */
-const contentIn = (delayMs: number) => ({
+/**
+ * Fades a block up into place once the logo has landed; no movement under reduced motion. Leaving, it fades and drops
+ * away instead (reduced motion never leaves: it navigates at once).
+ */
+const contentIn = (delayMs: number, leaving = false) => leaving ? {
+  animation: `setupContentOut ${SETUP_EXIT_MS}ms ease-in forwards`,
+  "@keyframes setupContentOut": {
+    from: { opacity: 1, transform: "none" },
+    to: { opacity: 0, transform: "translateY(12px)" },
+  },
+} : ({
   animation: `setupContentIn 400ms ease-out ${delayMs}ms both`,
   "@keyframes setupContentIn": {
     from: { opacity: 0, transform: "translateY(8px)" },
@@ -58,6 +73,12 @@ export function SetupScreen() {
   const [summary, setSummary] = useState<SummaryResult | null>(null);
   const [detection, setDetection] = useState<Detection>("off");
   const [helpOpen, setHelpOpen] = useState(false);
+  const [reducedMotion] = useState(prefersReducedMotion);
+  const [leaving, setLeaving] = useState(false);
+  // A second Let's go or Enter during the exit must not save or navigate again.
+  const leavingNow = useRef(false);
+  const exitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(exitTimer.current), []);
   // Read once: the splash's logo is only offered for a moment after it leaves.
   const [handoff] = useState(() => readSplashLogo());
   const helpButton = useRef<HTMLButtonElement>(null);
@@ -154,10 +175,16 @@ export function SetupScreen() {
   const playerName = ready ? currentSummary?.playerName?.trim() : undefined;
 
   const confirm = useCallback(() => {
-    if (!ready) return;
+    if (!ready || leavingNow.current) return;
+    leavingNow.current = true;
     analyzer.osuFolderService.setOsuFolder(trimmedPath);
-    navigate("/app/analyzer");
-  }, [analyzer.osuFolderService, navigate, trimmedPath, ready]);
+    if (reducedMotion) {
+      navigate(LIBRARY_ROUTE);
+      return;
+    }
+    setLeaving(true);
+    exitTimer.current = setTimeout(() => navigate(LIBRARY_ROUTE), SETUP_EXIT_MS);
+  }, [analyzer.osuFolderService, navigate, trimmedPath, ready, reducedMotion]);
 
   const contentStart = handoff ? GLIDE_MS : CONTENT_DELAY_MS;
   const statusLine =
@@ -202,7 +229,7 @@ export function SetupScreen() {
           p: "70px 24px 40px",
         }}
       >
-        <SetupWelcomeLogo handoff={handoff} />
+        <SetupWelcomeLogo handoff={handoff} leaving={leaving} />
 
         <Box
           component="h1"
@@ -213,7 +240,7 @@ export function SetupScreen() {
             lineHeight: 1.2,
             letterSpacing: "-0.03em",
             textAlign: "center",
-            ...contentIn(contentStart),
+            ...contentIn(contentStart, leaving),
           }}
         >
           {playerName ? `Welcome, ${playerName}` : "Welcome to Hindsight"}
@@ -225,13 +252,13 @@ export function SetupScreen() {
             fontSize: 14,
             color: REWIND_COLORS.textTertiary,
             textAlign: "center",
-            ...contentIn(contentStart + CONTENT_STAGGER_MS),
+            ...contentIn(contentStart + CONTENT_STAGGER_MS, leaving),
           }}
         >
           {ready ? "Your replays, played back and explained." : "Let's find your osu! folder first."}
         </Box>
 
-        <Box sx={{ width: "100%", maxWidth: FORM_WIDTH, ...contentIn(contentStart + 2 * CONTENT_STAGGER_MS) }}>
+        <Box sx={{ width: "100%", maxWidth: FORM_WIDTH, ...contentIn(contentStart + 2 * CONTENT_STAGGER_MS, leaving) }}>
           {/* The line's space is always kept so the form doesn't jump when detection answers. */}
           <Box
             aria-live="polite"

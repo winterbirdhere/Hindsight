@@ -24,6 +24,8 @@ import { ReplayOpeningContext } from "../hooks/replay-load-state";
 import { LibraryWelcome, type LibraryWelcomeResult } from "./library-welcome/LibraryWelcome";
 import { firstScanRunning, libraryIndexedBefore, libraryWelcomeMode, type LibraryWelcomeMode } from "./library-welcome/welcome-rules";
 import { WELCOME_EXIT_MS } from "./library-welcome/welcome-style";
+import { CarriedLogoExit } from "./library-welcome/CarriedLogoExit";
+import { readSetupLogo } from "../screens/setup/setup-logo-handoff";
 
 const LibraryHostContext = createContext<LibraryUiCoordinator | null>(null);
 export const useLibraryUi = () => useContext(LibraryHostContext);
@@ -197,6 +199,16 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
   // While Save or Skip finishes, the welcome stays up: Me is committed behind its exit, so the Library appears already filtered.
   const [heldMode, setHeldMode] = useState<LibraryWelcomeMode | null>(null);
   const welcomeMode = heldMode ?? computedMode;
+  // The setup screen's logo after Let's go, read once as the Library opens: the welcome takes it over, or, when no
+  // welcome is due, it fades out while the Library fades in. Stale (or no setup screen this session): nothing.
+  // Once the Library has shown, the logo is spent: a welcome that comes due later starts without it.
+  const [carried] = useState(() => readSetupLogo());
+  const [logoTaken, setLogoTaken] = useState(false);
+  const [logoSpent, setLogoSpent] = useState(false);
+  useEffect(() => {
+    if (welcomeMode === "names" || welcomeMode === "first-load") setLogoTaken(true);
+    else if (welcomeMode === "none") setLogoSpent(true);
+  }, [welcomeMode]);
   const finishWelcome = async (result: LibraryWelcomeResult) => {
     const started = Date.now(), continues = scanContinues;
     setHeldMode(computedMode);
@@ -280,9 +292,10 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
         onOpenNow={() => openEarly(false)}
         onOpenSources={() => openEarly(true)}
         onReturnToViewer={nowPlaying ? () => coordinator.returnToViewer() : undefined}
+        carried={logoSpent ? undefined : carried}
       />
     );
-  return (
+  const library = (
     <ReplayLibraryView
       {...results}
       initialSourcesOpen={sourcesOnArrival}
@@ -367,6 +380,17 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
       onAnalysisSettings={(settings) => void coordinator.analysisSettings(settings)}
     />
   );
+  // Arriving from setup with no welcome due: the carried logo fades where it was while the Library fades in. Its
+  // conditions never change while this view is up, so the wrapper never remounts the view.
+  if (carried && !logoTaken && !reducedMotion)
+    return (
+      <>
+        <Box sx={{ position: "absolute", inset: 0, animation: "libArrive .3s ease both",
+          "@keyframes libArrive": { from: { opacity: 0 }, to: { opacity: 1 } } }}>{library}</Box>
+        <CarriedLogoExit logo={carried} />
+      </>
+    );
+  return library;
 }
 
 /** Inserted immediately after the existing dock Analysis action. */

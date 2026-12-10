@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { advanceTriangles, createTriangles, drawTriangles } from "./setup-triangles";
+import { advanceTriangles, continueTriangles, drawTriangles, keepTriangles } from "./setup-triangles";
 
 const MAX_STEP_S = 0.1;
 
@@ -7,8 +7,9 @@ const prefersReducedMotion = (): boolean =>
   typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)")?.matches === true;
 
 /**
- * Faint upright triangles drifting slowly up behind the setup screen. The loop runs only while this screen is mounted
- * and the window is visible; under reduced motion they are drawn once and stay still.
+ * Faint upright triangles drifting slowly up behind the setup screen and the Library welcome. The welcome continues
+ * the field the setup screen left, so the triangles carry across Let's go. The loop runs only while mounted and the
+ * window is visible; under reduced motion they are drawn once and stay still.
  */
 export function SetupBackdrop() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -18,7 +19,8 @@ export function SetupBackdrop() {
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return undefined;
 
-    let triangles = createTriangles(Math.random);
+    let triangles = continueTriangles(Math.random, performance.now());
+    keepTriangles(triangles, performance.now());
     let width = 0;
     let height = 0;
     const size = () => {
@@ -40,7 +42,10 @@ export function SetupBackdrop() {
     window.addEventListener("resize", onResize);
 
     if (prefersReducedMotion()) {
-      return () => window.removeEventListener("resize", onResize);
+      return () => {
+        keepTriangles(triangles, performance.now());
+        window.removeEventListener("resize", onResize);
+      };
     }
 
     let frame = 0;
@@ -49,6 +54,7 @@ export function SetupBackdrop() {
       const seconds = last === 0 ? 0 : Math.min(MAX_STEP_S, Math.max(0, (now - last) / 1000));
       last = now;
       triangles = advanceTriangles(triangles, seconds);
+      keepTriangles(triangles, now);
       draw();
       frame = window.requestAnimationFrame(tick);
     };
@@ -68,6 +74,7 @@ export function SetupBackdrop() {
     start();
     return () => {
       stop();
+      keepTriangles(triangles, performance.now());
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("resize", onResize);
     };

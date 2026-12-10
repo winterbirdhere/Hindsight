@@ -8,11 +8,13 @@ export const WELCOME_LAYOUT = {
   columnTop: 58,
 } as const;
 export const WELCOME_INTRO = { artAt: 850, logoFlyAt: 1300, columnAt: 1420 } as const;
+/**
+ * After Let's go: the carried logo glides for `glideMs`, and the column comes in `columnAt` after the welcome is ready.
+ * While it waits, it rests and beats next `holdBeatDelayMs` after the hand-over: 1.5 s after Let's go, less the 280 ms exit.
+ */
+export const WELCOME_CARRY = { columnAt: 500, glideMs: 900, holdBeatDelayMs: 1220 } as const;
 /** The exit: the column slides out and the art brightens, then the Library takes over. */
 export const WELCOME_EXIT_MS = 700;
-export const WELCOME_ART = { cycleMs: 9000, fadeMs: 1800, driftMs: 18000 } as const;
-/** Colour, dimmed osu!-style. Never greyscale. */
-export const welcomeArtFilter = (leaving = false) => `brightness(${leaving ? 0.57 : 0.42}) saturate(1.05)`;
 
 const ease = "cubic-bezier(.2,.7,.2,1)";
 const mono = REWIND_FONTS.mono;
@@ -20,8 +22,18 @@ const mono = REWIND_FONTS.mono;
 export const welcomeStageSx: SxProps<Theme> = {
   position: "relative", width: "100%", height: "100%", minHeight: 0, overflow: "clip", background: c.stage,
   color: c.textPrimary, fontFamily: REWIND_FONTS.ui, WebkitFontSmoothing: "antialiased",
-  "& .wl-veil": { position: "absolute", inset: 0, pointerEvents: "none", transition: "opacity .6s ease",
-    background: "linear-gradient(90deg, rgba(11,11,13,.94) 0%, rgba(11,11,13,.86) 30%, rgba(11,11,13,.38) 52%, rgba(11,11,13,.18) 72%, rgba(11,11,13,.42) 100%), radial-gradient(ellipse 90% 90% at 70% 50%, transparent 55%, rgba(0,0,0,.55) 100%)" },
+  // The background the setup screen had: its glow (crossfading to the welcome's own, shifted toward the cards) and triangles.
+  "& .wl-bg": { position: "absolute", inset: 0, pointerEvents: "none", opacity: 0, transition: "opacity .7s ease" },
+  "&.wl-bg-in .wl-bg": { opacity: 1 },
+  "& .wl-glow, & .wl-glow-setup": { position: "absolute", inset: 0, transition: "opacity .7s ease" },
+  "& .wl-glow": { opacity: 0,
+    background: "radial-gradient(circle at 71% 46%, rgba(255,122,160,.11), transparent 38%), radial-gradient(circle at 60% 125%, rgba(90,120,255,.08), transparent 52%)" },
+  "& .wl-glow-setup": {
+    background: "radial-gradient(circle at 50% 34%, rgba(255,122,160,.13), transparent 34%), radial-gradient(circle at 50% 120%, rgba(90,120,255,.08), transparent 50%)" },
+  "&.wl-glow-on .wl-glow": { opacity: 1 },
+  "&.wl-glow-on .wl-glow-setup": { opacity: 0 },
+  "&.wl-reduced .wl-bg, &.wl-reduced .wl-glow, &.wl-reduced .wl-glow-setup, &.wl-reduced .wl-logo, &.wl-reduced .wl-beat":
+    { transition: "none", animation: "none" },
   "& .wl-col": { position: "absolute", top: 0, bottom: 0, left: WELCOME_LAYOUT.columnLeft, width: WELCOME_LAYOUT.columnWidth,
     maxWidth: "calc(100% - 48px)", display: "flex", flexDirection: "column", paddingTop: `${WELCOME_LAYOUT.columnTop}px`,
     transition: `opacity .5s ${ease}, transform .6s ${ease}` },
@@ -70,6 +82,11 @@ export const welcomeStageSx: SxProps<Theme> = {
   "& .wl-logo": { position: "absolute", left: 0, top: 0, width: 150, height: 150, transformOrigin: "center center", pointerEvents: "none",
     transition: "opacity .4s ease", zIndex: 3 },
   "& .wl-logo.wl-fly": { transition: "transform .8s cubic-bezier(.65,0,.2,1), opacity .4s ease" },
+  "& .wl-logo.wl-carry": { transition: `transform ${WELCOME_CARRY.glideMs / 1000}s cubic-bezier(.65,0,.2,1), opacity .4s ease` },
+  "& .wl-beat": { width: "100%", height: "100%" },
+  // The carried logo keeps the setup screen's beat while it waits for the welcome, resting until the next beat is due.
+  "& .wl-hold .wl-beat": { animation: `wl-beat 1.5s ease-out ${WELCOME_CARRY.holdBeatDelayMs}ms infinite` },
+  "@keyframes wl-beat": { "0%": { transform: "scale(1.035)" }, "30%, 100%": { transform: "scale(1)" } },
   "&.wl-leave .wl-logo": { opacity: 0 },
   "& .wl-back": { position: "absolute", top: 16, right: 18, zIndex: 4, height: 32, padding: "0 12px", border: 0, borderRadius: "6px",
     background: "rgba(26,27,32,.72)", boxShadow: c.controlEdge, color: c.textSecondary, fontSize: 13, cursor: "pointer",
@@ -88,6 +105,49 @@ export const welcomeStageSx: SxProps<Theme> = {
   "& .wl-link": { alignSelf: "flex-start", marginTop: "14px", marginLeft: "6px", padding: "4px 6px", border: 0, background: "transparent",
     color: c.accentSoft, fontSize: 14, cursor: "pointer", textDecoration: "underline", textUnderlineOffset: "3px",
     "&:hover": { color: c.white } },
+  // The map cards (docs/design/first-run-flow-20261209): ticket stubs in a fixed 3D composition right of the column.
+  "& .wl-cards": { position: "absolute", transformOrigin: "0 0", perspective: "1100px", perspectiveOrigin: "20% 46%",
+    pointerEvents: "none", transition: "opacity .5s ease" },
+  "&.wl-leave .wl-cards": { opacity: 0 },
+  "& .wl-deck": { position: "absolute", inset: 0, transformStyle: "preserve-3d", transition: `transform .8s ${ease}`,
+    transform: "rotateY(calc(var(--tilt-x, 0) * 5deg)) rotateX(calc(var(--tilt-y, 0) * -4deg))" },
+  "& .wl-card": { position: "absolute", left: "var(--x)", top: "var(--y)", width: "var(--w)", margin: 0, fontSize: "calc(var(--w) / 27)",
+    transformStyle: "preserve-3d", transform: "translateZ(var(--z)) rotateX(var(--rx)) rotateY(var(--ry)) rotateZ(var(--rz))" },
+  // An animation, not a transition, so a card that arrives after the column is in (first scan) still rises in.
+  "&:not(.wl-in) .wl-card": { opacity: 0 },
+  "&.wl-in .wl-card": { animation: `wl-card-fade .8s ease both, wl-card-rise 1.1s ${ease} both`, animationDelay: "calc(var(--i, 0) * 90ms)" },
+  "@keyframes wl-card-fade": { from: { opacity: 0 }, to: { opacity: 1 } },
+  "@keyframes wl-card-rise": { from: { translate: "0 46px" }, to: { translate: "0 0" } },
+  "& .wl-card-float": { animation: "wl-bob 9s ease-in-out infinite",
+    filter: "drop-shadow(0 1.6em 1.8em rgba(0,0,0,.55)) drop-shadow(0 .4em .6em rgba(0,0,0,.35))" },
+  "@keyframes wl-bob": { "0%, 100%": { transform: "translateY(0) rotate(0)" }, "50%": { transform: "translateY(-7px) rotate(.5deg)" } },
+  // Two faces stacked in one cell, so either face sizes the card; the turn shows the other one.
+  "& .wl-card-turn": { display: "grid", transformStyle: "preserve-3d", transition: "transform .7s cubic-bezier(.5,0,.3,1)",
+    transitionDelay: "calc(var(--i, 0) * 80ms)" },
+  "& .wl-card-turn[data-face='back']": { transform: "rotateY(180deg)" },
+  "& .wl-face": { gridArea: "1 / 1", position: "relative", borderRadius: ".9em", overflow: "hidden", background: "#15161b",
+    backfaceVisibility: "hidden", WebkitBackfaceVisibility: "hidden", "--seam": "calc(var(--w) * .5625)",
+    WebkitMask: "radial-gradient(circle .8em at 0 var(--seam), #0000 96%, #000), radial-gradient(circle .8em at 100% var(--seam), #0000 96%, #000)",
+    WebkitMaskComposite: "source-in", maskComposite: "intersect" },
+  "& .wl-face-back": { transform: "rotateY(180deg)" },
+  "& .wl-face.wl-empty": { background: "none" },
+  "& .wl-card-art": { position: "relative", aspectRatio: "16 / 9", backgroundSize: "cover", backgroundPosition: "center",
+    "&::after": { content: '""', position: "absolute", inset: 0, background: "linear-gradient(118deg, rgba(255,255,255,.16), rgba(255,255,255,0) 32%)",
+      boxShadow: "inset 0 1px 0 rgba(255,255,255,.3)" } },
+  "& .wl-card-ring": { position: "absolute", zIndex: 1, top: ".75em", right: ".75em", width: "2.7em", height: "2.7em", overflow: "visible" },
+  "& .wl-card-cap": { position: "relative", display: "grid", gridTemplateColumns: "1fr auto", alignItems: "center", columnGap: "1em",
+    padding: ".85em 1.1em .95em",
+    "&::before": { content: '""', position: "absolute", left: "1.25em", right: "1.25em", top: 0, borderTop: ".14em dashed rgba(255,255,255,.24)" } },
+  "& .wl-card-title": { gridColumn: 1, fontSize: "1.04em", fontWeight: 600, color: c.textPrimary, whiteSpace: "nowrap", overflow: "hidden",
+    textOverflow: "ellipsis", letterSpacing: "-.01em" },
+  "& .wl-card-detail": { gridColumn: 1, marginTop: ".2em", fontSize: ".86em", color: c.textDim, whiteSpace: "nowrap", overflow: "hidden",
+    textOverflow: "ellipsis" },
+  "& .wl-card-num": { gridColumn: 2, gridRow: "1 / span 2", textAlign: "right", fontFamily: mono, fontSize: "1.45em", fontWeight: 500,
+    lineHeight: 1, color: c.textPrimary },
+  "& .wl-card-unit": { display: "block", marginTop: ".35em", fontSize: ".46em", letterSpacing: ".1em", textTransform: "uppercase", color: c.textDim },
+  "& .wl-cards.wl-paused .wl-card-float": { animationPlayState: "paused" },
+  "& .wl-cards.wl-still .wl-card, & .wl-cards.wl-still .wl-card-float, & .wl-cards.wl-still .wl-card-turn, & .wl-cards.wl-still .wl-deck":
+    { animation: "none", transition: "none" },
   "& .wl-sr": { position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap", border: 0 },
 };
 
@@ -124,16 +184,4 @@ export const welcomeNamesSx: SxProps<Theme> = {
   "& .wl-summary": { margin: "12px 0 0", paddingLeft: "12px", fontFamily: mono, fontSize: 12, color: c.textTertiary,
     "& b": { color: c.textPrimary, fontWeight: 500 } },
   "& .wl-error": { margin: "8px 0 0", paddingLeft: "12px", fontSize: 13, lineHeight: 1.45, color: c.judgementMiss },
-};
-
-export const welcomeArtSx: SxProps<Theme> = {
-  position: "absolute", inset: 0, overflow: "hidden", pointerEvents: "none",
-  "& .wl-art": { position: "absolute", inset: "-5%", backgroundSize: "cover", backgroundPosition: "center", transition: "filter 1.2s ease" },
-  "& .wl-art[data-visible='true']": { animation: `wl-fade ${WELCOME_ART.fadeMs}ms ease both, wl-drift ${WELCOME_ART.driftMs}ms linear forwards` },
-  "& .wl-art.wl-still": { animation: "none" },
-  "& .wl-art.wl-paused": { animationPlayState: "paused" },
-  "@keyframes wl-fade": { from: { opacity: 0 }, to: { opacity: 1 } },
-  "@keyframes wl-drift": { from: { transform: "scale(1.0) translate3d(-1.2%, .4%, 0)" }, to: { transform: "scale(1.09) translate3d(1.2%, -.8%, 0)" } },
-  "& .wl-now": { position: "absolute", zIndex: 1, right: 26, bottom: 18, maxWidth: "min(520px, 40%)", fontSize: 12, lineHeight: 1.4, color: c.textTertiary,
-    textAlign: "right", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", textShadow: "0 1px 8px rgba(0,0,0,.7)" },
 };

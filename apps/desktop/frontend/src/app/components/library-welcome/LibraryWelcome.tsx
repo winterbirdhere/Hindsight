@@ -4,19 +4,23 @@ import type { LibraryStatus } from "../../../../../shared/replay-library";
 import type { LibraryFacetPage, LibraryQueryItem } from "../../../../../shared/library-query";
 import type { LibraryMostReplayedMap } from "../../../../../shared/library-welcome";
 import { RewindLogo } from "../logo/RewindLogo";
-import { WelcomeArt, type WelcomeArtPlay } from "./WelcomeArt";
+import type { CarriedLogo } from "../logo/logo-handoff";
+import { SetupBackdrop } from "../../screens/setup/SetupBackdrop";
+import type { WelcomeArtLookup, WelcomeArtPlay } from "./WelcomeArt";
+import { WelcomeCards } from "./WelcomeCards";
+import type { CardKind } from "./welcome-cards";
 import { WelcomeNames, type WelcomeNameSuggestion } from "./WelcomeNames";
 import { firstScanProblems, firstScanProgress, firstScanRunning, type WelcomeProgressLine } from "./welcome-rules";
-import { WELCOME_INTRO, WELCOME_LAYOUT, welcomeStageSx } from "./welcome-style";
+import { WELCOME_CARRY, WELCOME_INTRO, WELCOME_LAYOUT, welcomeStageSx } from "./welcome-style";
 
 export type LibraryWelcomeResult = { kind: "saved"; names: string[] } | { kind: "skipped" };
 export interface LibraryWelcomeProps {
   mode: "pending" | "names" | "first-load";
   status?: LibraryStatus | null;
   reducedMotion: boolean;
-  /** False while the viewer is the active screen: the art holds still. */
+  /** False while the viewer is the active screen: the cards hold still. */
   active: boolean;
-  art: Readonly<Record<string, { artUrl?: string } | undefined>>;
+  art: WelcomeArtLookup;
   readTopNames(): Promise<LibraryFacetPage | undefined>;
   readMostReplayedMaps(): Promise<LibraryMostReplayedMap[]>;
   readBestPlays(names: string[]): Promise<LibraryQueryItem[]>;
@@ -29,6 +33,8 @@ export interface LibraryWelcomeProps {
   onReturnToViewer?: () => void;
   /** Finishing leads into the getting-ready state rather than the Library. Defaults to a running first scan. */
   scanContinues?: boolean;
+  /** The setup screen's logo after Let's go: held where it was, then glided to the brand row. Ignored under reduced motion. */
+  carried?: CarriedLogo;
 }
 
 type Size = { width: number; height: number };
@@ -58,7 +64,7 @@ function mergeSuggestions(previous: WelcomeNameSuggestion[], next: WelcomeNameSu
 }
 
 const fromMap = (map: LibraryMostReplayedMap): WelcomeArtPlay =>
-  ({ replayId: map.replayId, artist: map.artist, title: map.title, difficulty: map.difficulty });
+  ({ replayId: map.replayId, artist: map.artist, title: map.title, difficulty: map.difficulty, replayCount: map.replayCount });
 const fromItem = (item: LibraryQueryItem): WelcomeArtPlay => ({
   replayId: item.id, artist: item.artist, title: item.title, difficulty: item.difficulty,
   ...(typeof item.values?.pp === "number" ? { pp: item.values.pp } : {}), ...(item.player ? { player: item.player } : {}),
@@ -93,19 +99,28 @@ function useDocumentHidden(): boolean {
   return hidden;
 }
 
-/** Intro steps: 0 logo alone, 1 art, 2 logo flies to the brand row, 3 column in. Reduced motion starts at 3. */
-function useIntro(ready: boolean, reducedMotion: boolean): number {
-  const [step, setStep] = useState(reducedMotion ? 3 : 0);
+/**
+ * Intro steps: 0 logo alone, 1 background, 2 logo flies to the brand row, 3 column and cards in. Reduced motion starts
+ * at 3. A logo carried from the setup screen starts at 1 (the background is already up), glides on the first frame
+ * after the welcome is ready and brings the column in `WELCOME_CARRY.columnAt` after that.
+ */
+function useIntro(ready: boolean, reducedMotion: boolean, carried: boolean): number {
+  const [step, setStep] = useState(reducedMotion ? 3 : carried ? 1 : 0);
   useEffect(() => {
     if (!ready) return;
     if (reducedMotion) {
       setStep(3);
       return;
     }
+    if (carried) {
+      const frame = window.requestAnimationFrame(() => setStep(step => Math.max(step, 2)));
+      const timer = window.setTimeout(() => setStep(step => Math.max(step, 3)), WELCOME_CARRY.columnAt);
+      return () => { window.cancelAnimationFrame(frame); window.clearTimeout(timer); };
+    }
     const timers = [WELCOME_INTRO.artAt, WELCOME_INTRO.logoFlyAt, WELCOME_INTRO.columnAt]
       .map((at, index) => window.setTimeout(() => setStep(step => Math.max(step, index + 1)), at));
     return () => timers.forEach(timer => window.clearTimeout(timer));
-  }, [ready, reducedMotion]);
+  }, [ready, reducedMotion, carried]);
   return step;
 }
 
@@ -121,7 +136,15 @@ export function LibraryWelcome(props: LibraryWelcomeProps) {
   const ready = mode !== "pending";
   const size = useStageSize(rootRef);
   const hidden = useDocumentHidden();
-  const intro = useIntro(ready, reducedMotion);
+  // Read once: the host hands the logo over when the welcome opens.
+  const [carried] = useState(() => (reducedMotion ? undefined : props.carried));
+  const intro = useIntro(ready, reducedMotion, carried !== undefined);
+  // Where the stage sits in the window, to hold the carried logo exactly where the setup screen drew it.
+  const [origin, setOrigin] = useState({ left: 0, top: 0 });
+  useLayoutEffect(() => {
+    const rect = carried ? rootRef.current?.getBoundingClientRect() : undefined;
+    if (rect) setOrigin({ left: rect.left, top: rect.top });
+  }, [carried]);
   const paused = !active || hidden;
   const scanning = firstScanRunning(status);
   const progress = useMemo(() => firstScanProgress(status), [status]);
@@ -136,7 +159,8 @@ export function LibraryWelcome(props: LibraryWelcomeProps) {
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string>();
   const [confirming, setConfirming] = useState(false);
-  const [plays, setPlays] = useState<WelcomeArtPlay[]>([]);
+  // The cards' list and what it is, set together when a read lands: a pick changes `picked` at once, but its plays later.
+  const [plays, setPlays] = useState<{ kind: CardKind; items: WelcomeArtPlay[] }>({ kind: "most-replayed", items: [] });
   const [artTick, setArtTick] = useState(0);
   const settled = useRef(false);
   const lookups = useRef<Promise<void>>(Promise.resolve());
@@ -172,13 +196,13 @@ export function LibraryWelcome(props: LibraryWelcomeProps) {
       : latest.current.readMostReplayedMaps().then(maps => maps.map(fromMap));
     read.then(next => {
       if (stale) return;
-      setPlays(next);
+      setPlays({ kind: names.length ? "best" : "most-replayed", items: next });
       latest.current.requestArt(next.map(play => play.replayId));
     }, () => undefined);
     return () => { stale = true; };
   }, [ready, pickedKey, artTick]);
   // During the first scan the art list may still be short: look again now and then.
-  const artShort = plays.length < 8;
+  const artShort = plays.items.length < 8;
   useEffect(() => {
     if (!ready || !scanning || !artShort) return;
     const timer = window.setInterval(() => setArtTick(tick => tick + 1), ART_REFRESH_MS);
@@ -274,20 +298,32 @@ export function LibraryWelcome(props: LibraryWelcomeProps) {
     return () => window.clearTimeout(timer);
   }, [announcement, spoken]);
 
-  const className = ["wl-stage", columnIn && "wl-in", leaving && "wl-leave", reducedMotion && "wl-reduced"].filter(Boolean).join(" ");
-  if (!ready) return <Box ref={rootRef} sx={welcomeStageSx} className={className} />;
+  const glowOn = carried ? intro >= 2 : intro >= 1;
+  const className = ["wl-stage", intro >= 1 && "wl-bg-in", glowOn && "wl-glow-on", columnIn && "wl-in", leaving && "wl-leave",
+    reducedMotion && "wl-reduced"].filter(Boolean).join(" ");
+  // Pending without a carried logo: the empty stage, as before. With one: the background and the held logo.
+  if (!ready && !carried) return <Box ref={rootRef} sx={welcomeStageSx} className={className} />;
 
   const stage = size ?? { width: 1456, height: 786 };
+  const holding = carried !== undefined && intro < 2;
   const logoAt = intro >= 2
     ? `translate(${WELCOME_LAYOUT.columnLeft + 15 - LOGO / 2}px, ${WELCOME_LAYOUT.columnTop + 15 - LOGO / 2}px) scale(${30 / LOGO})`
-    : `translate(${stage.width / 2 - LOGO / 2}px, ${stage.height / 2 - LOGO / 2}px)`;
+    : carried
+      ? `translate(${carried.centerX - origin.left - LOGO / 2}px, ${carried.centerY - origin.top - LOGO / 2}px) scale(${carried.size / LOGO})`
+      : `translate(${stage.width / 2 - LOGO / 2}px, ${stage.height / 2 - LOGO / 2}px)`;
+  const logoClass = ["wl-logo", holding && "wl-hold", intro >= 2 && (carried ? "wl-carry" : "wl-fly")].filter(Boolean).join(" ");
   const header = progress[0];
 
   return (
     <Box ref={rootRef} sx={welcomeStageSx} className={className}>
-      <WelcomeArt plays={intro >= 1 ? plays : []} art={art} reducedMotion={reducedMotion} paused={paused} leaving={leaving} />
-      <div className="wl-veil" aria-hidden="true" />
-      <div className="wl-col">
+      <div className="wl-bg" aria-hidden="true">
+        {carried && <div className="wl-glow-setup" />}
+        <div className="wl-glow" />
+        <SetupBackdrop />
+      </div>
+      {ready && <WelcomeCards plays={plays.items} art={art} kind={plays.kind} stage={stage}
+        reducedMotion={reducedMotion} paused={paused} />}
+      {ready && <div className="wl-col">
         <div className="wl-brand wl-reveal" style={reveal(0)}>
           <span className="wl-slot" aria-hidden="true">{reducedMotion && <RewindLogo size={30} />}</span>
           <span>Hindsight</span><span className="wl-sep" /><span className="wl-crumb">Library</span>
@@ -341,16 +377,16 @@ export function LibraryWelcome(props: LibraryWelcomeProps) {
           ))}
           <button type="button" className="wl-link wl-reveal" style={reveal(5)} onClick={() => latest.current.onOpenNow()}>Open now</button>
         </>}
-      </div>
+      </div>}
       {!reducedMotion && (
-        <div className={`wl-logo${intro >= 2 ? " wl-fly" : ""}`} style={{ transform: logoAt }} aria-hidden="true">
-          <RewindLogo variant="animated" size={LOGO} />
+        <div className={logoClass} style={{ transform: logoAt }} aria-hidden="true">
+          <div className="wl-beat"><RewindLogo variant="animated" size={LOGO} startedAt={carried?.startedAt} /></div>
         </div>
       )}
-      {props.onReturnToViewer && (
+      {ready && props.onReturnToViewer && (
         <button type="button" className="wl-back" onClick={() => latest.current.onReturnToViewer?.()}>Back to the viewer</button>
       )}
-      <div className="wl-sr" role="status" aria-live="polite">{spoken}</div>
+      {ready && <div className="wl-sr" role="status" aria-live="polite">{spoken}</div>}
     </Box>
   );
 }

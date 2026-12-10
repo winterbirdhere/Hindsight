@@ -1,36 +1,29 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Box } from "@mui/material";
-import { WELCOME_ART, welcomeArtFilter, welcomeArtSx } from "./welcome-style";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { retainLibraryPassiveResourceSnapshot } from "../../services/library/library-passive-resource-client";
 
+/** A map the welcome can show as a card: a most-replayed map, or one of the picked names' best plays. */
 export interface WelcomeArtPlay {
   replayId: string; artist: string | null; title: string | null; difficulty: string | null;
   pp?: number; player?: string;
+  /** Most-replayed maps: how many replays this map has here. */
+  replayCount?: number;
 }
-export interface WelcomeArtProps {
-  plays: WelcomeArtPlay[];
-  art: Readonly<Record<string, { artUrl?: string } | undefined>>;
-  reducedMotion: boolean;
-  /** Hidden window or viewer on top: hold the current art. */
-  paused?: boolean;
-  /** The Library is taking over: brighten slightly. */
-  leaving?: boolean;
-}
-type Shown = { play: WelcomeArtPlay; url: string };
+/** A play's art record: absent or `artworkPending` until it has loaded; then `artUrl` when there is art. */
+export type WelcomeArtLookup = Readonly<Record<string, { artUrl?: string; artworkPending?: boolean } | undefined>>;
+export type ShownPlay = { play: WelcomeArtPlay; url: string };
 
-/** osu! naming order: "Artist – Title [Difficulty]", plus the play's PP and player when showing the player's plays. */
-export function welcomeNowPlaying(play: WelcomeArtPlay): string {
-  const song = [play.artist, play.title].filter(Boolean).join(" – ");
-  const text = `${song}${play.difficulty ? ` [${play.difficulty}]` : ""}`;
-  return play.pp !== undefined && play.player ? `${text} · ${Math.round(play.pp)} pp · ${play.player}` : text;
+/** One key per song: several difficulties of one set share its art. */
+export function songKey(play: WelcomeArtPlay): string {
+  return play.artist || play.title ? `${play.artist ?? ""}\u0000${play.title ?? ""}`.toLowerCase() : play.replayId;
 }
 
-/** Plays with usable art, each song once (several difficulties of one set share its art). */
-function usable(plays: WelcomeArtPlay[], art: WelcomeArtProps["art"], failed: ReadonlySet<string>): Shown[] {
-  const seen = new Set<string>(), shown: Shown[] = [];
+/** Plays with usable art, each song once. */
+export function usable(plays: WelcomeArtPlay[], art: WelcomeArtLookup, failed: ReadonlySet<string>): ShownPlay[] {
+  const seen = new Set<string>(), shown: ShownPlay[] = [];
   for (const play of plays) {
     const url = art[play.replayId]?.artUrl;
     if (!url || failed.has(url)) continue;
-    const song = play.artist || play.title ? `${play.artist ?? ""}\u0000${play.title ?? ""}`.toLowerCase() : play.replayId;
+    const song = songKey(play);
     if (seen.has(song)) continue;
     seen.add(song);
     shown.push({ play, url });
@@ -38,14 +31,57 @@ function usable(plays: WelcomeArtPlay[], art: WelcomeArtProps["art"], failed: Re
   return shown;
 }
 
-export function WelcomeArt({ plays, art, reducedMotion, paused, leaving }: WelcomeArtProps) {
-  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
-  const list = useMemo(() => usable(plays, art, failed), [plays, art, failed]);
-  const [current, setCurrent] = useState<{ url: string; step: number } | undefined>();
-  const [previous, setPrevious] = useState<string | undefined>();
-  const probed = useRef(new Set<string>());
+type Kept = { url: string; from: WelcomeArtLookup };
+type Rec = { artUrl?: string; artworkPending?: boolean } | undefined;
 
-  // Skip art that fails to load. Until it fails, a URL counts as usable.
+/**
+ * The art lookup, with each play's last loaded art kept while the Library reloads it. A Library change can clear every
+ * loaded art link, and while the Library is updating nothing is read again: without this the cards would vanish until
+ * the update ends. The snapshot a kept link came from stays retained so its URL isn't revoked. It is let go once fresh
+ * art arrives, a reload settles with no art, or the play leaves the list.
+ */
+export function useHeldArt(plays: WelcomeArtPlay[], art: WelcomeArtLookup): WelcomeArtLookup {
+  const kept = useRef(new Map<string, Kept>());
+  const held = useMemo(() => {
+    const next = new Map<string, Kept>();
+    let lookup: Record<string, Rec> | undefined;
+    for (const { replayId: id } of plays) {
+      const record = art[id];
+      if (record?.artUrl) next.set(id, { url: record.artUrl, from: art });
+      else if (!record || record.artworkPending) {
+        const last = kept.current.get(id);
+        if (!last) continue;
+        next.set(id, last);
+        (lookup ??= { ...art })[id] = { artUrl: last.url };
+      }
+    }
+    kept.current = next;
+    return { lookup: lookup ?? art, sources: new Set([...next.values()].map(entry => entry.from)) };
+  }, [plays, art]);
+  // Retained per snapshot across renders, never released and re-taken in one commit: by then the host has let go.
+  const retained = useRef(new Map<WelcomeArtLookup, () => void>());
+  useLayoutEffect(() => {
+    for (const source of held.sources)
+      if (!retained.current.has(source)) retained.current.set(source, retainLibraryPassiveResourceSnapshot(source));
+    for (const [source, release] of retained.current)
+      if (!held.sources.has(source)) { release(); retained.current.delete(source); }
+  }, [held]);
+  useLayoutEffect(() => () => {
+    for (const release of retained.current.values()) release();
+    retained.current.clear();
+  }, []);
+  return held.lookup;
+}
+
+/**
+ * `usable` over the plays, dropping art that fails to load. Until it fails, a URL counts as usable. Art the Library is
+ * reloading keeps showing (`useHeldArt`).
+ */
+export function useUsablePlays(plays: WelcomeArtPlay[], art: WelcomeArtLookup): ShownPlay[] {
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
+  const steady = useHeldArt(plays, art);
+  const list = useMemo(() => usable(plays, steady, failed), [plays, steady, failed]);
+  const probed = useRef(new Set<string>());
   useEffect(() => {
     for (const { url } of list) {
       if (probed.current.has(url) || typeof Image === "undefined") continue;
@@ -55,45 +91,5 @@ export function WelcomeArt({ plays, art, reducedMotion, paused, leaving }: Welco
       image.src = url;
     }
   }, [list]);
-
-  // Keep showing the current art while the list fills in; move to the first entry when it leaves the list.
-  useEffect(() => {
-    if (current && list.some(item => item.url === current.url)) return;
-    const next = list[0]?.url;
-    if (next === current?.url) return;
-    setPrevious(current?.url);
-    setCurrent(next ? { url: next, step: (current?.step ?? 0) + 1 } : undefined);
-  }, [list, current]);
-
-  // The list is republished as art loads and the first scan reorders maps; the 9 s timer keeps running through that.
-  const latestList = useRef(list);
-  latestList.current = list;
-  const canCycle = list.length >= 2;
-  useEffect(() => {
-    if (reducedMotion || paused || !canCycle || !current) return undefined;
-    const timer = window.setTimeout(() => {
-      const order = latestList.current;
-      if (!order.length) return;
-      const index = order.findIndex(item => item.url === current.url);
-      setPrevious(current.url);
-      setCurrent({ url: order[(index + 1) % order.length].url, step: current.step + 1 });
-    }, WELCOME_ART.cycleMs);
-    return () => window.clearTimeout(timer);
-  }, [current, reducedMotion, paused, canCycle]);
-
-  const shown = current && list.find(item => item.url === current.url);
-  const motion = `${reducedMotion ? " wl-still" : ""}${paused ? " wl-paused" : ""}`;
-  return (
-    <Box sx={welcomeArtSx} aria-hidden={shown ? undefined : true}>
-      {previous && previous !== current?.url && (
-        <div className={`wl-art${motion}`} data-art-layer data-visible="false"
-          style={{ backgroundImage: `url("${previous}")`, filter: welcomeArtFilter(leaving) }} />
-      )}
-      {shown && current && (
-        <div key={current.step} className={`wl-art${motion}`} data-art-layer data-visible="true"
-          style={{ backgroundImage: `url("${current.url}")`, filter: welcomeArtFilter(leaving) }} />
-      )}
-      {shown && <div className="wl-now">{welcomeNowPlaying(shown.play)}</div>}
-    </Box>
-  );
+  return list;
 }

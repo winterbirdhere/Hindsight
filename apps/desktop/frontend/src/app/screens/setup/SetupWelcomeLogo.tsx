@@ -1,13 +1,16 @@
 import { Box } from "@mui/material";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { INTRO_MS } from "../../components/logo/logo-geometry";
 import { RewindLogo } from "../../components/logo/RewindLogo";
 import type { SplashLogo } from "../splash/splash-logo-handoff";
+import { markSetupLeft, recordSetupLogo } from "./setup-logo-handoff";
 
 export const LOGO_SIZE = 210;
 export const GLIDE_MS = 800;
 const GLIDE_EASE = "cubic-bezier(.65,0,.2,1)";
 const PULSE_MS = 1500;
+const BURST_MS = 450;
+const HIT_MS = 300;
 
 const prefersReducedMotion = (): boolean =>
   typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)")?.matches === true;
@@ -21,9 +24,14 @@ interface Glide {
  * The setup screen's logo. With a splash hand-off it continues the splash logo's animation and glides from where the
  * splash drew it; otherwise it plays its intro in place. Then two rings pulse out on a steady beat, the logo beating
  * with the first. Reduced motion: the still logo, no rings, no glide.
+ *
+ * Leaving (Let's go): the idle rings stop, one ring bursts outward and the logo beats once. Its place and clock are
+ * recorded so the Library welcome takes the same logo over.
  */
-export function SetupWelcomeLogo({ handoff }: { handoff?: SplashLogo }) {
+export function SetupWelcomeLogo({ handoff, leaving = false }: { handoff?: SplashLogo; leaving?: boolean }) {
   const [reduced] = useState(prefersReducedMotion);
+  // The logo's clock: the splash's when it was handed over, otherwise this screen's own start.
+  const [startedAt] = useState(() => handoff?.startedAt ?? performance.now());
   const wrapper = useRef<HTMLDivElement>(null);
   const [glide, setGlide] = useState<Glide | undefined>(undefined);
 
@@ -42,6 +50,14 @@ export function SetupWelcomeLogo({ handoff }: { handoff?: SplashLogo }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useLayoutEffect(() => {
+    const box = wrapper.current;
+    if (!leaving || !box) return;
+    const rect = box.getBoundingClientRect();
+    recordSetupLogo({ centerX: rect.left + rect.width / 2, centerY: rect.top + rect.height / 2, size: LOGO_SIZE, startedAt });
+  }, [leaving, startedAt]);
+  useEffect(() => () => markSetupLeft(), []);
+
   // The pulse starts once the logo has landed: after the glide, or after its own intro.
   const pulseStart = handoff ? GLIDE_MS : INTRO_MS;
 
@@ -52,7 +68,26 @@ export function SetupWelcomeLogo({ handoff }: { handoff?: SplashLogo }) {
       style={glide}
       sx={{ position: "relative", width: LOGO_SIZE, height: LOGO_SIZE, flex: "none" }}
     >
+      {!reduced && leaving && (
+        <Box
+          data-testid="setup-burst"
+          aria-hidden="true"
+          sx={{
+            position: "absolute",
+            inset: 0,
+            borderRadius: "50%",
+            boxShadow: "0 0 0 2.5px rgba(255,156,188,.9)",
+            opacity: 0,
+            animation: `setupBurst ${BURST_MS}ms cubic-bezier(.2,.7,.2,1) forwards`,
+            "@keyframes setupBurst": {
+              from: { transform: "scale(1)", opacity: 0.9 },
+              to: { transform: "scale(1.6)", opacity: 0 },
+            },
+          }}
+        />
+      )}
       {!reduced &&
+        !leaving &&
         [0, PULSE_MS / 2].map((offset) => (
           <Box
             key={offset}
@@ -79,7 +114,12 @@ export function SetupWelcomeLogo({ handoff }: { handoff?: SplashLogo }) {
           height: LOGO_SIZE,
           ...(reduced
             ? {}
-            : {
+            : leaving
+              ? {
+                  animation: `setupHit ${HIT_MS}ms ease-out`,
+                  "@keyframes setupHit": { from: { transform: "scale(1.07)" }, to: { transform: "scale(1)" } },
+                }
+              : {
                 animation: `setupBeat ${PULSE_MS}ms ease-out ${pulseStart}ms infinite`,
                 "@keyframes setupBeat": {
                   "0%": { transform: "scale(1.035)" },
@@ -89,7 +129,7 @@ export function SetupWelcomeLogo({ handoff }: { handoff?: SplashLogo }) {
               }),
         }}
       >
-        <RewindLogo variant="animated" size={LOGO_SIZE} startedAt={handoff?.startedAt} />
+        <RewindLogo variant="animated" size={LOGO_SIZE} startedAt={startedAt} />
       </Box>
     </Box>
   );

@@ -1,6 +1,6 @@
 import { open, readdir, stat } from "fs/promises";
 import { join } from "path";
-import { readReplayHeader } from "@rewind/osu-local/osr-reader";
+import { readReplayHeader } from "@rewind/osu-local/osr-reader/header";
 import { osuFolderReady, type OsuFolderChecks } from "./osu-folder-checks";
 import { readOsuConfigUsername, readOsuSkinInUse } from "./osu-skin-in-use";
 

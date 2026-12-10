@@ -1,6 +1,12 @@
-# Hindsight 0.9.0
+# Hindsight 0.9.1
 
-This archive contains the source for Hindsight 0.9.0. The desktop build targets Windows x64.
+This archive contains the source for Hindsight 0.9.1. The desktop build targets Windows x64.
+
+## What's new since 0.9.0
+
+- Choose **Let's go** to move from setup into the replay library. The Hindsight logo, glow and triangles carry through the transition.
+- The Library welcome shows up to four cards with artwork from your most-replayed local maps. Pick your player names and the cards turn over to show your best plays. The cards replace the full-screen map backgrounds.
+- Cards keep their artwork while the first scan refreshes the library. Setup now reads just the replay headers it needs to identify player names.
 
 ## Changes since 0.1.1
 

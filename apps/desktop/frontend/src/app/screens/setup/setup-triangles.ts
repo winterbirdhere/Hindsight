@@ -48,6 +48,29 @@ export function advanceTriangles(triangles: SetupTriangle[], seconds: number): S
   });
 }
 
+/** A field kept at most this long ago is continued by the next backdrop; an older one is replaced. */
+export const FIELD_FRESH_MS = 1000;
+
+let kept: { triangles: SetupTriangle[]; at: number } | undefined;
+
+/**
+ * The field the last backdrop left, moved on by the time since, when it was kept at most `FIELD_FRESH_MS` ago:
+ * the Library welcome continues the setup screen's triangles instead of starting new ones. Otherwise a new field.
+ */
+export function continueTriangles(random: () => number, now: number): SetupTriangle[] {
+  if (kept && now - kept.at <= FIELD_FRESH_MS) return advanceTriangles(kept.triangles, Math.max(0, now - kept.at) / 1000);
+  return createTriangles(random);
+}
+
+export function keepTriangles(triangles: SetupTriangle[], now: number): void {
+  kept = { triangles, at: now };
+}
+
+/** For tests. */
+export function resetTriangleField(): void {
+  kept = undefined;
+}
+
 /** Clears the canvas and fills each triangle upright: base `size`, height `size × 0.866`. */
 export function drawTriangles(
   ctx: CanvasRenderingContext2D,
