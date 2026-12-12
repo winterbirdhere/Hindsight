@@ -22,6 +22,8 @@ export interface PreparedLibraryReplay {
   data: LibraryReplayData;
   receipt: LibraryLocationRefresh;
   nativeScore?: LazerSourceScore;
+  /** A foreground retry verified the score without enumerating its oversized media set. */
+  nativeMediaLimited?: true;
 }
 export interface PreparedLibraryMap {
   map: Resource;
@@ -42,12 +44,23 @@ export async function prepareLibraryReplay(ticket: LibraryOpenLocation, native: 
   signal?.throwIfAborted();
   await checkpoint(); signal?.throwIfAborted();
   let nativeScore: LazerSourceScore | undefined, schemaFingerprint: string | undefined;
+  let nativeMediaLimited = false;
   let locator = ticket.locator, expected = ticket.sha256 ?? undefined;
   if (ticket.kind === "lazer") {
-    const selection = { includeAssets: options.includeAssets !== false };
-    const result = ticket.sha256 === null ? await native.resolveProvisionalScore(ticket.directory, ticket.sourceKey, signal, selection)
-      : await native.resolveScore(ticket.directory, ticket.sourceKey, ticket.sha256, signal, selection);
-    await checkpoint(); signal?.throwIfAborted();
+    const resolveScore = async (includeAssets: boolean) => {
+      const result = ticket.sha256 === null
+        ? await native.resolveProvisionalScore(ticket.directory, ticket.sourceKey, signal, { includeAssets })
+        : await native.resolveScore(ticket.directory, ticket.sourceKey, ticket.sha256, signal, { includeAssets });
+      await checkpoint(); signal?.throwIfAborted();
+      return result;
+    };
+    let result = await resolveScore(options.includeAssets !== false);
+    if (options.includeAssets !== false && !result.ok && result.status === "resource-limit") {
+      // Keep the same GUID and replay hash. An independently indexed copy of the
+      // exact chart can supply media without expanding the native manifest limit.
+      result = await resolveScore(false);
+      nativeMediaLimited = true;
+    }
     if (!result.ok || result.scores?.length !== 1 || result.scores[0].id !== ticket.sourceKey || !result.schemaFingerprint)
       throw new Error("Native selected replay: " + result.status);
     nativeScore = result.scores[0]; schemaFingerprint = result.schemaFingerprint;
@@ -103,7 +116,8 @@ export async function prepareLibraryReplay(ticket: LibraryOpenLocation, native: 
     header, stamp: resource.stamp, fileState: "readable", validation: "header-only" };
   if (Buffer.byteLength(JSON.stringify(metadata)) > 64 * 1024)
     metadata = { stamp: resource.stamp, fileState: "readable", validation: "header-only", metadataState: "resource-limit" };
-  return { ticket, data, nativeScore, receipt: { sha256: resource.sha256, locator, available: true, metadata } };
+  return { ticket, data, nativeScore, ...(nativeMediaLimited ? { nativeMediaLimited: true as const } : {}),
+    receipt: { sha256: resource.sha256, locator, available: true, metadata } };
 }
 
 function assetName(value: string): string {
@@ -175,6 +189,10 @@ export async function prepareLibraryMap(replay: PreparedLibraryReplay, candidate
   await checkpoint(); signal?.throwIfAborted();
   const native = replay.nativeScore, md5=replay.data.beatmapMD5;
   if (!candidate && native && usable(native.beatmap)) {
+    // Reject this candidate before the viewer commits. LibraryReplayOpener will
+    // try the other exact-map candidates with their own verified media.
+    if (replay.nativeMediaLimited && options.includeAssets !== false)
+      throw new Error("The lazer beatmap media list exceeds the resource limit");
     const map = await readVerifiedLibraryResource(native.beatmap.path, {sha256:native.beatmap.sha256,md5,maxBytes:16*1024*1024},signal,checkpoint);
     return options.includeAssets === false ? withoutMapAssets(map) : withNativeMapAssets(map,native);
   }

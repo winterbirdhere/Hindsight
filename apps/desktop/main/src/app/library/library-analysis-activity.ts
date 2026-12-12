@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { LibraryAnalysisActivity, LibraryAnalysisSettings } from "../../../../shared/replay-library-metrics";
+import type { LibraryAnalysisSettings } from "../../../../shared/replay-library-metrics";
+import type { LibraryStatusAnalysis } from "../../../../shared/replay-library";
 import { libraryKnownNonstandardSql } from "./library-recorded-evidence";
 import { LIBRARY_NUMERIC_PROJECTION_VERSION, LIBRARY_TIMELINE_PROJECTION_VERSION, LIBRARY_RECONSTRUCTED_FC_VERSION } from "../../../../shared/library-analysis";
 import { LIBRARY_P_PRODUCER_VERSION } from "./library-performance-versions";
@@ -13,19 +14,28 @@ const MAP_SOURCE_FIRST_CHECK = `SELECT 1 FROM sources s WHERE s.enabled=1 AND s.
 
 /** Connection-local, transactionally maintained summaries. No persistent schema or
  * work admission changes. Initialization reads existing intents once; status reads
- * only the fixed-cardinality group table, plus the small sources table while a map
+ * only fixed-cardinality summaries, plus the small sources table while a map
  * failure is counted. Mutation refreshes use replay PK indexes. */
 export class LibraryAnalysisActivityStore {
   constructor(private readonly db: DatabaseSync) {
     db.function("library_activity_map_failure", { deterministic: true },
       (stage, error) => (stage === "P" || stage === "S") && legacyMapFailure(stage, error) ? 1 : 0);
+    // The first-check retry policy also covers timeouts and failed reads. Only
+    // definitive absence can be described as a missing map in the Library.
+    db.function("library_activity_failure_kind", { deterministic: true }, (stage, error) => {
+      if ((stage === "P" && error === "Exact library map is unavailable for performance calculation") ||
+          (stage === "S" && error === "Exact beatmap is unavailable in enabled sources")) return "missing-map";
+      return error === "Replay has no embedded frames" ? "no-frames" : "other";
+    });
     const eligibility = (id: string) => `CASE WHEN NOT EXISTS(SELECT 1 FROM replays r WHERE r.id=${id}
       AND r.merged_into IS NULL AND NOT ${libraryKnownNonstandardSql("r.id", "r.metadata")}) THEN 0
       WHEN EXISTS(SELECT 1 FROM locations l JOIN sources s ON s.id=l.source_id
         WHERE l.replay_id=${id} AND s.enabled=1 AND s.configured=1) THEN 2 ELSE 1 END`;
     db.exec(`CREATE TEMP TABLE analysis_activity_work(kind TEXT, replay_id TEXT, slot TEXT,
-      stage TEXT, state TEXT, reason TEXT, eligibility INTEGER, map_failure INTEGER, PRIMARY KEY(kind,replay_id,slot));
+      stage TEXT, state TEXT, reason TEXT, eligibility INTEGER, map_failure INTEGER, failure_kind TEXT, PRIMARY KEY(kind,replay_id,slot));
       CREATE INDEX temp.analysis_activity_replay ON analysis_activity_work(replay_id);
+      CREATE TEMP TABLE analysis_failure_counts(checking INTEGER PRIMARY KEY,replays INTEGER,missing_map INTEGER,no_frames INTEGER);
+      INSERT INTO analysis_failure_counts VALUES(0,0,0,0),(1,0,0,0);
       CREATE TEMP TABLE analysis_activity_counts(kind TEXT,stage TEXT,state TEXT,reason TEXT,eligibility INTEGER,map_failure INTEGER,n INTEGER NOT NULL,
         PRIMARY KEY(kind,stage,state,reason,eligibility,map_failure));
       CREATE TEMP TRIGGER activity_count_insert AFTER INSERT ON analysis_activity_work BEGIN
@@ -38,17 +48,38 @@ export class LibraryAnalysisActivityStore {
       END;
       CREATE TEMP VIEW analysis_activity_intents AS
         SELECT 'preparation' AS kind,a.replay_id,a.stage AS slot,a.stage,a.state,a.reason,${eligibility("a.replay_id")} AS eligibility,
-          CASE WHEN a.state='failed' THEN library_activity_map_failure(a.stage,a.error) ELSE 0 END AS map_failure
+          CASE WHEN a.state='failed' THEN library_activity_map_failure(a.stage,a.error) ELSE 0 END AS map_failure,
+          CASE WHEN a.state='failed' THEN library_activity_failure_kind(a.stage,a.error) END AS failure_kind
         FROM main.analysis_requests a INDEXED BY sqlite_autoindex_analysis_requests_1
         WHERE a.stage IN ('P','S') AND a.state IN ('queued','running','failed')
         UNION ALL
-        SELECT 'metric',j.replay_id,j.slot,j.stage,j.state,j.reason,${eligibility("j.replay_id")},0
+        SELECT 'metric',j.replay_id,j.slot,j.stage,j.state,j.reason,${eligibility("j.replay_id")},0,
+          CASE WHEN j.state='failed' THEN library_activity_failure_kind(j.stage,j.error) END
         FROM main.metric_jobs j JOIN main.metric_targets t ON t.replay_id=j.replay_id AND t.slot=j.slot
           AND t.stage=j.stage AND t.input_key=j.input_key AND t.producer_version=j.producer_version AND t.generation=j.generation
         WHERE j.stage IN ('P','S') AND j.slot<>'incidents' AND j.state IN ('queued','running','failed')
           AND (j.reason IN ('strip-repair','clock-enrichment') OR NOT EXISTS(SELECT 1 FROM main.metric_results c WHERE c.replay_id=j.replay_id AND c.slot=j.slot
-            AND c.stage=j.stage AND c.input_key=j.input_key AND c.producer_version=j.producer_version));
-      INSERT INTO analysis_activity_work SELECT * FROM analysis_activity_intents;`);
+            AND c.stage=j.stage AND c.input_key=j.input_key AND c.producer_version=j.producer_version));`);
+    // Maintain both views of a first map check so its completion requires no
+    // per-replay refresh. Remove the old contribution, then add the new one.
+    // MIN is 1 only if every counted failure for this replay has that cause.
+    for (const event of ["INSERT", "DELETE"]) {
+      const ref = event === "INSERT" ? "NEW" : "OLD";
+      for (const timing of ["BEFORE", "AFTER"]) {
+        const delta = timing === "BEFORE" ? "-" : "+";
+        db.exec(`CREATE TEMP TRIGGER activity_failure_${timing}_${event} ${timing} ${event} ON analysis_activity_work
+          WHEN ${ref}.state='failed' AND ${ref}.eligibility<>0 BEGIN
+          UPDATE analysis_failure_counts SET (replays,missing_map,no_frames)=(
+            SELECT replays ${delta} (count(*)>0),
+              missing_map ${delta} coalesce(min(failure_kind='missing-map'),0),
+              no_frames ${delta} coalesce(min(failure_kind='no-frames'),0)
+            FROM analysis_activity_work WHERE replay_id=${ref}.replay_id AND state='failed' AND eligibility<>0
+              AND NOT (checking=1 AND eligibility=2 AND map_failure=1)
+          );
+        END;`);
+      }
+    }
+    db.exec("INSERT INTO analysis_activity_work SELECT * FROM analysis_activity_intents");
     const refresh = (id: string, condition = "1") => `DELETE FROM analysis_activity_work WHERE replay_id=${id} AND ${condition};
       INSERT INTO analysis_activity_work SELECT * FROM analysis_activity_intents WHERE replay_id=${id} AND ${condition};`;
     for (const table of ["analysis_requests", "metric_jobs", "metric_targets", "metric_results", "locations"]) {
@@ -116,8 +147,8 @@ export class LibraryAnalysisActivityStore {
       }
     }
   }
-  read(settings: LibraryAnalysisSettings): LibraryAnalysisActivity {
-    const value: LibraryAnalysisActivity = { unit: "work-items", queued: 0, awaitingInputs: 0, deferred: 0,
+  read(settings: LibraryAnalysisSettings): LibraryStatusAnalysis {
+    const value: LibraryStatusAnalysis = { unit: "work-items", queued: 0, awaitingInputs: 0, deferred: 0,
       failed: 0, running: 0, held: 0, retiring: 0, mode: settings.mode, userPaused: settings.userPaused,
       viewerHold: false, batteryHold: false, resumePending: false };
     const progress=this.db.prepare("SELECT sum(n) AS total,sum(CASE WHEN completed=1 THEN n ELSE 0 END) AS completed FROM analysis_progress_counts").get();
@@ -138,6 +169,10 @@ export class LibraryAnalysisActivityStore {
       else if (row.kind === "preparation") value.awaitingInputs += n;
       else value.queued += n;
     }
+    const failures = value.failed ? this.db.prepare("SELECT replays,missing_map,no_frames FROM analysis_failure_counts WHERE checking=?")
+      .get(mapSourceChecking ? 1 : 0) : undefined;
+    const replays = Number(failures?.replays ?? 0), missingMap = Number(failures?.missing_map ?? 0), noFrames = Number(failures?.no_frames ?? 0);
+    value.failureSummary = { replays, missingMap, noFrames, other: replays - missingMap - noFrames };
     return value;
   }
 }

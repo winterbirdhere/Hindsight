@@ -61,6 +61,7 @@ export const ERROR_CAUSE_FAMILY_CODES: Readonly<Record<ErrorCauseFamily, readonl
     "off-beat",
     "slow-tapping",
     "no-tap",
+    "extra-tap",
     "no-hold",
     "wrong-hold",
     "released-early",

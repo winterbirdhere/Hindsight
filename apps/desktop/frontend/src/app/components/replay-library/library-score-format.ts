@@ -1,6 +1,24 @@
 import type { LibraryQueryItem } from "../../../../../shared/library-query";
 import { REWIND_COLORS as c } from "../../styles/tokens";
 
+export const libraryConfirmedFC = (item: LibraryQueryItem) => item.comboTier === "pfc" || item.comboTier === "fc";
+
+// The timeline can have a measured peak without enough evidence for earned PP.
+// This is a display choice only. Filters, ordering and result evidence use the original fields.
+export function libraryPrimaryPp(item: LibraryQueryItem) {
+  const peak = item.completion === "failed" ||
+    (item.values.pp === null && item.values.peak !== null && !libraryConfirmedFC(item));
+  return { value: peak ? item.values.peak : item.values.pp, peak };
+}
+
+/** A past analysis attempt is a hint, never a reason to block a fresh open. */
+export function libraryPlaybackHint(item: LibraryQueryItem) {
+  if (item.analysis !== "failed" && item.analysis !== "queued") return;
+  if (item.analysisError === "Replay has no embedded frames") return { kind: "frames", label: "No replay frames" } as const;
+  if (item.analysisError === "Exact beatmap is unavailable in enabled sources") return { kind: "map", label: "Map missing" } as const;
+  return undefined;
+}
+
 export const libraryGradeColor = (item: Pick<LibraryQueryItem, "grade" | "mods">) => {
   const grade = item.grade?.replace(/H$/, "");
   if (

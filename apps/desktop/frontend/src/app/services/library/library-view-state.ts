@@ -17,6 +17,8 @@ export type LibraryFocusRequest = ({ kind: "item"; id: string } | { kind: "first
 export interface LibraryViewSnapshot {
   route: "viewer" | "library";
   query: LibraryQuery;
+  /** The whole-library failure shortcut temporarily sets aside the current search and filters. */
+  failureReturnQuery?: LibraryQuery;
   page: (LibraryQueryPage & { joinedBands?: LibraryQueryBandPage }) | null;
   pageStart: number;
   selectedId: string | null;
@@ -67,15 +69,20 @@ const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 export function libraryMeQuery(query: LibraryQuery): LibraryQuery {
   return { ...query, filters: [...(query.filters ?? []).filter(filter => filter.field !== "player"), { field: "player", values: [], me: true }] };
 }
-function normalized(input: LibraryQuery): LibraryQuery {
+function normalized(input: LibraryQuery, preferences: LibraryPreferences, current?: LibraryQuery): LibraryQuery {
   validateLibraryQuery(input);
-  const sort = input.sort ?? "pp";
+  const recent = input.scope?.kind === "recent";
+  const saved = recent ? { sort: preferences.recentSort, direction: preferences.recentDirection } : preferences;
+  // Sidebar and failure-review navigation copy the departing view's sort into the new query.
+  const carried = current && recent !== (current.scope?.kind === "recent") &&
+    input.sort === current.sort && input.direction === current.direction;
+  const order: LibraryQuery = carried ? {} : input;
   return copy({
     search: input.search ?? "",
     filters: input.filters ?? [],
     scope: input.scope ?? { kind: "all" },
-    sort,
-    direction: input.direction ?? LIBRARY_SORTS[sort].direction,
+    sort: order.sort ?? saved.sort,
+    direction: order.direction ?? (order.sort ? LIBRARY_SORTS[order.sort].direction : saved.direction),
     limit: input.limit ?? 64,
   });
 }
@@ -126,8 +133,7 @@ export class LibraryViewState {
       sidebarShown: options.preferences?.sidebarShown ?? options.sidebarShown });
     this.state$ = new BehaviorSubject<LibraryViewSnapshot>({
       route: "viewer",
-      query: normalized({ sort: this.preferences.sort, direction: this.preferences.direction,
-        filters: this.preferences.rememberedFilters }),
+      query: normalized({ filters: this.preferences.rememberedFilters }, this.preferences),
       page: null,
       pageStart: 0,
       selectedId: null,
@@ -166,9 +172,12 @@ export class LibraryViewState {
   }
   private persistPreferences(): void {
     if (this.closed) return;
-    const { query, view, sidebarShown, rulesBadge, rememberSelection, welcomeSkipped } = this.snapshot();
-    const next = normalizeLibraryPreferences({ view, sidebarShown, rulesBadge, sort: query.sort, direction: query.direction,
-      rememberSelection, rememberedFilters: query.filters, welcomeSkipped });
+    const { query, view, sidebarShown, rulesBadge, rememberSelection, welcomeSkipped, failureReturnQuery } = this.snapshot();
+    const order = query.scope?.kind === "recent"
+      ? { recentSort: query.sort, recentDirection: query.direction }
+      : { sort: query.sort, direction: query.direction };
+    const next = normalizeLibraryPreferences({ ...this.preferences, ...order, view, sidebarShown, rulesBadge,
+      rememberSelection, rememberedFilters: (failureReturnQuery ?? query).filters, welcomeSkipped });
     if (JSON.stringify(next) === JSON.stringify(this.preferences)) return;
     this.preferences = next;
     try { this.options.persistPreferences?.(next); }
@@ -188,13 +197,15 @@ export class LibraryViewState {
         error: error instanceof Error ? error.message : "Library query failed",
       });
   }
-  async commitQuery(input: LibraryQuery): Promise<void> {
+  async commitQuery(input: LibraryQuery, action?: "review-failures"): Promise<void> {
     this.cancelAppend();
     this.pageCommandSequence++;
-    const query = normalized(input),
-      changed = matchingKey(query) !== matchingKey(this.snapshot().query);
+    const before = this.snapshot(), query = normalized(input, this.preferences, before.query),
+      changed = matchingKey(query) !== matchingKey(before.query);
     this.patch({
       query,
+      failureReturnQuery: !changed ? before.failureReturnQuery
+        : action === "review-failures" ? before.failureReturnQuery ?? before.query : undefined,
       scrollTop: 0,
       // Sorting should keep the activated right-side column in view while the
       // page refreshes. A different matching set still starts at its left edge.
@@ -616,7 +627,7 @@ export class LibraryViewState {
       }
     }
   }
-  async step(direction: -1 | 1): Promise<boolean> {
+  async step(direction: -1 | 1, onAttempt?: (replayId: string) => void): Promise<boolean> {
     if (direction !== -1 && direction !== 1) throw new Error("Invalid library navigation step");
     const navigation = this.snapshot().navigation;
     if (this.closed || !navigation) return false;
@@ -625,15 +636,21 @@ export class LibraryViewState {
     this.cancelAppend();
     const sequence = ++this.navigationSequence;
     this.patch({ openingId: null });
-    const response = await this.client.neighbors(navigation.snapshotId, { position, before: 0, after: 0 });
-    if (this.closed || sequence !== this.navigationSequence || !response) return false;
-    const target = response.items.find((item) => item.position === position);
-    if (!target) throw new Error("Navigation snapshot no longer contains that position");
-    await this.options.openReplay(target.id, {});
-    if (this.closed || sequence !== this.navigationSequence) return false;
-    this.returnWindow = undefined;
-    this.patch({ navigation: { ...navigation, position }, nowPlayingId: target.id, error: null });
-    return true;
+    try {
+      const response = await this.client.neighbors(navigation.snapshotId, { position, before: 0, after: 0 });
+      if (this.closed || sequence !== this.navigationSequence || !response) return false;
+      const target = response.items.find((item) => item.position === position);
+      if (!target) throw new Error("Navigation snapshot no longer contains that position");
+      onAttempt?.(target.id);
+      await this.options.openReplay(target.id, {});
+      if (this.closed || sequence !== this.navigationSequence) return false;
+      this.returnWindow = undefined;
+      this.patch({ navigation: { ...navigation, position }, nowPlayingId: target.id, error: null });
+      return true;
+    } catch (error) {
+      if (this.closed || sequence !== this.navigationSequence) return false;
+      throw error;
+    }
   }
   async returnToLibrary(): Promise<void> {
     if (this.closed) return;

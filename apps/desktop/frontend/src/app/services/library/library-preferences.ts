@@ -1,5 +1,5 @@
 import { LIBRARY_SORTS, validateLibraryFilter, type LibraryFilter, type LibrarySort } from "../../../../../shared/library-query";
-import { distinctRequiredSpeedMods } from "../../../../../shared/library-mod-filter";
+import { compatibleRequiredMods } from "../../../../../shared/library-mod-filter";
 
 export type LibraryRememberSelection = Readonly<Record<"mods" | "player", boolean>>;
 export type LibraryRulesBadge = "stable" | "lazer";
@@ -7,8 +7,11 @@ type RememberedFilter = Extract<LibraryFilter, { field: keyof LibraryRememberSel
 
 export interface LibraryPreferences {
   view: "grid" | "list";
+  /** All replays, Favourites and collections share the original sort. */
   sort: LibrarySort;
   direction: "asc" | "desc";
+  recentSort: LibrarySort;
+  recentDirection: "asc" | "desc";
   /** Read from earlier builds. New writes use rememberSelection and rememberedFilters. */
   me?: boolean;
   sidebarShown: boolean;
@@ -41,7 +44,7 @@ function readSelections(values: unknown, enabled: LibraryRememberSelection): Rem
     if (filter.field === "player") {
       result.push({ field: "player", values: [...filter.values], ...(filter.me ? { me: true } : {}) });
     } else if (filter.field === "mods" && (filter.match === null || filter.match === "any" || filter.match === "all")) {
-      const mods = filter.mode === "excludes" || filter.match === "any" ? filter.mods : distinctRequiredSpeedMods(filter.mods);
+      const mods = filter.mode === "excludes" || filter.match === "any" ? filter.mods : compatibleRequiredMods(filter.mods);
       result.push({ field: "mods", mode: filter.mode, match: filter.match, mods: [...mods],
         ...(filter.excludedMods ? { excludedMods: [...filter.excludedMods] } : {}) });
     }
@@ -49,10 +52,19 @@ function readSelections(values: unknown, enabled: LibraryRememberSelection): Rem
   return result;
 }
 
+function readSort(value: unknown, fallback: LibrarySort): LibrarySort {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(LIBRARY_SORTS, value)
+    ? value as LibrarySort : fallback;
+}
+
+function readDirection(value: unknown, sort: LibrarySort): "asc" | "desc" {
+  return value === "asc" || value === "desc" ? value : LIBRARY_SORTS[sort].direction;
+}
+
 export function normalizeLibraryPreferences(value: unknown): LibraryPreferences {
   const saved = record(value);
-  const sort = typeof saved.sort === "string" && Object.prototype.hasOwnProperty.call(LIBRARY_SORTS, saved.sort)
-    ? saved.sort as LibrarySort : "pp";
+  const sort = readSort(saved.sort, "pp");
+  const recentSort = readSort(saved.recentSort, "date");
   const legacyMe = !Object.prototype.hasOwnProperty.call(saved, "rememberSelection") && saved.me === true;
   const flags = record(saved.rememberSelection);
   const rememberSelection = {
@@ -62,7 +74,9 @@ export function normalizeLibraryPreferences(value: unknown): LibraryPreferences 
   return {
     view: saved.view === "list" ? "list" : "grid",
     sort,
-    direction: saved.direction === "asc" || saved.direction === "desc" ? saved.direction : LIBRARY_SORTS[sort].direction,
+    direction: readDirection(saved.direction, sort),
+    recentSort,
+    recentDirection: readDirection(saved.recentDirection, recentSort),
     sidebarShown: saved.sidebarShown !== false,
     rulesBadge: saved.rulesBadge === "lazer" ? "lazer" : "stable",
     rememberSelection,

@@ -2,13 +2,13 @@ import { Box } from "@mui/material";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   LIBRARY_SORTS,
-  parseLibraryQueryText,
   type LibraryQuery,
   type LibraryFilterField,
   type LibraryQueryItem,
   type LibraryScope,
   type LibrarySort,
 } from "../../../../../shared/library-query";
+import { parseLibraryFilterInput } from "../../../../../shared/library-mod-filter";
 import { RewindLogo } from "../logo/RewindLogo";
 import { GlowButton } from "../analyzer/GlowButton";
 import { LibraryActivity } from "./LibraryActivity";
@@ -51,8 +51,10 @@ export function libraryCurrentBand(rows: LibraryLayoutRow[], scroll: number, res
   const headings = rows.filter(row => row.bandKey);
   return [...headings].reverse().find(row => row.top <= scroll - resultOffset + 140)?.bandKey ?? headings[0]?.bandKey;
 }
+// The query groups by earned PP. Some of the missing group still have timeline peaks.
+const displayBand = (label: string) => label === "No PP data" ? "No earned PP" : label;
 export function libraryBandRailLabel(label: string) {
-  return label.replace(/\s+(?:pp|bpm|ms|UR|stars)$/i, "").replace(/★$/, "");
+  return displayBand(label.replace(/\s+(?:pp|bpm|ms|UR|stars)$/i, "").replace(/★$/, ""));
 }
 
 /** A layout row has a deterministic height; only a bounded viewport plus overscan is mounted. */
@@ -118,7 +120,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   const [searchSuggestions, setSearchSuggestions] = useState(false);
   const searchConversion = useMemo(() => {
     try {
-      const parsed = parseLibraryQueryText(query.search ?? "");
+      const parsed = parseLibraryFilterInput(query.search ?? "");
       return parsed.filters?.length ? parsed : null;
     } catch {
       // An incomplete or invalid clause remains literal until explicitly edited.
@@ -383,6 +385,20 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   const changeScope = (scope: LibraryScope) => {
     onQueryChange({ ...query, scope, cursor: undefined });
     if (!dockedSidebar) closeSidebar();
+  };
+  const showFailures = () => {
+    setSourcesOpen(false);
+    setSearchSuggestions(false);
+    if (sourcesReturnFrame.current !== null) cancelAnimationFrame(sourcesReturnFrame.current);
+    if (selected) onSelect(null);
+    onQueryChange({
+      scope: { kind: "all" }, sort: query.sort, direction: query.direction,
+      filters: [{ field: "astate", values: ["failed"] }],
+    }, "review-failures");
+    sourcesReturnFrame.current = requestAnimationFrame(() => {
+      sourcesReturnFrame.current = null;
+      filtersButton.current?.focus();
+    });
   };
   const sort = (value: LibrarySort) =>
     onQueryChange({ ...query, sort: value, direction: LIBRARY_SORTS[value].direction, cursor: undefined });
@@ -847,7 +863,8 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                 {resultsUnavailable ? "Count unavailable" : pendingSubmission ? "Checking scores…" : props.initialLoading ? "Reading replays…" : `${page.total.toLocaleString()} ${page.total === 1 ? "replay" : "replays"}`}
               </span>
               </div>
-              <LibraryActivity sources={props.sources} loading={props.initialLoading} listedCount={props.scopeCounts?.all} announce={!sourcesOpen} onOpenSources={openSources} />
+              <LibraryActivity sources={props.sources} loading={props.initialLoading} listedCount={props.scopeCounts?.all}
+                announce={!sourcesOpen} onOpenSources={openSources} onShowFailures={showFailures} />
             </div>
             <div className="lib-toolbar">
               <div
@@ -1102,6 +1119,12 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
             </div>
             {!!query.filters?.length && (
               <div className="lib-row" style={{ flexWrap: "wrap" }}>
+                {props.failureReturnQuery && (
+                  <LibraryButton className="lib-raised" onClick={() => {
+                    onQueryChange({ ...props.failureReturnQuery, sort: query.sort, direction: query.direction });
+                    filtersButton.current?.focus();
+                  }}>Back to previous results</LibraryButton>
+                )}
                 {query.filters.map((active) => (
                   <span className="lib-chip lib-filter-chip" key={active.field}>
                     <LibraryButton
@@ -1346,7 +1369,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                           style={{ height: row.height, margin: 0 }}
                         >
                           <div className="lib-row">
-                            <span className="lib-band-heading">{row.label}</span>
+                            <span className="lib-band-heading">{displayBand(row.label)}</span>
                             {props.bands?.find((band) => band.key === row.bandKey)?.count !== undefined && (
                               <span className="lib-mono lib-muted" style={{ fontWeight: 400, fontSize: 11 }}>
                                 {props.bands.find((band) => band.key === row.bandKey)?.count.toLocaleString()}{" "}
@@ -1357,9 +1380,8 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                           {ppHint && ppHint.key === row.bandKey && (
                             <div className="lib-note">
                               <span>
-                                PP is known for {ppHint.known.toLocaleString()} of {page.total.toLocaleString()}{" "}
-                                {page.total === 1 ? "replay" : "replays"}{" "}
-                                here; the rest are listed last.
+                                Earned PP is known for {ppHint.known.toLocaleString()} of {page.total.toLocaleString()}{" "}
+                                {page.total === 1 ? "replay" : "replays"}. The rest are listed last.
                               </span>
                               <LibraryButton onClick={() => sort("date")}>Sort by date played</LibraryButton>
                             </div>
@@ -1394,9 +1416,9 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                     <LibraryButton
                       key={band.key}
                       className="lib-rail-band"
-                      aria-label={`Jump to ${band.label}, ${band.count} ${band.count === 1 ? "replay" : "replays"}`}
+                      aria-label={`Jump to ${displayBand(band.label)}, ${band.count} ${band.count === 1 ? "replay" : "replays"}`}
                       aria-current={currentBand === band.key ? "true" : undefined}
-                      title={`Jump to ${band.label}, ${band.count} ${band.count === 1 ? "replay" : "replays"}`}
+                      title={`Jump to ${displayBand(band.label)}, ${band.count} ${band.count === 1 ? "replay" : "replays"}`}
                       onClick={() => jumpBand(band.key)}
                     >
                       <span>{libraryBandRailLabel(band.label)}</span>
@@ -1474,6 +1496,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
           onSourceAction={props.onSourceAction}
           onAnalysisSettings={props.onAnalysisSettings}
           onLocateStable={props.onLocateStable}
+          onShowFailures={showFailures}
           onClose={closeSources}
         />
       )}

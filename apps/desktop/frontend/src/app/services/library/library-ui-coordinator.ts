@@ -410,7 +410,7 @@ export class LibraryUiCoordinator {
     this.view.showViewer();
     this.options.navigate("/app/analyzer");
   }
-  async commitQuery(query: LibraryQuery): Promise<void> {
+  async commitQuery(query: LibraryQuery, action?: "review-failures"): Promise<void> {
     if (this.closed) return;
     const navigation = this.openSequence, owner = {};
     this.interactiveRead = owner;
@@ -418,7 +418,7 @@ export class LibraryUiCoordinator {
     this.auxiliarySequence++;
     this.patch({ bands: { items: [] } });
     try {
-      const pending = this.view.commitQuery(query);
+      const pending = this.view.commitQuery(query, action);
       const committed = this.view.snapshot().query;
       await pending;
       if (this.interactiveRead !== owner || !this.ownsVisibleQuery(committed, navigation) || !this.view.snapshot().page) return;
@@ -489,11 +489,13 @@ export class LibraryUiCoordinator {
     if (!this.canNavigate()) return;
     this.clearOpenError();
     const sequence = ++this.openSequence;
+    // A failed lookup has no replay target. The installed replay stays current until opening succeeds.
+    let attemptedId = "";
     try {
-      await this.view.step(direction);
+      await this.view.step(direction, id => { attemptedId = id; });
     } catch (error) {
       if (this.closed || sequence !== this.openSequence) return;
-      this.patch({ openError: { replayId: error instanceof LibraryExactMapUnavailableError ? error.replayId : this.view.snapshot().nowPlayingId ?? "", message: message(error) } });
+      this.patch({ openError: { replayId: attemptedId, message: message(error) } });
     }
   }
   setExternalReplay(nowPlaying?: LibraryUiSnapshot["nowPlaying"]): void {

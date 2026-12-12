@@ -3,7 +3,7 @@ import { Tooltip } from "@mui/material";
 import { FULL_MAP_MOD_ICONS } from "../../../assets/full-map-mod-icons";
 import { buildFullMapReplayMods } from "../../services/analysis/full-map-analysis-view-model";
 import type { LibraryFilter, LibraryFilterField } from "../../../../../shared/library-query";
-import { distinctRequiredSpeedMods } from "../../../../../shared/library-mod-filter";
+import { conflictingMod, requiredModsConflict } from "../../../../../shared/library-mod-filter";
 import { libraryGradeColor } from "./library-score-format";
 import { LibraryIcon } from "./library-view-controls";
 import type { ReplayLibraryViewProps } from "./library-view-types";
@@ -69,7 +69,7 @@ function modFilter(required: string[], excluded: string[], match: Match): ModFil
     field: "mods",
     mode: match === "exactly" ? "exactly" : "includes",
     match: match === "exactly" ? null : match,
-    mods: match === "any" ? required : distinctRequiredSpeedMods(required),
+    mods: required,
     ...(excluded.length ? { excludedMods: excluded } : {}),
   };
 }
@@ -79,6 +79,10 @@ function Mods({ value, onChange }: { value: ModFilter | null; onChange: Change }
   const { required, excluded, noMod, match } = modSides(value);
   const extraMods = [...new Set([...required, ...excluded])].filter((mod) => !MOD_CODES.includes(mod));
   const mods = [...regularMods, ...extraMods.map((acronym) => ({ acronym, artwork: modArtwork(acronym) }))];
+  // Offer Any before a second choice, even if that choice could never be required alongside the first.
+  const showMatch = required.length >= 2 || (required.length === 1 &&
+    (match === "any" || mods.some(({ acronym }) => conflictingMod(acronym, required))));
+  const conflict = match === "any" ? requiredModsConflict(required) : undefined;
   return (
     <>
       <div className="lib-filter-mod-summary">
@@ -96,20 +100,29 @@ function Mods({ value, onChange }: { value: ModFilter | null; onChange: Change }
           const included = required.includes(acronym),
             omitted = excluded.includes(acronym);
           const state = included && omitted ? "both" : included ? "required" : omitted ? "excluded" : "unused";
-          const otherSpeedMod = acronym === "DT" ? "NC" : acronym === "NC" ? "DT" : undefined;
-          const otherRequired = otherSpeedMod !== undefined && required.includes(otherSpeedMod);
-          const action = state === "unused" && !otherRequired ? "require"
-            : state === "required" || state === "unused" ? "exclude" : "clear";
+          const other = match === "any" ? undefined : conflictingMod(acronym, required);
+          // Excludes SD matches both SD and PF, including when the required side is exact.
+          const wouldExcludePerfect = acronym === "SD" && required.includes("PF");
+          const perfectExcluded = acronym === "PF" && excluded.includes("SD");
+          const blocked = state === "unused" && !!other && wouldExcludePerfect;
+          const action = state === "unused" && !other && !perfectExcluded ? "require"
+            : omitted || wouldExcludePerfect ? "clear" : "exclude";
+          const reason = omitted ? "" : perfectExcluded || (wouldExcludePerfect && action !== "require")
+            ? "Excluding SD also excludes PF."
+            : other ? `${acronym} and ${other} cannot be required together.` : "";
           const description = state === "both" ? "required and excluded" : state === "unused" ? "not used" : state;
           const name = artwork?.name ?? acronym;
+          const hint = reason ? ` ${reason}` : "";
           return (
-            <Tooltip key={acronym} title={`${name} (${acronym})`} describeChild disableInteractive placement="top">
+            <Tooltip key={acronym} title={`${name} (${acronym})${hint}`} describeChild disableInteractive placement="top">
               <button
                 type="button"
                 className="lib-filter-mod"
                 data-state={state}
-                aria-label={`${name}: ${description}. Click to ${action}.`}
+                aria-disabled={blocked || undefined}
+                aria-label={`${name}: ${description}.${blocked ? "" : ` Click to ${action}.`}${hint}`}
                 onClick={() => {
+                  if (blocked) return;
                   const nextRequired =
                     action === "require" ? [...required, acronym] : required.filter((v) => v !== acronym);
                   const nextExcluded =
@@ -136,12 +149,12 @@ function Mods({ value, onChange }: { value: ModFilter | null; onChange: Change }
       </div>
       {required.length > 0 && (
         <label className="lib-filter-choice-row lib-filter-exact-mods" data-checked={match === "exactly"}>
-          <input type="checkbox" checked={match === "exactly"}
+          <input type="checkbox" checked={match === "exactly"} disabled={!!conflict}
             onChange={event => onChange(modFilter(required, excluded, event.target.checked ? "exactly" : "all"))} />
           <span className="lib-filter-choice-label">No other mods</span>
         </label>
       )}
-      {required.length >= 2 && match !== "exactly" && (
+      {showMatch && match !== "exactly" && (
         <div className="lib-filter-mod-match" role="radiogroup" aria-label="Required mods match">
           <span>Match</span>
           {MATCHES.map(([key, label]) => (
@@ -150,6 +163,7 @@ function Mods({ value, onChange }: { value: ModFilter | null; onChange: Change }
                 type="radio"
                 name={groupId}
                 checked={match === key}
+                disabled={key === "all" && !!conflict}
                 onChange={() => onChange(modFilter(required, excluded, key))}
               />
               <span>{label}</span>
@@ -157,6 +171,7 @@ function Mods({ value, onChange }: { value: ModFilter | null; onChange: Change }
           ))}
         </div>
       )}
+      {conflict && <p className="lib-note" role="status">{conflict} Remove one to switch to All or No other mods.</p>}
     </>
   );
 }

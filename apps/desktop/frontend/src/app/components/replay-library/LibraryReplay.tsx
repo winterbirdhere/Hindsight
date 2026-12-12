@@ -9,13 +9,12 @@ import type { LibraryViewResources, ReplayLibraryViewProps } from "./library-vie
 import { ANALYSIS_LABELS, REVIEW_LABELS, SOURCE_LABELS } from "./library-view-types";
 import { LibraryButton, LibraryIcon, LibraryPopover, useLibraryFocusTrap } from "./library-view-controls";
 import { LibrarySameMapPlays } from "./LibrarySameMapPlays";
-import { libraryGradeColor, libraryNumber, libraryRelativeDate } from "./library-score-format";
-export { libraryGradeColor, libraryNumber, libraryRelativeDate } from "./library-score-format";
+import { libraryConfirmedFC, libraryGradeColor, libraryNumber, libraryPlaybackHint, libraryPrimaryPp, libraryRelativeDate } from "./library-score-format";
+export { libraryConfirmedFC, libraryGradeColor, libraryNumber, libraryRelativeDate } from "./library-score-format";
 
 export function libraryLength(value: number | null) {
   return value === null ? "—" : `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
 }
-export const libraryConfirmedFC = (item: LibraryQueryItem) => item.comboTier === "pfc" || item.comboTier === "fc";
 
 function libraryComboExplanation(item: LibraryQueryItem, mapMaxCombo?: number | null, sliderEndMisses?: number) {
   if (item.comboTier === "pfc") return undefined;
@@ -187,7 +186,7 @@ function ReplayArt({
       </div>
       {item.analysis !== "analysed" && (
         <span className="lib-state" title={item.analysisError ?? undefined}>
-          {ANALYSIS_LABELS[item.analysis]}
+          {(item.analysis === "failed" ? libraryPlaybackHint(item)?.label : undefined) ?? ANALYSIS_LABELS[item.analysis]}
         </span>
       )}
       <div className="lib-strip">
@@ -219,9 +218,11 @@ export function LibraryReplayCard({ item, resource, selected, onSelect, onOpen, 
   const comboId = useId();
   const comboLabel = libraryComboLabel(item);
   const confirmedFC = libraryConfirmedFC(item);
+  const primary = libraryPrimaryPp(item);
+  const hint = libraryPlaybackHint(item);
   const secondary = sort === "fc" && !confirmedFC ? { label: "IF FC", value: item.values.fc }
     : sort === "ur" ? { label: "UR", value: item.values.ur }
-    : !confirmedFC && item.completion !== "failed" && item.values.peak !== null &&
+    : !confirmedFC && !primary.peak && item.values.peak !== null &&
       (sort === "peak" || (item.values.pp !== null && item.values.peak > item.values.pp))
       ? { label: "PEAK", value: item.values.peak } : null;
   return (
@@ -247,7 +248,11 @@ export function LibraryReplayCard({ item, resource, selected, onSelect, onOpen, 
       }}
     >
       <ReplayArt item={item} resource={resource} />
-      <span hidden id={comboId}>{comboLabel}</span>
+      <span hidden id={comboId}>
+        {comboLabel}
+        {primary.peak && primary.value !== null && `. Peak PP ${libraryNumber(primary.value)}. Earned PP unavailable`}
+        {hint && `. Last analysis reported ${hint.label.toLowerCase()}.`}
+      </span>
       <LibraryButton
         className="lib-bookmark"
         aria-label={`Add ${item.title ?? "replay"} to collection`}
@@ -270,15 +275,9 @@ export function LibraryReplayCard({ item, resource, selected, onSelect, onOpen, 
         <div className="lib-card-difficulty" title={item.difficulty ?? undefined}>{item.difficulty ? `[${item.difficulty}]` : "Beatmap details unavailable"}</div>
         </div>
         <div className={`lib-card-stats${secondary ? "" : " lib-card-stats-no-secondary"}`}>
-          <div className="lib-card-pp">
-            <span className="lib-pp">
-              {libraryNumber(item.completion === "failed" ? item.values.peak : item.values.pp)}
-            </span>
-            {(item.completion === "failed" ? item.values.peak : item.values.pp) !== null && (
-              <span className="lib-pp-unit">
-                {item.completion === "failed" ? "pp peak" : "pp"}
-              </span>
-            )}
+          <div className="lib-card-pp" title={primary.peak && primary.value !== null ? "Highest PP during the replay" : undefined}>
+            <span className="lib-pp">{libraryNumber(primary.value)}</span>
+            {primary.value !== null && <span className="lib-pp-unit">{primary.peak ? "pp peak" : "pp"}</span>}
           </div>
             <div className="lib-card-accuracy">
               {libraryNumber(item.values.acc, 2)}
@@ -386,6 +385,9 @@ export function LibraryReplayDetails({
   useLibraryFocusTrap(ref, modal);
   const item = selected.item;
   const confirmedFC = libraryConfirmedFC(item);
+  const primary = libraryPrimaryPp(item);
+  const aggregate = selected.metrics.find(metric => metric.slot === "aggregate-pp" && metric.stage === "P")?.fields.pp;
+  const incompleteScore = aggregate?.state === "unknown" && aggregate.reason === "aggregate-object-coverage-incomplete";
   const mapMaxCombo = selected.exactMapMaxCombo ?? knownDetail(selected, "exactMapMaxCombo");
   const comboExplanation = libraryComboExplanation(item, mapMaxCombo, confirmedSliderEndMisses(selected));
   const retryWaitingForAnalysis = Boolean(selected.performanceFailure) && item.analysis === "analysing";
@@ -421,9 +423,9 @@ export function LibraryReplayDetails({
   const noFrames = "Replay has no embedded frames";
   const checkedOpeningFrames = actionError?.message === noFrames ||
     actionError?.message === `Error invoking remote method 'library:resource': Error: ${noFrames}`;
-  const checkedAnalysis = item.analysis === "failed" || item.analysis === "queued";
-  const analysisFrames = checkedAnalysis && item.analysisError === noFrames;
-  const analysisMap = checkedAnalysis && item.analysisError === "Exact beatmap is unavailable in enabled sources";
+  const hint = libraryPlaybackHint(item);
+  const analysisFrames = hint?.kind === "frames";
+  const analysisMap = hint?.kind === "map";
   const performanceMap = selected.performanceFailure?.error === "Exact library map is unavailable for performance calculation";
   const playbackIssue = mapUnavailable ? "confirmed-map" : checkedOpeningFrames ? "frames" :
     actionError || !item.available ? undefined : analysisFrames ? "frames" : analysisMap ? "previous-map" : undefined;
@@ -504,17 +506,25 @@ export function LibraryReplayDetails({
           <section className="lib-section lib-panel-score">
             <div className="lib-panel-pp">
               <div className="lib-panel-earned">
-                <span className="lib-pp">{libraryNumber(item.values.pp)}</span>
-                {item.values.pp !== null && <span className="lib-panel-pp-unit">pp</span>}
+                <span className="lib-pp">{libraryNumber(primary.value)}</span>
+                {primary.value !== null && <span className="lib-panel-pp-unit">{primary.peak ? "pp peak" : "pp"}</span>}
               </div>
-              {!confirmedFC && (
+              {!confirmedFC && (!primary.peak || item.values.fc !== null) && (
                 <div className="lib-panel-estimates">
-                  <span><span className="lib-label">Peak{" "}</span>{libraryNumber(item.values.peak)}</span>
+                  {!primary.peak && <span><span className="lib-label">Peak{" "}</span>{libraryNumber(item.values.peak)}</span>}
                   <span><span className="lib-label">If FC{" "}</span>{libraryNumber(item.values.fc)}</span>
                 </div>
               )}
             </div>
             {item.completion === "failed" && <p>Failed · no pp awarded</p>}
+            {item.completion !== "failed" && item.values.pp === null && (primary.peak || incompleteScore) && (
+              <p className="lib-note">
+                {incompleteScore
+                  ? "Earned PP is unavailable because the recorded judgements don’t match the map’s object count."
+                  : "Earned PP is unavailable."}
+                {primary.peak && " Peak PP is the highest value reached during the replay."}
+              </p>
+            )}
             <div className="lib-stat-grid">
               <div>
                 <span className="lib-note">Accuracy</span>
@@ -594,6 +604,9 @@ export function LibraryReplayDetails({
                   </> : playbackIssue ? <>
                     <strong>{mapUnavailable ? "The exact beatmap for this replay isn't available." : "The last analysis couldn't find the matching beatmap."}</strong>
                     <p>Install the matching beatmap, then scan its source in Sources.</p>
+                    {selected.mapIdentity && /^[a-f0-9]{32}$/i.test(selected.mapIdentity) && (
+                      <p>Required beatmap MD5 <code style={{ userSelect: "text", overflowWrap: "anywhere" }}>{selected.mapIdentity}</code></p>
+                    )}
                   </> : <>
                     <strong>The replay couldn't be opened.</strong>
                     <p>Try opening it again, or check its sources.</p>

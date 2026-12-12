@@ -211,6 +211,9 @@ export const libraryFilterPanelSx = {
   "& .lib-filter-mod-legend > [data-state]::before": { content: '""', display: "inline-block", width: 10, height: 2, marginRight: "5px", verticalAlign: "3px", background: c.judgement100 },
   "& .lib-filter-mod-legend > [data-state=excluded]::before": { background: c.judgementMiss },
   "& .lib-filter-mod-match label": { fontSize: 12.5, color: c.textTertiary },
+  "& .lib-filter-mod[aria-disabled=true], & .lib-filter-mod-match label:has(input:disabled), & .lib-filter-exact-mods:has(input:disabled)": {
+    opacity: 0.6, cursor: "not-allowed",
+  },
   "& .lib-filter-exact-mods": { marginTop: "12px" },
   "& .lib-filter-mod-match input": { position: "absolute", width: "1px", height: "1px", padding: 0, margin: 0, opacity: 0 },
   "& .lib-filter-mod-match label:has(input:focus-visible)": { outline: `2px solid ${c.focus}`, outlineOffset: "1px" },

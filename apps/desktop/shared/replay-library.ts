@@ -64,8 +64,12 @@ export interface LibrarySourceScanProgress {
   completed: number; total?: number;
   unit: "map-records" | "replay-observations" | "source-records";
 }
+export interface LibraryStatusAnalysis extends LibraryAnalysisActivity {
+  /** Distinct replays in failed work. Mixed or unrecognized failures count once under other. */
+  failureSummary?: { replays: number; missingMap: number; noFrames: number; other: number };
+}
 export interface LibraryStatus {
-  analysis?: LibraryAnalysisActivity;
+  analysis?: LibraryStatusAnalysis;
   replayCount: number; updateMode: LibraryUpdateMode;
   rebuild: { state: LibraryWorkState; observations: number; sourceId?: string; error?: string; mapErrors: Record<string, string>; publicationMs?: number };
   importRecovery: { state: "pending" | "complete" | "failed" | "stopped"; completed: number; failed: number; failures: string[]; error?: string };

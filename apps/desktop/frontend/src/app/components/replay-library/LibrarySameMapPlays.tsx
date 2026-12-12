@@ -2,7 +2,7 @@ import { Box } from "@mui/material";
 import { useId, useState } from "react";
 import type { LibraryQueryItem } from "../../../../../shared/library-query";
 import { REWIND_COLORS as c, REWIND_FONTS as f } from "../../styles/tokens";
-import { libraryGradeColor, libraryNumber, libraryRelativeDate } from "./library-score-format";
+import { libraryGradeColor, libraryNumber, libraryPrimaryPp, libraryRelativeDate } from "./library-score-format";
 import { LibraryButton } from "./library-view-controls";
 import type { ReplayLibraryViewProps } from "./library-view-types";
 
@@ -32,7 +32,9 @@ type Props = Pick<ReplayLibraryViewProps, "sameMap" | "onSelect" | "onShowAllPla
 };
 
 function ComparisonRow({ play, current, onSelect }: { play: LibraryQueryItem; current: boolean; onSelect: Props["onSelect"] }) {
-  const { acc, date, pp, miss } = play.values;
+  const { acc, date, miss } = play.values;
+  const { value: pp, peak } = libraryPrimaryPp(play);
+  const showPeak = peak && pp !== null;
   const accuracy = acc === null ? "—" : `${libraryNumber(acc, 2)}%`;
   const fullDate = date === null ? "Date unavailable" : new Date(date).toLocaleString();
   const when = current ? "this play" : libraryRelativeDate(date);
@@ -40,7 +42,7 @@ function ComparisonRow({ play, current, onSelect }: { play: LibraryQueryItem; cu
   const label = [current ? "This play" : when === "—" ? "Date unavailable" : when, player,
     `Grade ${play.grade ?? "unavailable"}`, `Accuracy ${acc === null ? "unavailable" : accuracy}`,
     miss === null ? "Misses unavailable" : `${libraryNumber(miss)} ${miss === 1 ? "miss" : "misses"}`,
-    `PP ${pp === null ? "unavailable" : libraryNumber(pp)}`].join(", ");
+    `${showPeak ? "Peak PP" : "PP"} ${pp === null ? "unavailable" : libraryNumber(pp)}`].join(", ");
   return <button type="button" className="lib-same-map-row" aria-current={current ? true : undefined}
     aria-label={label} title={`${player} · ${fullDate}`} onClick={() => onSelect(play.id)}>
     <span data-field="grade" style={{ color: libraryGradeColor(play) }} title={`Grade ${play.grade ?? "unavailable"}`}>
@@ -51,7 +53,9 @@ function ComparisonRow({ play, current, onSelect }: { play: LibraryQueryItem; cu
     <span data-field="miss" title="Misses" style={{ color: miss !== null && miss > 0 ? c.judgementMiss : c.textDim }}>
       {libraryNumber(miss)}
     </span>
-    <span data-field="pp" title="Performance points">{libraryNumber(pp)}</span>
+    <span data-field="pp" title={showPeak ? "Peak performance points" : "Performance points"}>
+      {libraryNumber(pp)}{showPeak && " peak"}
+    </span>
   </button>;
 }
 

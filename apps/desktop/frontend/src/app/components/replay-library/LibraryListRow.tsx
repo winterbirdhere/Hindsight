@@ -6,6 +6,7 @@ import {
 import { LIBRARY_LIST_COLUMNS, type LibraryListColumn } from "./library-list-layout";
 import { LibraryButton, LibraryIcon } from "./library-view-controls";
 import { ANALYSIS_LABELS } from "./library-view-types";
+import { libraryPlaybackHint, libraryPrimaryPp } from "./library-score-format";
 
 interface LibraryListRowProps extends ReplayItemProps {
   listColumns?: readonly LibraryListColumn[];
@@ -17,7 +18,9 @@ export function LibraryReplayRow({
   const descriptionId = useId();
   const comboLabel = libraryComboLabel(item);
   const title = item.title ?? "Unknown beatmap";
-  const subtitle = `${item.artist ?? "Unknown artist"} · [${item.difficulty ?? "Unknown difficulty"}]${
+  const hint = libraryPlaybackHint(item);
+  const primary = libraryPrimaryPp(item);
+  const subtitle = `${hint ? hint.label + " · " : ""}${item.artist ?? "Unknown artist"} · [${item.difficulty ?? "Unknown difficulty"}]${
     item.completion === "failed" ? " · Failed · no pp awarded" : ""
   }`;
   const confirmedFC = libraryConfirmedFC(item);
@@ -29,7 +32,7 @@ export function LibraryReplayRow({
       case "grade": return item.grade?.replace(/H$/, "") ?? "—";
       case "artwork": return <div className="lib-list-art"><LibraryArtwork resource={resource} compact /></div>;
       case "title": return <>
-        <span id={descriptionId} hidden>{index !== undefined && `Replay ${index + 1} `}{comboLabel}</span>
+        <span id={descriptionId} hidden>{index !== undefined && `Replay ${index + 1} `}{comboLabel}{hint && `. Last analysis reported ${hint.label.toLowerCase()}.`}</span>
         <div className="lib-replay-title" title={title}>
           {title} {item.isNew && <span className="lib-new">NEW</span>}
           {!item.available && <span className="lib-file-unavailable">FILE UNAVAILABLE</span>}
@@ -50,6 +53,10 @@ export function LibraryReplayRow({
           ? <time dateTime={played.toISOString()}>{played.toLocaleDateString()}<br />{played.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</time>
           : libraryRelativeDate(item.values.date);
       case "miss": return libraryNumber(item.values.miss);
+      case "pp":
+        // On narrow tables the dedicated Peak column can be off-screen.
+        if (pin && primary.peak && primary.value !== null) return `${libraryNumber(primary.value)} pp peak`;
+        break;
       case "peak":
       case "fc":
         if (confirmedFC) return "—";
@@ -89,6 +96,7 @@ export function LibraryReplayRow({
       className={column.key === "title" ? "lib-list-title" : column.key === "grade" ? "lib-grade" : undefined}
       style={column.key === "grade" ? { color: libraryGradeColor(item) } : undefined}
       title={column.key === "date" && played ? played.toLocaleString()
+        : column.key === "pp" && primary.peak && primary.value !== null ? "Earned PP unavailable. Peak PP is the highest value reached during the replay."
         : column.sort && column.sort !== "title" && item.values[column.sort] === null ? ANALYSIS_LABELS[item.analysis] : undefined}
     >{content(column)}</div>)}
   </div>;

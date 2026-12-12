@@ -1,15 +1,17 @@
-# Hindsight 0.9.3
+# Hindsight 0.9.4
 
-This archive contains the source for Hindsight 0.9.3. The desktop build targets Windows x64.
+This archive contains the source for Hindsight 0.9.4. The desktop build targets Windows x64.
 
-## What's new since 0.9.2
+## What's new since 0.9.3
 
-- Choose when the error sidebar opens under **Settings → Display → Viewer → Error breakdown**. You can keep your last choice, show it only for plays with errors, or set it to always or never open automatically.
-- The Collections menu now separates **Delete** from the other actions. The confirmation explains which collections will be removed. Your replays and files stay where they are.
-- Library progress shows the essentials first. Expand the details to see individual sources and calculation counts. In **Sources**, you can find processing options and index tools in separate sections.
-- **Pause on battery power** now defaults to off. You can turn it on in **Sources**. Existing choices are preserved.
+- **Recent** shows scores from the last seven days, newest first. It now remembers its own sort order, so you can change it without affecting the rest of your Library.
+- **Mods** explains which combinations are incompatible. Choose **Any selected mod** to find plays with either option. If you enter conflicting requirements in the text editor, your last results stay visible while you correct them.
+- **Activity** and **Sources** explain failed calculations. Choose **Show affected replays** to investigate, then **Back to previous results** to restore your search and filters.
+- Partial scores now show **Peak PP** when available. Sorting and filtering by earned PP still use earned values.
+- Some lazer replays with oversized media sets can now open using an exact beatmap match from osu!stable.
+- **Full Map Analysis** now counts **Extra tap** under **Tapping**. This changes the summary only. Individual diagnoses and scoring stay the same.
 
-Hindsight refreshes the Library index once after this update. Large libraries may take time to show results.
+The Library may refresh its index the first time you open this version. Large libraries can take time to show results.
 
 ## Changes since 0.1.1
 

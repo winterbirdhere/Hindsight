@@ -121,7 +121,8 @@ export interface ReplayLibraryViewProps {
   onRulesBadgeChange?(value: LibraryRulesBadge): void;
   onRememberSelectionChange?(field: keyof LibraryRememberSelection, enabled: boolean): void;
   onSaveMyNames?(names: string[]): Promise<string[]>;
-  onQueryChange(query: LibraryQuery): void;
+  failureReturnQuery?: LibraryQuery;
+  onQueryChange(query: LibraryQuery, action?: "review-failures"): void;
   onSelect(id: string | null): void;
   onOpen(id: string, options?: { fullMap?: boolean }): void;
   onOpenReplayFile?(): void | Promise<void>;

@@ -206,8 +206,9 @@ function StepMark({ state }: { state: "done" | "active" | "pending" | "warning" 
 function WarningIcon({ size = 12 }: { size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true"><path d="m6 1 5 9H1Z M6 4v3 M6 8v.5" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" /></svg>;
 }
-export function LibraryActivity({ sources, loading, listedCount, announce = true, onOpenSources }: {
+export function LibraryActivity({ sources, loading, listedCount, announce = true, onOpenSources, onShowFailures }: {
   sources: LibraryViewSources; loading?: boolean; listedCount?: number; announce?: boolean; onOpenSources(event?: { currentTarget: HTMLButtonElement }): void;
+  onShowFailures?(): void;
 }) {
   const [open, setOpen] = useState(false), [complete, setComplete] = useState(false);
   const button = useRef<HTMLButtonElement>(null), popover = useRef<HTMLDivElement>(null), previous = useRef(false);
@@ -291,7 +292,10 @@ export function LibraryActivity({ sources, loading, listedCount, announce = true
             ? "Import recovery stopped. These counts are provisional."
             : "The library and its calculation results are still being updated. This count can change."}</p>}
         </>}
-        <LibraryAnalysisStatus sources={sources} announce={false}>
+        <LibraryAnalysisStatus sources={sources} announce={false} onShowFailures={onShowFailures && (() => {
+          setOpen(false);
+          onShowFailures();
+        })}>
           {progress && <>
             <p className="lib-note">A replay counts once all five calculations have a current result (map, PP, replay analysis, timeline PP and if-FC PP). Results marked unknown or not applicable also count.</p>
             <p className="lib-note">The total covers the whole library, including disabled sources. Filters do not change this count.</p>

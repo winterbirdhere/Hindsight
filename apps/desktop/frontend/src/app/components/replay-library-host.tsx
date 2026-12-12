@@ -367,7 +367,8 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
       resources={auxiliary.resources}
       sameMap={auxiliary.sameMap}
       nowPlaying={nowPlaying}
-      onQueryChange={(query) => void coordinator.commitQuery(query)}
+      failureReturnQuery={state.failureReturnQuery}
+      onQueryChange={(query, action) => void coordinator.commitQuery(query, action)}
       onSelect={(id) => void coordinator.select(id)}
       onOpen={(id, options) => void coordinator.open(id, options)}
       onOpenReplayFile={openReplayFile.open}

@@ -3,12 +3,12 @@ import { FULL_MAP_MOD_ICONS, LAZER_RULES_BADGE_ICON } from "../../../assets/full
 import {
   LIBRARY_FILTER_FIELDS,
   formatLibraryQueryText,
-  parseLibraryQueryText,
   validateLibraryFilter,
   type LibraryFilter,
   type LibraryFilterField,
   type LibraryFacetPage,
 } from "../../../../../shared/library-query";
+import { parseLibraryFilterInput } from "../../../../../shared/library-mod-filter";
 import type { ReplayLibraryViewProps } from "./library-view-types";
 import { ANALYSIS_LABELS, REVIEW_LABELS, SOURCE_LABELS } from "./library-view-types";
 import { LibraryButton, LibraryIcon, LibraryPopover } from "./library-view-controls";
@@ -799,7 +799,7 @@ export function LibraryQueryEditor({
   const composing = useRef(false);
   const publication = useFilterPublication((next: string) => {
     try {
-      const parsed = parseLibraryQueryText(next, { strict: true });
+      const parsed = parseLibraryFilterInput(next, { strict: true });
       setError("");
       if (formatLibraryQueryText(parsed) !== formatLibraryQueryText(query))
         onQueryChange({ ...query, ...parsed, cursor: undefined });

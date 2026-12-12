@@ -123,18 +123,22 @@ export function libraryIndexStatus(status: LibraryStatus | null): string {
 /** Work counts have no fixed denominator and never imply that missing values are queued. */
 export function libraryAnalysisStatus(sources: LibraryViewSources) {
   const activity = sources.status?.analysis;
+  // A scan can create provisional scores and immediately merge them into known
+  // replays. Their short-lived worker reservations aren't a stop of the scan.
+  const updating = sources.status?.rebuild.state === "scanning" ||
+    sources.status?.sources.some(source => source.enabled && source.state === "scanning");
   const counts = activity
     ? [
         { value: activity.running, label: "running" },
         { value: activity.held, label: "held" },
-        { value: activity.retiring, label: "stopping" },
+        { value: activity.retiring, label: updating ? "finishing" : "stopping" },
         { value: activity.queued, label: "queued" },
         { value: activity.awaitingInputs, label: "awaiting input preparation" },
         { value: activity.deferred, label: "deferred" },
       ].filter(count => count.value > 0)
     : [];
-  const result = (title: string, detail = "", warning = false, failureSummary = false) =>
-    ({ title, detail, counts, warning, failureSummary });
+  const result = (title: string, detail = "", warning = false, failureOnly = false) =>
+    ({ title, detail, counts, warning, failureOnly, updating });
   if (!activity && sources.analysisLoading) return result("Reading analysis status…");
   if (activity?.error) return result("Analysis needs attention", "Check the error details before retrying.", true);
   const mode = activity?.mode ?? sources.analysis.mode;
@@ -149,6 +153,7 @@ export function libraryAnalysisStatus(sources: LibraryViewSources) {
   if (activity.viewerHold) return result("Analysis waiting for viewer");
   if (activity.batteryHold) return result("Analysis waiting for external power");
   if (activity.resumePending) return result("Analysis resuming");
+  if (updating) return result("Updating library");
   if (activity.running > 0) return result("Calculating metrics");
   if (activity.retiring > 0) return result("Stopping calculations");
   if (activity.held > 0) return result("Calculations waiting");
@@ -160,26 +165,40 @@ export function libraryAnalysisStatus(sources: LibraryViewSources) {
   return result("No calculations queued", "Missing metrics may be unavailable or not scheduled.");
 }
 
-export function LibraryAnalysisStatus({ sources, announce = true, children }: {
-  sources: LibraryViewSources; announce?: boolean; children?: ReactNode;
+export function LibraryAnalysisStatus({ sources, announce = true, children, onShowFailures }: {
+  sources: LibraryViewSources; announce?: boolean; children?: ReactNode; onShowFailures?(): void;
 }) {
   const summary = libraryAnalysisStatus(sources);
   const failed = sources.status?.analysis?.failed ?? 0;
+  const reasons = sources.status?.analysis?.failureSummary;
   const { counts } = summary;
+  const showWork = failed > 0 || counts.length > 0 || summary.updating;
   return (
     <>
       <section className="lib-analysis-status" aria-label="Analysis activity">
-        {!summary.failureSummary && <strong className={summary.warning ? "lib-warning" : undefined}>{summary.title}</strong>}
         {failed > 0 && (
-          <div>
+          <div className="lib-analysis-failures">
             <strong className="lib-row lib-warning">
               <LibraryIcon name="warning" />
               {failed.toLocaleString()} {failed === 1 ? "calculation" : "calculations"} failed
             </strong>
-            <p className="lib-note">A single replay can be missing several stats.</p>
+            {reasons ? <>
+              <div className="lib-failure-total">{reasons.replays.toLocaleString()} affected {reasons.replays === 1 ? "replay" : "replays"}</div>
+              <ul>
+                {reasons.missingMap > 0 && <li>{reasons.missingMap.toLocaleString()} {reasons.missingMap === 1 ? "needs" : "need"} the exact beatmap</li>}
+                {reasons.noFrames > 0 && <li>{reasons.noFrames.toLocaleString()} {reasons.noFrames === 1 ? "has" : "have"} no replay frames</li>}
+                {reasons.other > 0 && <li>{reasons.other.toLocaleString()} with other or multiple issues</li>}
+              </ul>
+              {reasons.missingMap > 0 && <p className="lib-note">A missing beatmap can block both PP and replay analysis.</p>}
+            </> : <p className="lib-note">A single replay can be missing several stats.</p>}
+            {onShowFailures && <LibraryButton className="lib-failure-link" onClick={onShowFailures}
+              title="View failed analyses across all replays. Select a replay for recovery steps.">
+              Show affected replays
+            </LibraryButton>}
           </div>
         )}
-        {(children || counts.length > 0 || summary.detail) && (
+        {!summary.failureOnly && <strong className={summary.warning ? "lib-warning" : undefined}>{summary.title}</strong>}
+        {(children || showWork || summary.detail) && (
           <details className="lib-disclosure lib-calculation-details">
             <summary><LibraryIcon name="chevron" />Calculation details</summary>
             {summary.detail && <p className="lib-note">{summary.detail}</p>}
@@ -189,7 +208,7 @@ export function LibraryAnalysisStatus({ sources, announce = true, children }: {
               </div>
             )}
             {children}
-            {(failed > 0 || counts.length > 0) && (
+            {showWork && (
               <p className="lib-note">One replay can need several calculations. Unavailable values stay blank.</p>
             )}
           </details>
@@ -229,8 +248,10 @@ export function LibrarySources({
   onSourceAction,
   onAnalysisSettings,
   onLocateStable,
+  onShowFailures,
   onClose,
 }: Pick<ReplayLibraryViewProps, "sources" | "onSourceAction" | "onAnalysisSettings" | "onLocateStable"> & {
+  onShowFailures?(): void;
   onClose(): void;
 }) {
   const [confirmRebuild, setConfirmRebuild] = useState(false);
@@ -281,7 +302,7 @@ export function LibrarySources({
             ? `${status.replayCount.toLocaleString()} ${status.replayCount === 1 ? "replay" : "replays"} in your library`
             : "Waiting for source information…"}
         </span>
-        <LibraryAnalysisStatus sources={sources} />
+        <LibraryAnalysisStatus sources={sources} onShowFailures={onShowFailures} />
         {status?.analysis?.error && (
           <LibraryProblem title="Analysis couldn't continue" raw={status.analysis.error}>
             <p>The last reported calculation activity is shown above. Existing results stay available.</p>
