@@ -1,9 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { LibraryCollectionCount } from "../../../../../shared/library-query";
 import type { ReplayLibraryViewProps } from "./library-view-types";
 import { LibraryButton, LibraryIcon, LibraryPopover } from "./library-view-controls";
 const PALETTE = ["#e8829b", "#b9a2ff", "#e9c46a", "#7fb8e6", "#8fd1c3", "#f2a65e"];
 export const collectionColor = (index: number) => PALETTE[((index % PALETTE.length) + PALETTE.length) % PALETTE.length];
+
+function subcollectionWarning({ parentId, childCount }: LibraryCollectionCount) {
+  if (parentId || childCount === 0) return "";
+  if (childCount === undefined) return "Any subcollections will also be deleted. ";
+  return `${childCount.toLocaleString()} ${childCount === 1 ? "subcollection" : "subcollections"} will also be deleted. `;
+}
 type CollectionProps = Pick<
   ReplayLibraryViewProps,
   "collections" | "onCollectionCreate" | "onCollectionRename" | "onCollectionDelete"
@@ -89,6 +95,7 @@ export function LibraryCollections({
     if (renameId) renameInput.current?.focus();
   }, [renameId]);
   const [menu, setMenu] = useState<{ collection: LibraryCollectionCount; anchor: HTMLElement } | null>(null);
+  const deleteDescription = useId();
   const [deleting, setDeleting] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const ordered = collections
@@ -192,6 +199,7 @@ export function LibraryCollections({
             <LibraryButton
               className="lib-collection-options"
               aria-label={`Options for ${collection.name}`}
+              aria-haspopup="dialog"
               aria-expanded={menu?.collection.id === collection.id}
               onClick={(e) => {
                 setMenu({ collection, anchor: e.currentTarget });
@@ -204,19 +212,23 @@ export function LibraryCollections({
         ))}
       {menu && (
         <LibraryPopover
-          title={deleting ? `Delete ${menu.collection.name}?` : menu.collection.name}
+          title={deleting ? `Delete “${menu.collection.name}”?` : menu.collection.name}
+          titleIcon={!deleting && (
+            <span className="lib-collection-symbol" style={{ color: collectionColor(menu.collection.paletteIndex) }}>
+              <LibraryIcon name="folder" filled />
+            </span>
+          )}
+          descriptionId={deleting ? deleteDescription : undefined}
           variant={deleting ? "confirmation" : "compact"}
           anchor={menu.anchor}
           onClose={() => setMenu(null)}
         >
           {deleting ? (
             <>
-              <p>
-                Its {menu.collection.childCount !== undefined ? `${menu.collection.childCount.toLocaleString()} ` : ""}
-                sub-collections go too. The {menu.collection.count.toLocaleString()} replays in it stay in your library;
-                no replay files are deleted.
+              <p id={deleteDescription}>
+                {subcollectionWarning(menu.collection)}All replays stay in your library. No files are deleted.
               </p>
-              <div className="lib-row">
+              <div className="lib-row lib-deletion-actions">
                 <LibraryButton data-initial-focus onClick={() => setMenu(null)}>
                   Cancel
                 </LibraryButton>
@@ -236,16 +248,18 @@ export function LibraryCollections({
               {!menu.collection.parentId && (
                 <LibraryButton
                   className="lib-menu-item"
+                  data-initial-focus
                   onClick={(event) => {
                     setCreate({ parentId: menu.collection.id, anchor: menu.anchor, openingEvent: event.nativeEvent });
                     setMenu(null);
                   }}
                 >
-                  New collection inside
+                  <LibraryIcon name="folderPlus" /> New subcollection
                 </LibraryButton>
               )}
               <LibraryButton
                 className="lib-menu-item"
+                data-initial-focus={menu.collection.parentId ? true : undefined}
                 onClick={() => {
                   renameCancelled.current = false;
                   renameAnchor.current = menu.anchor;
@@ -253,10 +267,11 @@ export function LibraryCollections({
                   setMenu(null);
                 }}
               >
-                Rename
+                <LibraryIcon name="edit" /> Rename
               </LibraryButton>
-              <LibraryButton className="lib-menu-item" onClick={() => setDeleting(true)}>
-                Delete…
+              <div className="lib-collection-divider" />
+              <LibraryButton className="lib-menu-item lib-collection-delete" onClick={() => setDeleting(true)}>
+                <LibraryIcon name="trash" /> Delete…
               </LibraryButton>
             </>
           )}

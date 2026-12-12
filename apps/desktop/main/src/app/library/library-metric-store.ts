@@ -216,7 +216,7 @@ export class LibraryMetricStore {
   }
   analysisSettings(): LibraryAnalysisSettings {
     const row = this.db.prepare("SELECT value FROM settings WHERE key='analysis'").get();
-    let value: unknown={ mode: "bg", userPaused: false, workers: 4, pauseOnBattery: true };
+    let value: unknown={ mode: "bg", userPaused: false, workers: 4, pauseOnBattery: false };
     try { if(row)value = JSON.parse(String(row.value)); } catch { throw new Error("Invalid library analysis settings"); }
     validateSettings(value);
     if(Object.prototype.hasOwnProperty.call(value,"fasterProcessing"))throw new Error("Invalid legacy library analysis settings");

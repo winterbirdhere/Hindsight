@@ -10,6 +10,7 @@ import {
 
 const paths = {
   close: "M4 4l12 12M16 4 4 16",
+  warning: "M10 2 19 18H1ZM10 8v4m0 2.6v.3",
   plus: "M10 3v14M3 10h14",
   chevron: "m7 4 6 6-6 6",
   down: "m4 7 6 6 6-6",
@@ -19,6 +20,9 @@ const paths = {
   search: "M9 3a6 6 0 1 0 0 12A6 6 0 0 0 9 3Zm4.5 10.5L18 18",
   filter: "M3 5h14M6 10h8M8 15h4",
   folder: "M2 5h6l2 2h8v10H2z",
+  folderPlus: "M2 6V4a1 1 0 0 1 1-1h4.5l2 2H17a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6Zm8 2v6m-3-3h6",
+  edit: "m3 13 10-10a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L7 17l-5 1 1-5Zm9-9 4 4",
+  trash: "M2.5 5h15M7 5V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M4.5 5l.8 12a1 1 0 0 0 1 1h7.4a1 1 0 0 0 1-1l.8-12M8 8.5v6m4-6v6",
   bookmark: "M5 3h10v14l-5-3-5 3z",
   play: "m6 3 11 7-11 7z",
   heart: "M10 17 3 10C-1 3 7 1 10 6c3-5 11-3 7 4Z",
@@ -83,6 +87,8 @@ export function useLibraryMediaQuery(query: string, fallback: boolean) {
 function focusSurfaceVisible(element: HTMLElement) {
   if (!element.isConnected || element.closest("[hidden],[inert]")) return false;
   for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+    if (node.tagName === "DETAILS" && !node.hasAttribute("open") && !node.querySelector(":scope > summary")?.contains(element))
+      return false;
     const style = node.ownerDocument.defaultView?.getComputedStyle(node);
     if (style?.display === "none" || style?.visibility === "hidden" || style?.visibility === "collapse") return false;
   }
@@ -137,6 +143,8 @@ export function useLibraryFocusTrap(ref: RefObject<HTMLElement | null>, active: 
 }
 export function LibraryPopover({
   title,
+  titleIcon,
+  descriptionId,
   variant,
   anchor,
   placementAnchor = anchor,
@@ -146,6 +154,8 @@ export function LibraryPopover({
   children,
 }: {
   title: string;
+  titleIcon?: ReactNode;
+  descriptionId?: string;
   variant?: "compact" | "confirmation" | "filter";
   anchor: HTMLElement | null;
   placementAnchor?: HTMLElement | null;
@@ -165,7 +175,8 @@ export function LibraryPopover({
   useLayoutEffect(() => {
     const place = () => {
       const rect = placementAnchor?.getBoundingClientRect();
-      const top = Math.max(8, Math.min((rect?.bottom ?? 84) + (isFilter ? 8 : 7), window.innerHeight - 160));
+      const reserve = variant === "compact" || variant === "confirmation" ? 202 : 160;
+      const top = Math.max(8, Math.min((rect?.bottom ?? 84) + (isFilter ? 8 : 7), window.innerHeight - reserve));
       const inset = isFilter ? 8 : 16;
       const left = isFilter && rect ? rect.right - width : rect?.left ?? 24;
       const availableHeight = window.innerHeight - top - 8;
@@ -178,7 +189,7 @@ export function LibraryPopover({
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [isFilter, placementAnchor, width]);
+  }, [isFilter, placementAnchor, variant, width]);
   useLayoutEffect(() => {
     restoreAnchor.current = true;
     (
@@ -208,6 +219,7 @@ export function LibraryPopover({
       ref={ref}
       role="dialog"
       aria-label={title}
+      aria-describedby={descriptionId}
       style={{ ...position, width, ...(isFilter ? { maxWidth: "calc(100vw - 16px)" } : {}) }}
       onKeyDown={(e) => {
         if (e.key === "Tab" && document.querySelector('[aria-modal="true"]')) {
@@ -234,6 +246,7 @@ export function LibraryPopover({
       }}
     >
       {!isFilter && <div className="lib-row">
+        {titleIcon}
         <strong className="lib-spacer" title={variant === "compact" ? title : undefined}>
           {title}
         </strong>

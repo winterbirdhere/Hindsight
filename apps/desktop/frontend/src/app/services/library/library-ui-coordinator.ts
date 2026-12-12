@@ -110,7 +110,7 @@ const facets = new Set<LibraryFilterField>([
   "astate",
 ]);
 // Controls are suppressed until persisted settings arrive; these values are never presented as a loaded preference.
-const unreadSettings: LibraryAnalysisSettings = { mode: "off", workers: 1, userPaused: false, pauseOnBattery: true };
+const unreadSettings: LibraryAnalysisSettings = { mode: "off", workers: 1, userPaused: false, pauseOnBattery: false };
 const message = (error: unknown) => (error instanceof Error ? error.message : "Library operation failed");
 function deletionIdentity(item?: LibraryQueryItem): Pick<LibraryDeletionOperation, "title" | "description"> | undefined {
   if (!item?.title?.trim()) return undefined;

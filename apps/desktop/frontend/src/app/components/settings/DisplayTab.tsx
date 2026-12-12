@@ -1,8 +1,9 @@
 import { Box } from "@mui/material";
-import { ReactNode } from "react";
+import { ReactNode, useId } from "react";
 import { useObservable } from "rxjs-hooks";
 import { DisplayTarget, useInspector } from "../../providers/InspectorProvider";
 import { useAnalysisApp } from "../../providers/TheaterProvider";
+import type { ErrorPanelOpening } from "../../services/analysis/inspector-layout-settings";
 import type {
   ErrorOutlineMode,
   KeyOverlayLength,
@@ -124,16 +125,6 @@ export function DisplayTab() {
         />
       </>
     ),
-    performance: clip ? null : (
-      <ValueRow label="Error cause detail">
-        <Segmented
-          label="Error cause detail"
-          value={settings.errorCauseDisplay}
-          options={ERROR_CAUSE_OPTIONS}
-          onChange={(next) => edit((draft) => void (draft.errorCauseDisplay = next))}
-        />
-      </ValueRow>
-    ),
     // The rings on the playfield belong to the viewer; a clip never draws them.
     gameplayHud: clip ? null : (
       <>
@@ -193,6 +184,19 @@ export function DisplayTab() {
           />
         </ValueRow>
       </Box>
+      {!clip && (
+        <SettingsSection label="Error breakdown">
+          <ErrorPanelSetting />
+          <ValueRow label="Error cause detail">
+            <Segmented
+              label="Error cause detail"
+              value={viewerSettings.errorCauseDisplay}
+              options={ERROR_CAUSE_OPTIONS}
+              onChange={(next) => viewerStore.changeSettings((draft) => void (draft.errorCauseDisplay = next))}
+            />
+          </ValueRow>
+        </SettingsSection>
+      )}
       {sections.map((section) => (
         <SettingsSection key={section} label={SECTION_LABELS[section]} variant="toggles" last={section === lastSection}>
           {section === "cursors" ? (
@@ -214,6 +218,46 @@ export function DisplayTab() {
           {extras[section]}
         </SettingsSection>
       ))}
+    </>
+  );
+}
+
+function ErrorPanelSetting() {
+  const { inspectorLayoutSettingsStore: store } = useAnalysisApp();
+  const { autoOpen = "remember" } = useObservable(() => store.settings$, store.settings);
+  const hint = useId();
+  return (
+    <>
+      <ValueRow label="Show error sidebar">
+        <Box
+          component="select"
+          aria-label="Show error sidebar"
+          aria-describedby={hint}
+          value={autoOpen}
+          onChange={(event) => {
+            const next = event.target.value as ErrorPanelOpening;
+            store.changeSettings((draft) => { draft.autoOpen = next; });
+          }}
+          sx={{
+            colorScheme: "dark", color: REWIND_COLORS.textPrimary, backgroundColor: REWIND_COLORS.control,
+            fontFamily: REWIND_FONTS.ui, fontSize: 12.5, border: 0, boxShadow: REWIND_COLORS.controlEdge,
+            borderRadius: "6px", height: 30, px: "8px", maxWidth: "100%", cursor: "pointer",
+            "&:hover": { backgroundColor: REWIND_COLORS.controlHover },
+            "&:focus-visible": { outline: `2px solid ${REWIND_COLORS.focus}`, outlineOffset: 2 },
+          }}
+        >
+          <option value="remember">Remember last state</option>
+          <option value="never">Never</option>
+          <option value="errors">Only with errors</option>
+          <option value="always">Always</option>
+        </Box>
+      </ValueRow>
+      <Box component="p" id={hint} sx={{ m: "4px 0 8px", fontSize: 12, lineHeight: "17px", color: REWIND_COLORS.textTertiary }}>
+        {autoOpen === "errors" ? "Opens when a replay has misses or slider mistakes."
+          : autoOpen === "never" ? "New replays start with the sidebar closed. Use the edge arrow to open it."
+          : autoOpen === "always" ? "Opens for every new replay, even a clean play."
+          : "Keeps your sidebar choice between replays."}
+      </Box>
     </>
   );
 }

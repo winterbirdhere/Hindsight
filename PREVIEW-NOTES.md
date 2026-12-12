@@ -1,13 +1,13 @@
-# Hindsight 0.9.2
+# Hindsight 0.9.3
 
-This archive contains the source for Hindsight 0.9.2. The desktop build targets Windows x64.
+This archive contains the source for Hindsight 0.9.3. The desktop build targets Windows x64.
 
-## What's new since 0.9.1
+## What's new since 0.9.2
 
-- **Let's go** now opens the main screen while Hindsight scans your replays in the background. Open **Library** or press **Ctrl+L** when you're ready.
-- The Library welcome has a **Back to the main screen** button. If you return during the same session, your last player names and cards stay visible while the scan catches up.
-- Your most-replayed maps refresh as Hindsight finds more plays. We fixed missing artwork during the first scan and flickering when you scroll back through the grid.
-- The Library processes osu!stable's beatmap list faster and explains when an update is holding back results. Replays waiting for a beatmap during the first scan no longer count as failed analyses.
+- Choose when the error sidebar opens under **Settings → Display → Viewer → Error breakdown**. You can keep your last choice, show it only for plays with errors, or set it to always or never open automatically.
+- The Collections menu now separates **Delete** from the other actions. The confirmation explains which collections will be removed. Your replays and files stay where they are.
+- Library progress shows the essentials first. Expand the details to see individual sources and calculation counts. In **Sources**, you can find processing options and index tools in separate sections.
+- **Pause on battery power** now defaults to off. You can turn it on in **Sources**. Existing choices are preserved.
 
 Hindsight refreshes the Library index once after this update. Large libraries may take time to show results.
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { LibraryImportSummary, LibrarySourceKind, LibraryStatus } from "../../../../../shared/replay-library";
 import type { LibraryViewSources, ReplayLibraryViewProps } from "./library-view-types";
 import { SOURCE_LABELS } from "./library-view-types";
-import { LibraryButton, LibraryDialog } from "./library-view-controls";
+import { LibraryButton, LibraryDialog, LibraryIcon } from "./library-view-controls";
 import { Segmented, SwitchRow } from "../settings/controls";
 
 export function librarySourceNotFound(source: LibraryStatus["sources"][number]) {
@@ -131,19 +131,19 @@ export function libraryAnalysisStatus(sources: LibraryViewSources) {
         { value: activity.queued, label: "queued" },
         { value: activity.awaitingInputs, label: "awaiting input preparation" },
         { value: activity.deferred, label: "deferred" },
-        { value: activity.failed, label: "failed" },
       ].filter(count => count.value > 0)
     : [];
-  const result = (title: string, detail = "", warning = false) => ({ title, detail, counts, warning });
+  const result = (title: string, detail = "", warning = false, failureSummary = false) =>
+    ({ title, detail, counts, warning, failureSummary });
   if (!activity && sources.analysisLoading) return result("Reading analysis status…");
-  if (activity?.error) return result("Analysis needs attention", "Open Sources for the reported error.", true);
+  if (activity?.error) return result("Analysis needs attention", "Check the error details before retrying.", true);
   const mode = activity?.mode ?? sources.analysis.mode;
   if (mode === "off")
     return result("Deep analysis Off", activity && (activity.running > 0 || activity.queued > 0 || activity.awaitingInputs > 0)
       ? "Other metric calculations can still run. Existing calculated values stay available."
       : "Existing calculated values stay available.");
   if (activity?.userPaused ?? sources.analysis.userPaused)
-    return result("Deep analysis paused", "Resume analysis in Sources.");
+    return result("Deep analysis paused", "Choose Resume analysis in Sources to continue.");
   if (!activity)
     return result("Analysis status unavailable", "Current calculation activity could not be read.", true);
   if (activity.viewerHold) return result("Analysis waiting for viewer");
@@ -154,31 +154,46 @@ export function libraryAnalysisStatus(sources: LibraryViewSources) {
   if (activity.held > 0) return result("Calculations waiting");
   if (activity.queued > 0) return result("Calculations queued");
   if (activity.awaitingInputs > 0) return result("Calculations awaiting preparation");
-  if (activity.failed > 0) return result("Some calculations failed", "Unavailable values stay blank.", true);
+  if (activity.failed > 0) return result("Some calculations failed", "", true, true);
   if (activity.deferred > 0) return result("Calculations deferred", "Waiting for an enabled source or analysis mode.");
   if (mode === "demand") return result("Analysis on demand", "Select or open a replay to request its analysis.");
   return result("No calculations queued", "Missing metrics may be unavailable or not scheduled.");
 }
 
-export function LibraryAnalysisStatus({ sources, announce = true }: { sources: LibraryViewSources; announce?: boolean }) {
+export function LibraryAnalysisStatus({ sources, announce = true, children }: {
+  sources: LibraryViewSources; announce?: boolean; children?: ReactNode;
+}) {
   const summary = libraryAnalysisStatus(sources);
+  const failed = sources.status?.analysis?.failed ?? 0;
+  const { counts } = summary;
   return (
     <>
       <section className="lib-analysis-status" aria-label="Analysis activity">
-        <strong className={summary.warning ? "lib-warning" : undefined}>{summary.title}</strong>
-        <div className="lib-analysis-detail">
-          {summary.counts.length > 0 && (
-            <div className="lib-analysis-counts">
-              <span>Calculations</span>
-              {summary.counts.map(count => (
-                <span key={count.label} className={count.label === "failed" ? "lib-warning" : undefined}>
-                  {count.value.toLocaleString()} {count.label}
-                </span>
-              ))}
-            </div>
-          )}
-          {summary.detail && <p className="lib-note">{summary.detail}</p>}
-        </div>
+        {!summary.failureSummary && <strong className={summary.warning ? "lib-warning" : undefined}>{summary.title}</strong>}
+        {failed > 0 && (
+          <div>
+            <strong className="lib-row lib-warning">
+              <LibraryIcon name="warning" />
+              {failed.toLocaleString()} {failed === 1 ? "calculation" : "calculations"} failed
+            </strong>
+            <p className="lib-note">A single replay can be missing several stats.</p>
+          </div>
+        )}
+        {(children || counts.length > 0 || summary.detail) && (
+          <details className="lib-disclosure lib-calculation-details">
+            <summary><LibraryIcon name="chevron" />Calculation details</summary>
+            {summary.detail && <p className="lib-note">{summary.detail}</p>}
+            {counts.length > 0 && (
+              <div className="lib-analysis-counts">
+                {counts.map(count => <span key={count.label}>{count.value.toLocaleString()} {count.label}</span>)}
+              </div>
+            )}
+            {children}
+            {(failed > 0 || counts.length > 0) && (
+              <p className="lib-note">One replay can need several calculations. Unavailable values stay blank.</p>
+            )}
+          </details>
+        )}
       </section>
       {announce && <span role="status" aria-label="Analysis activity" className="lib-sr">{summary.title}</span>}
     </>
@@ -255,15 +270,17 @@ export function LibrarySources({
     (s) => s.state === "scanning" || s.state === "queued" || s.state === "waiting-for-viewer",
   );
   const statusText = libraryIndexStatus(status);
+  const locateSource = status?.sources.some(source => source.enabled && source.state === "error" &&
+    !librarySourceNotFound(source) && source.failureReason === "source-missing");
   return (
     <LibraryDialog title="Sources" onClose={onClose}>
-      <section className="lib-section">
+      <section className="lib-section lib-source-overview">
         <strong>{statusText}</strong>
-        <div>
+        <span className="lib-note">
           {status
-            ? `${status.replayCount.toLocaleString()} replays from ${status.sources.length} sources`
-            : "Source information is not available yet."}
-        </div>
+            ? `${status.replayCount.toLocaleString()} ${status.replayCount === 1 ? "replay" : "replays"} in your library`
+            : "Waiting for source information…"}
+        </span>
         <LibraryAnalysisStatus sources={sources} />
         {status?.analysis?.error && (
           <LibraryProblem title="Analysis couldn't continue" raw={status.analysis.error}>
@@ -275,7 +292,7 @@ export function LibrarySources({
             <p>Source checks and library preparation have separate outcomes. Details show the preparation error.</p>
           </LibraryProblem>
         )}
-        <div className="lib-row">
+        <div className="lib-row lib-source-actions">
           <LibraryButton
             className="lib-raised"
             disabled={!status || (!rebuilding && !status.sources.some((s) => s.enabled && s.kind !== "imported"))}
@@ -311,12 +328,12 @@ export function LibrarySources({
           </LibraryProblem>
         )}
       </section>
-      <section className="lib-section">
-        <h2 className="lib-label">Where replays come from</h2>
+      <section className="lib-section lib-source-settings">
+        <h2>Replay sources</h2>
         {(Object.keys(SOURCE_LABELS) as LibrarySourceKind[]).map((kind) => {
           const matching = status?.sources.filter((s) => s.kind === kind) ?? [];
           return (
-            <div key={kind} style={{ padding: "12px 0", borderBottom: "1px solid rgba(255,255,255,.07)" }}>
+            <div key={kind} className="lib-source-entry">
               {matching.length > 0 && kind !== "imported" ? (
                 <SwitchRow
                   focusOnPointer
@@ -327,16 +344,19 @@ export function LibrarySources({
                   }
                 />
               ) : (
-                <strong style={{ fontWeight: 500 }}>{SOURCE_LABELS[kind]}</strong>
+                <div className="lib-row">
+                  <span className="lib-spacer">{SOURCE_LABELS[kind]}</span>
+                  {kind === "imported" ? (
+                    <LibraryButton className="lib-raised" disabled={importing} onClick={() => void importReplays()}>
+                      {importing ? "Importing replays…" : "Import replays…"}
+                    </LibraryButton>
+                  ) : <span className="lib-note">{status ? "Not configured" : "Checking…"}</span>}
+                </div>
               )}
               {matching.map((source) => (
                 <div key={source.sourceId}>
-                  <div className="lib-mono lib-muted" style={{ overflowWrap: "anywhere", marginTop: 4 }}>
-                    {source.directory}
-                  </div>
-                  <p className="lib-note" style={{ margin: "4px 0" }}>
-                    {librarySourceProgressText(source)}
-                  </p>
+                  {source.enabled && source.state !== "complete" && (source.state !== "error" || librarySourceNotFound(source)) &&
+                    <p className="lib-note">{librarySourceProgressText(source)}</p>}
                   {librarySourceProblems(source).map((problem) => (
                     <LibraryProblem key={problem.title} title={problem.title} raw={problem.raw}>
                       <p>{problem.detail}</p>
@@ -350,27 +370,9 @@ export function LibrarySources({
                   ))}
                 </div>
               ))}
-              {!matching.length && kind !== "imported" && (
-                <p className="lib-note">{status ? "Not configured" : "Checking source…"}</p>
-              )}
-              {kind === "lazer" && (
-                <LibraryButton className="lib-raised" onClick={() => onSourceAction({ method: "locate-lazer" })}>
-                  Locate osu!lazer…
-                </LibraryButton>
-              )}
-              {(kind === "stable" || kind === "replays") && (
-                <LibraryButton className="lib-raised" onClick={onLocateStable}>
-                  Locate osu! stable…
-                </LibraryButton>
-              )}
               {kind === "imported" && (
                 <>
-                  <p className="lib-note">
-                    Opens a file picker for .osr files. Hindsight keeps its own copy; your originals stay unchanged.
-                  </p>
-                  <LibraryButton className="lib-raised" disabled={importing} onClick={() => void importReplays()}>
-                    {importing ? "Importing replays…" : "Import replays…"}
-                  </LibraryButton>
+                  <p className="lib-note">Copies .osr files and keeps your originals.</p>
                   <div className={importResult ? "lib-problem" : undefined}>
                     <p role="status" aria-label="Replay import" className={importResult ? undefined : "lib-sr"}>
                       {importResult && (
@@ -393,12 +395,6 @@ export function LibrarySources({
                           </div>
                         ))}
                         {importResult.truncatedFailures && <p>Further file failures aren't listed.</p>}
-                        {importResult.alreadyImported > 0 && (
-                          <p>
-                            {importResult.alreadyImported.toLocaleString()} duplicate {importResult.alreadyImported === 1 ? "replay was" : "replays were"} already in your
-                            library.
-                          </p>
-                        )}
                       </>
                     )}
                   </div>
@@ -412,9 +408,24 @@ export function LibrarySources({
             </div>
           );
         })}
+        <details className="lib-disclosure lib-source-folders" open={locateSource || undefined}>
+          <summary><LibraryIcon name="chevron" />Folder locations</summary>
+          {status?.sources.map(source => (
+            <div key={source.sourceId} className="lib-source-path">
+              <span>{SOURCE_LABELS[source.kind]}</span>
+              <div className="lib-mono lib-muted">{source.directory}</div>
+            </div>
+          ))}
+          <div className="lib-row lib-source-actions">
+            <LibraryButton className="lib-raised" onClick={onLocateStable}>Locate osu! stable…</LibraryButton>
+            <LibraryButton className="lib-raised" onClick={() => onSourceAction({ method: "locate-lazer" })}>
+              Locate osu!lazer…
+            </LibraryButton>
+          </div>
+        </details>
       </section>
-      <section className="lib-section">
-        <h2 className="lib-label">Find new replays</h2>
+      <section className="lib-section lib-source-settings">
+        <h2>Find new replays</h2>
         <Segmented
           focusOnPointer
           selectionAppearance="accent"
@@ -434,22 +445,21 @@ export function LibrarySources({
         />
         <p className="lib-note">
           {status?.updateMode === "auto"
-            ? "New replays show up after osu! saves them. Hindsight reads what changed."
+            ? "Add new replays as osu! saves them."
             : status?.updateMode === "launch"
             ? "Check connected sources when Hindsight starts."
             : "Use Scan now to check connected sources."}
         </p>
       </section>
-      <section className="lib-section">
-        <h2 className="lib-label">Background work</h2>
+      <section className="lib-section lib-source-settings">
+        <h2>Replay analysis</h2>
         {sources.analysisLoading && (
           <p className="lib-note" role="status">
             Reading analysis settings…
           </p>
         )}
         <div hidden={sources.analysisLoading}>
-          <div>Deep analysis</div>
-          <p className="lib-note">Peak PP, UR and error strips need each replay simulated in full.</p>
+          <p className="lib-note">Calculate peak PP, unstable rate (UR) and the error timeline.</p>
           <Segmented
             focusOnPointer
             selectionAppearance="accent"
@@ -465,105 +475,104 @@ export function LibrarySources({
           />
           <p className="lib-note">
             {sources.analysis.mode === "off"
-              ? "Existing analysis stays available. Missing results stay unknown."
+              ? "Keep existing results and skip new analysis."
               : sources.analysis.mode === "demand"
-              ? "Analyse replays when requested."
-              : "Works through the library while Hindsight is idle, newest replays first, at the lowest priority."}
+              ? "Run when you select or open a replay."
+              : "Newest first. Analysis pauses during playback."}
           </p>
-          <p className="lib-note" style={{ background: "rgba(255,255,255,.03)", borderRadius: 7, padding: 12 }}>
-            <strong style={{ color: "#f5f4f1" }}>The viewer comes first.</strong> While you use the viewer, library work
-            steps aside on its own. Analysis of the replay you’re watching is separate and isn’t held up.
-          </p>
-          <SwitchRow
-            focusOnPointer
-            label="Pause on battery power"
-            checked={sources.analysis.pauseOnBattery}
-            onChange={(pauseOnBattery) => onAnalysisSettings({ ...sources.analysis, pauseOnBattery })}
-          />
-          <SwitchRow
-            focusOnPointer
-            label="Maximum speed"
-            hint="When enabled, replay processing uses up to the selected thread count and may use more CPU and memory. The viewer still takes priority."
-            checked={sources.analysis.fasterProcessing === true}
-            onChange={(fasterProcessing) => onAnalysisSettings({ ...sources.analysis, fasterProcessing })}
-          />
-          <div className="lib-row lib-analysis-workers">
-            <span className="lib-spacer">Analysis threads</span>
-            <Segmented
+          <details className="lib-disclosure lib-analysis-options">
+            <summary><LibraryIcon name="chevron" />Speed and battery</summary>
+            <SwitchRow
               focusOnPointer
-              selectionAppearance="accent"
-              label="Analysis threads"
-              value={String(sources.analysis.workers)}
-              width={130}
-              options={[
-                { value: "1", label: "1" },
-                { value: "2", label: "2" },
-                { value: "4", label: "4" },
-              ]}
-              onChange={(workers) => onAnalysisSettings({ ...sources.analysis, workers: Number(workers) as 1 | 2 | 4 })}
+              label="Pause on battery power"
+              checked={sources.analysis.pauseOnBattery}
+              onChange={(pauseOnBattery) => onAnalysisSettings({ ...sources.analysis, pauseOnBattery })}
             />
-          </div>
-          <p className="lib-note">Maximum concurrent analysis jobs. More threads can use more CPU while the library is open.</p>
+            <SwitchRow
+              focusOnPointer
+              label="Maximum speed"
+              hint="Uses up to the selected thread count and may use more CPU and memory. The viewer still takes priority."
+              checked={sources.analysis.fasterProcessing === true}
+              onChange={(fasterProcessing) => onAnalysisSettings({ ...sources.analysis, fasterProcessing })}
+            />
+            <div className="lib-row lib-analysis-workers">
+              <span className="lib-spacer">Analysis threads</span>
+              <Segmented
+                focusOnPointer
+                selectionAppearance="accent"
+                label="Analysis threads"
+                value={String(sources.analysis.workers)}
+                width={130}
+                options={[
+                  { value: "1", label: "1" },
+                  { value: "2", label: "2" },
+                  { value: "4", label: "4" },
+                ]}
+                onChange={(workers) => onAnalysisSettings({ ...sources.analysis, workers: Number(workers) as 1 | 2 | 4 })}
+              />
+            </div>
+            <p className="lib-note">Each thread can analyze one replay at a time.</p>
+          </details>
         </div>
       </section>
-      <section className="lib-section" ref={indexSection}>
-        <h2 className="lib-label">Index</h2>
-        <div className="lib-row">
-          <span className="lib-spacer">Stored index</span>
-          <span className="lib-mono">
-            {sources.storedBytes === undefined ? "—" : `${(sources.storedBytes / 1024 / 1024).toFixed(1)} MB`}
-          </span>
-        </div>
-        <div className="lib-row">
-          <span className="lib-spacer">Last full check</span>
-          <span className="lib-mono">
-            {sources.lastFullCheck === undefined ? "—" : new Date(sources.lastFullCheck).toLocaleString()}
-          </span>
-        </div>
-        {confirmRebuild ? (
-          <div
-            role="group"
-            aria-label="Confirm rebuild"
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.stopPropagation();
-                setConfirmRebuild(false);
-              }
-            }}
-          >
-            <p>Rebuild the replay index from the connected sources?</p>
-            <div className="lib-row">
-              <LibraryButton data-rebuild-cancel onClick={() => setConfirmRebuild(false)}>
-                Cancel
-              </LibraryButton>
-              <LibraryButton
-                className="lib-danger"
-                disabled={rebuilding}
-                onClick={() => {
-                  onSourceAction({ method: "rebuild" });
+      <section className="lib-section lib-source-settings" ref={indexSection}>
+        <details className="lib-disclosure lib-index-settings" open={status?.rebuild.state === "error" || undefined}
+          onToggle={event => { if (!event.currentTarget.open) setConfirmRebuild(false); }}>
+          <summary><LibraryIcon name="chevron" />Library index</summary>
+          <p className="lib-note">Rebuild the index if replays are still missing after a scan.</p>
+          {sources.storedBytes !== undefined && <div className="lib-row">
+            <span className="lib-spacer">Stored index</span>
+            <span className="lib-mono">{(sources.storedBytes / 1024 / 1024).toFixed(1)} MB</span>
+          </div>}
+          {sources.lastFullCheck !== undefined && <div className="lib-row">
+            <span className="lib-spacer">Last full check</span>
+            <span className="lib-mono">{new Date(sources.lastFullCheck).toLocaleString()}</span>
+          </div>}
+          {confirmRebuild ? (
+            <div
+              role="group"
+              aria-label="Confirm rebuild"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.stopPropagation();
                   setConfirmRebuild(false);
-                }}
-              >
-                Rebuild index
-              </LibraryButton>
+                }
+              }}
+            >
+              <p>Rebuild the replay index from the connected sources?</p>
+              <div className="lib-row">
+                <LibraryButton data-rebuild-cancel onClick={() => setConfirmRebuild(false)}>
+                  Cancel
+                </LibraryButton>
+                <LibraryButton
+                  className="lib-danger"
+                  disabled={rebuilding}
+                  onClick={() => {
+                    onSourceAction({ method: "rebuild" });
+                    setConfirmRebuild(false);
+                  }}
+                >
+                  Rebuild index
+                </LibraryButton>
+              </div>
             </div>
-          </div>
-        ) : (
-          <LibraryButton
-            className="lib-danger"
-            data-rebuild-trigger
-            disabled={rebuilding}
-            style={{ marginTop: 20 }}
-            onClick={() => setConfirmRebuild(true)}
-          >
-            Rebuild index…
-          </LibraryButton>
-        )}
-        {status?.rebuild.state === "error" && (
-          <LibraryProblem title="The last rebuild didn't finish." raw={status.rebuild.error} danger>
-            <p>Hindsight couldn't finish rebuilding the index. Check Sources before trying again.</p>
-          </LibraryProblem>
-        )}
+          ) : (
+            <LibraryButton
+              className="lib-danger"
+              data-rebuild-trigger
+              disabled={rebuilding}
+              style={{ marginTop: 10 }}
+              onClick={() => setConfirmRebuild(true)}
+            >
+              Rebuild index…
+            </LibraryButton>
+          )}
+          {status?.rebuild.state === "error" && (
+            <LibraryProblem title="The last rebuild didn't finish." raw={status.rebuild.error} danger>
+              <p>Hindsight couldn't finish rebuilding the index. Check Sources before trying again.</p>
+            </LibraryProblem>
+          )}
+        </details>
       </section>
     </LibraryDialog>
   );

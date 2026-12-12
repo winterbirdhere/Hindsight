@@ -113,8 +113,8 @@ export function ErrorNavigationProvider({ children }: { children: ReactNode }) {
     () => analyzer.replayDisplaySettingsStore.settings$,
     analyzer.replayDisplaySettingsStore.settings,
   );
-  const replayEvents = useObservable(() => gameSimulator.replayEvents$, []);
-  const rulesetFocus = useObservable(() => gameSimulator.rulesetFocus$, "stable");
+  const replayEvents = useObservable(() => gameSimulator.replayEvents$, gameSimulator.replayEvents$.value);
+  const rulesetFocus = useObservable(() => gameSimulator.rulesetFocus$, gameSimulator.rulesetFocus$.value);
   const replay = gameSimulator.getPrimaryReplay();
   const { seekTo, pause, start, baseRate, setSpeed } = useGameClockControls();
   const missSession = useObservable(() => gameSimulator.missExplanations$, gameSimulator.missExplanations$.value);

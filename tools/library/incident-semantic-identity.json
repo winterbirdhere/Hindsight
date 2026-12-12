@@ -1,6 +1,6 @@
 {
   "semantic": {
-    "digest": "87f2705bc65785ff3157b766ace17e4191513264b6a43b657a092badd68b0967",
+    "digest": "0596dd26b5d8d18303ecddc74269769560dd067fb0704afd4eb4694f3eab6134",
     "sources": {
       "apps/desktop/frontend/src/app/model/OsuReplay.ts": "d56894209a211f7144bcdd25531385faed5e0e36e85800452d9a1370501a6852",
       "apps/desktop/frontend/src/app/model/replay-from-source.ts": "f43567a6596a5aad05ae5653388a2f3ceaa6fbb7e767d7dd5151bff02bfdae16",
@@ -45,7 +45,7 @@
       "apps/desktop/main/src/app/library/library-incidents-verification.ts": "6def89730a437c9eea22d510fbe690c03a72fdd627f10e198cfdeabcb8765d96",
       "apps/desktop/main/src/app/library/library-lzma-client.ts": "313376f105710f0f82797d36db73d637352836b9cac1128b86594668b66d7458",
       "apps/desktop/main/src/app/library/library-map-performance.ts": "a8c1e6e29d24ff24faaec529107dfb1d2c1139b7a2254f57a586cb9b228fe2be",
-      "apps/desktop/main/src/app/library/library-metric-store.ts": "4d8c23116b4efaeb3b51ec069b411c6a6c1dc2b6dd3a9c9ef39e69a7a3ed14ce",
+      "apps/desktop/main/src/app/library/library-metric-store.ts": "e255e66e84251e125cd7d11908175c4289914bf1bc7d61e19883e95258cc5ce0",
       "apps/desktop/main/src/app/library/library-native-admission.ts": "ec90e2454172257d0763f18226d6379b8b47c38d483970a9fede22919b9633ea",
       "apps/desktop/main/src/app/library/library-native-map-catalogue.ts": "ec9030fc5e2755c5546a95ec7ca3251a5cffe2c571cadca535bcfdd9a9fcb23e",
       "apps/desktop/main/src/app/library/library-numerical-execution.ts": "df1df6af5cec73557b07e0a4f1bf02424b5fb0f0880f8fb910ac77616e5a8fa8",
@@ -233,7 +233,7 @@
       "libs/osu/performance/src/mods.ts": "1be09450004120d342c78e0f082e6b8da3fe6f2afc5f4fe1de34fb35734edb2b",
       "libs/osu/performance/src/protocol.ts": "947a5e6ba2d5519a2014dea2b106e9df162931b4e87708c9e0c2f30554c5cd01",
       "libs/osu/performance/src/states.ts": "913834c0682d715d9096dcbe484ae648378984fd13cc85ebefaddec25f1bd992",
-      "package.json": "c8af4ee1906bcc2676a91734ba61002810b9ad56e128d84ec69634736541fc4b",
+      "package.json": "ddf6b95b549020e20746c631c0a1cf3e79bdde4f660aab87a52931f1391cf82f",
       "tools/library/incident-semantic-identity.cjs": "ba1914608d196b582d0dde77f8e9073089ad6b001cdfb74d4747f54b1c5a8783",
       "tsconfig.base.json": "5c24cac09dbf7e16196d0352c9c8ef49cf05116a0d410fc9b79f7489b07f96fc",
       "yarn.lock": "218686c93742ca31ef36c60b38deb524194b7ea3bf124c889bb68c55c19a8bb2"
@@ -2179,7 +2179,7 @@
     "boundary": "Runtime TypeScript emit graph including barrels/literal dynamic imports; full source bytes; package lock/config; complete native source project. Generated C identity self and broad TRACE identity token excluded; TRACE implementation remains traversed. Type-only edges erased by compiler are not runtime dependencies."
   },
   "query": {
-    "digest": "a8511989137884b880b7e57d0c2ca50a634d3682a04d81030efad4f71168bb08",
+    "digest": "0d48381734fcf2643bba11286c43ee8e68ac7ed66998eb3fd1eba4bbc91e041c",
     "sources": {
       "apps/desktop/frontend/tsconfig.app.json": "58baec4f2de4010cdaf5d958682004c6de00fe16a87036694d35e43805dbeaa1",
       "apps/desktop/frontend/tsconfig.json": "4d7d0900cb63f9e2ed4b34490a8188c65bfbd94bab9517f029743b29309bb073",
@@ -2293,7 +2293,7 @@
       "libs/osu/math/tsconfig.json": "1d3d16945976fa1ed70f5bbfc155f733f3a1fd47c1dd9c50239d230a9858f589",
       "libs/osu/math/tsconfig.lib.json": "316cd5a7fe8707cdd3ff9a44a507d337e4a941d623d1c88712f2b424a09556d5",
       "libs/osu/performance/src/protocol.ts": "947a5e6ba2d5519a2014dea2b106e9df162931b4e87708c9e0c2f30554c5cd01",
-      "package.json": "c8af4ee1906bcc2676a91734ba61002810b9ad56e128d84ec69634736541fc4b",
+      "package.json": "ddf6b95b549020e20746c631c0a1cf3e79bdde4f660aab87a52931f1391cf82f",
       "tools/library/incident-semantic-identity.cjs": "ba1914608d196b582d0dde77f8e9073089ad6b001cdfb74d4747f54b1c5a8783",
       "tsconfig.base.json": "5c24cac09dbf7e16196d0352c9c8ef49cf05116a0d410fc9b79f7489b07f96fc",
       "yarn.lock": "218686c93742ca31ef36c60b38deb524194b7ea3bf124c889bb68c55c19a8bb2"

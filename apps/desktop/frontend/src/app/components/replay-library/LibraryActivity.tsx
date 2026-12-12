@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { LibraryStatus } from "../../../../../shared/replay-library";
 import { RewindLogo } from "../logo/RewindLogo";
-import { libraryAnalysisStatus, libraryIndexStatus, librarySourceNotFound, librarySourceProblems, librarySourceStage } from "./LibrarySources";
+import { LibraryAnalysisStatus, libraryAnalysisStatus, libraryIndexStatus, librarySourceNotFound, librarySourceProblems, librarySourceStage } from "./LibrarySources";
 import { LibraryButton, LibraryIcon, useLibraryFocusTrap, useLibraryMediaQuery } from "./library-view-controls";
 import { SOURCE_LABELS, type LibraryViewSources } from "./library-view-types";
 
@@ -241,15 +241,14 @@ export function LibraryActivity({ sources, loading, listedCount, announce = true
     return () => window.removeEventListener("keydown", escape, true);
   }, [open]);
   const model = libraryActivityModel(sources, loading, complete, listedCount), activity = status?.analysis;
-  const progress = libraryCalculationProgress(status), analysis = libraryAnalysisStatus(sources);
+  const progress = libraryCalculationProgress(status);
   const failedSources = records.filter(source => librarySourceProblems(source).length).length;
   const failed = activity?.failed ?? 0;
   const otherProblem = sources.error || status?.rebuild.state === "error" || status?.indexMaintenance?.state === "error" || status?.importRecovery.state === "failed" || activity?.error;
-  const calculationRows = activity ? [
-    ["Running", activity.running, "active"], ["Queued", activity.queued, "pending"],
-    ["Awaiting input preparation", activity.awaitingInputs, "pending"], ["Held", activity.held, "pending"],
-    ["Stopping", activity.retiring, "pending"], ["Deferred", activity.deferred, "pending"], ["Failed", activity.failed, "warning"],
-  ] as const : [];
+  const index = libraryIndexStatus(status);
+  const checked = status?.sources.filter(source => source.enabled && source.state === "complete" &&
+    !librarySourceProblems(source).length).length ?? 0;
+  const allChecked = checked > 0 && checked === status?.sources.length && index === "Source check complete";
   return <section className="lib-activity" aria-label="Library activity">
     <LibraryActivityLane model={model} />
     <div className="lib-activity-copy">
@@ -264,8 +263,13 @@ export function LibraryActivity({ sources, loading, listedCount, announce = true
     {open && <>
       <button type="button" className="lib-activity-outside" aria-label="Close library activity details" tabIndex={-1} onClick={close} />
       <div id={id} ref={popover} role="dialog" aria-modal="true" aria-label="Library activity details" className="lib-activity-popover" tabIndex={-1}>
-        <h2 className="lib-label">Sources</h2>
-        {status?.sources.map(source => {
+        {allChecked && <details className="lib-disclosure lib-sources-checked">
+          <summary><StepMark state="done" /><span className="lib-spacer">
+            {checked.toLocaleString()} {checked === 1 ? "source" : "sources"} checked
+          </span><LibraryIcon name="chevron" /></summary>
+          {status?.sources.map(source => <div className="lib-note" key={source.sourceId}>{SOURCE_LABELS[source.kind]}</div>)}
+        </details>}
+        {!allChecked && status?.sources.map(source => {
           const problem = librarySourceProblems(source).length > 0;
           const value = !source.enabled ? "Disabled" : librarySourceNotFound(source) ? "Not found" : problem ? source.state === "error" ? "Can't be read" : "Needs attention" : source.state === "complete" ? "Checked"
             : source.state === "queued" ? "Queued" : source.state === "waiting-for-viewer" ? "Waiting"
@@ -274,24 +278,29 @@ export function LibraryActivity({ sources, loading, listedCount, announce = true
           return <div className="lib-activity-row" key={source.sourceId}><StepMark state={mark} /><span>{SOURCE_LABELS[source.kind]}</span><span title={source.state === "scanning" ? librarySourceStage(source) : undefined}>{value}</span></div>;
         })}
         {!status && <p className="lib-note">Source status is not available yet.</p>}
-        {status && libraryIndexStatus(status) !== "Source check complete" && <p className="lib-note">{libraryIndexStatus(status)}</p>}
+        {status && index !== "Source check complete" && <p className="lib-note">{index}</p>}
         {progress && <>
           <h2 className="lib-label">Calculation results</h2>
-          <p className="lib-note">{progress.ready ? progress.count : progress.detail}</p>
+          <div className="lib-result-count">{progress.ready ? progress.count : progress.detail}</div>
+          {progress.ready && progress.total > 0 && <div className="lib-result-track" aria-hidden="true">
+            <div style={{ width: `${100 * progress.completed / progress.total}%` }} />
+          </div>}
           {!progress.ready && <p className="lib-note">{status?.importRecovery.state === "failed"
             ? "Import recovery didn't finish. These counts are provisional."
             : status?.importRecovery.state === "stopped"
             ? "Import recovery stopped. These counts are provisional."
             : "The library and its calculation results are still being updated. This count can change."}</p>}
-          <p className="lib-note">Counts replays with current results for all five calculations: map, PP, replay analysis, timeline PP and if-FC PP. Results marked unknown or not applicable also count. Unavailable values stay blank.</p>
-          <p className="lib-note">Covers the whole indexed library, including disabled sources. Filters do not change this count. Further calculations can still run as inputs change.</p>
         </>}
-        <h2 className="lib-label">Background calculations</h2>
-        <p className="lib-note">{analysis.title}{analysis.detail ? `. ${analysis.detail}` : ""}</p>
-        {calculationRows.filter(([, count]) => count > 0).map(([label, count, mark]) => <div className={`lib-activity-row${mark === "warning" ? " lib-warning" : ""}`} key={label}><StepMark state={mark} /><span>{label}</span><span>{count.toLocaleString()}</span></div>)}
-        {activity && calculationRows.every(([, count]) => count === 0) && <p className="lib-note">Nothing running</p>}
-        {activity?.error && <p className="lib-warning">{activity.error}</p>}
-        <p className="lib-note">These count calculation jobs, not replays: one replay can need several. Some values may never be calculated; those stay blank.</p>
+        <LibraryAnalysisStatus sources={sources} announce={false}>
+          {progress && <>
+            <p className="lib-note">A replay counts once all five calculations have a current result (map, PP, replay analysis, timeline PP and if-FC PP). Results marked unknown or not applicable also count.</p>
+            <p className="lib-note">The total covers the whole library, including disabled sources. Filters do not change this count.</p>
+          </>}
+        </LibraryAnalysisStatus>
+        {activity?.error && <details className="lib-disclosure">
+          <summary><LibraryIcon name="chevron" />Error details</summary>
+          <p className="lib-warning">{activity.error}</p>
+        </details>}
         <div className="lib-activity-footer"><LibraryButton onClick={() => { setOpen(false); onOpenSources(button.current ? { currentTarget: button.current } : undefined); }}>Open Sources</LibraryButton></div>
       </div>
     </>}

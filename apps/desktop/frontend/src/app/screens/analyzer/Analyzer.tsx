@@ -9,7 +9,9 @@ import { ErrorOutlineBridge } from "../../components/analyzer/ErrorOutlineBridge
 import { environment } from "../../../environments/environment";
 import { InspectorProvider, useInspector } from "../../providers/InspectorProvider";
 import { useAnalysisApp } from "../../providers/TheaterProvider";
-import { ErrorNavigationProvider } from "../../hooks/error-navigation";
+import { ErrorNavigationProvider, useErrorNavigation } from "../../hooks/error-navigation";
+import type { ReplayLoadState } from "../../services/manager/replay-load-state";
+import type { ErrorPanelOpening } from "../../services/analysis/inspector-layout-settings";
 import { Inspector } from "../../components/analyzer/Inspector";
 import { InspectorBoundary } from "../../components/analyzer/InspectorBoundary";
 import { InspectorDrawer, InspectorToggle } from "../../components/analyzer/InspectorDrawer";
@@ -34,6 +36,23 @@ export function Analyzer() {
       <AnalyzerShell />
     </InspectorProvider>
   );
+}
+
+/** Each successful load publishes a new ready object. Canceled Library preflight can reveal the same one again. */
+function ErrorPanelOnLoad({ load, preference, apply }: {
+  load: ReplayLoadState;
+  preference?: ErrorPanelOpening;
+  apply(open: boolean): void;
+}) {
+  const lastReady = useRef<ReplayLoadState | null>(null);
+  const hasErrors = useErrorNavigation().errors.length > 0;
+  useLayoutEffect(() => {
+    if (load.phase !== "ready" || load === lastReady.current) return;
+    lastReady.current = load;
+    if (preference === "errors") apply(hasErrors);
+    else if (preference === "always" || preference === "never") apply(preference === "always");
+  }, [load, preference, hasErrors, apply]);
+  return null;
 }
 
 function AnalyzerShell() {
@@ -67,9 +86,20 @@ function AnalyzerShell() {
   // While the separator is dragged the width lives here; it is saved on release. A smaller window only clamps what is
   // shown (below), it never rewrites the saved preference.
   const [dragWidth, setDragWidth] = useState<number | null>(null);
-  const inspectorWanted = saved.visible || modeOpen;
+  // An explicit opening policy owns visibility for this replay only, across column/drawer transitions.
+  const [replayOpen, setReplayOpen] = useState<boolean | undefined>(() =>
+    saved.autoOpen === "never" || saved.autoOpen === "errors" ? false : undefined,
+  );
+  const inspectorWanted = (replayOpen ?? saved.visible) || modeOpen;
   const layout = calculateAnalyzerLayout(size.width, size.height, dragWidth ?? saved.width, inspectorWanted);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // Returning to Remember takes the current panel as the starting point, even if the user toggled it by hand.
+  useLayoutEffect(() => {
+    if (replayOpen === undefined || (saved.autoOpen ?? "remember") !== "remember") return;
+    if (layout.inspector === "drawer") setDrawerOpen(replayOpen);
+    else layoutStore.changeSettings(draft => { draft.visible = replayOpen; });
+    setReplayOpen(undefined);
+  }, [saved.autoOpen, replayOpen, layout.inspector, layoutStore]);
   const bounds = inspectorWidthBounds(size.width);
   // Stepping or dragging past this would fold the column into the drawer, so the range ends here.
   const separatorMax = Math.max(bounds.min, Math.min(bounds.max, maxColumnInspectorWidth(size.width, size.height)));
@@ -83,20 +113,23 @@ function AnalyzerShell() {
     },
     [layoutStore, size.width],
   );
-  const toggleColumn = () =>
-    layoutStore.changeSettings((draft) => {
-      draft.visible = !saved.visible;
-    });
+  const setPanelOpen = (open: boolean) => {
+    if (replayOpen !== undefined) setReplayOpen(open);
+    else if (layout.inspector === "drawer") setDrawerOpen(open);
+    else layoutStore.changeSettings((draft) => { draft.visible = open; });
+  };
   const columnShown = layout.inspector === "column" && inspectorWanted;
+  const panelShown = layout.inspector === "drawer" ? (replayOpen ?? drawerOpen) || modeOpen : inspectorWanted;
   /** The edge handle while Settings or Export are open closes them and hides the inspector; it does nothing while locked. */
-  const closeModeAndHide = (hide: () => void) => {
+  const togglePanel = () => {
     if (locked) return;
-    closeMode();
-    hide();
+    if (modeOpen) closeMode();
+    setPanelOpen(!panelShown);
   };
 
   return (
     <ErrorNavigationProvider>
+      <ErrorPanelOnLoad load={loadState} preference={saved.autoOpen} apply={setReplayOpen} />
       <Box
         ref={root}
         sx={{
@@ -128,22 +161,9 @@ function AnalyzerShell() {
             />
           )}
           {layout.inspector === "drawer" ? (
-            <InspectorDrawer
-              open={drawerOpen || modeOpen}
-              width={layout.inspectorWidth}
-              onToggle={() => (modeOpen ? closeModeAndHide(() => setDrawerOpen(false)) : setDrawerOpen((open) => !open))}
-            />
+            <InspectorDrawer open={panelShown} width={layout.inspectorWidth} onToggle={togglePanel} />
           ) : (
-            <InspectorToggle
-              open={inspectorWanted}
-              onToggle={() =>
-                modeOpen
-                  ? closeModeAndHide(() => {
-                      if (saved.visible) toggleColumn();
-                    })
-                  : toggleColumn()
-              }
-            />
+            <InspectorToggle open={panelShown} onToggle={togglePanel} />
           )}
         </Box>
         {/* Outside the condition, so that it also catches an error thrown while the column is being removed. */}
