@@ -39,7 +39,8 @@ export function libraryActivityModel(sources: LibraryViewSources, loading = fals
   const status = sources.status, records = libraryActivitySources(status), index = libraryIndexStatus(status);
   const result = (title: string, detail: string, lane: Lane, warning = false): LibraryActivityModel => ({ title, detail, lane, warning });
   if (!status && sources.error) return result("Library status unavailable", "Open Sources for details", "broken", true);
-  if (!status || loading)
+  // A first page waits while the index updates; show that update rather than "Opening saved results".
+  if (!status || loading && status.indexMaintenance?.ready !== false)
     return result("Loading your library", "Opening saved results", "active");
   const ready = status.indexMaintenance?.ready !== false;
   if (status.rebuild.state === "error") return result("Rebuild didn't finish", "Open Sources for details", "broken", true);

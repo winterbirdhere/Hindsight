@@ -1,5 +1,5 @@
 import { Box } from "@mui/material";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useOpenReplay } from "../../hooks/open-replay";
 import {
   loadFraction,
@@ -9,6 +9,9 @@ import {
 } from "../../services/manager/replay-load-state";
 import { REWIND_COLORS, REWIND_FONTS } from "../../styles/tokens";
 import { RewindLogo } from "../logo/RewindLogo";
+import { CarriedLogoLanding } from "../logo/CarriedLogoLanding";
+import type { CarriedLogo } from "../logo/logo-handoff";
+import { useLibraryUi, useLibraryWelcomeReady, usePrefersReducedMotion } from "../replay-library-host";
 import { GhostButton, GlowButton } from "./GlowButton";
 
 const COLUMN = { display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" } as const;
@@ -36,14 +39,48 @@ function Heading({ title, body }: { title: string; body?: string }) {
   );
 }
 
-/** 7d: no replay is open. */
-export function StageEmpty() {
+/** Arriving from Let's go: the column fades in as the carried logo lands, and the whole screen fades in behind it. */
+export const STAGE_ARRIVAL = { textDelayMs: 500, textFadeMs: 300, screenFadeMs: 400 } as const;
+const EMPTY_LOGO = 92;
+
+/**
+ * 7d: no replay is open. Arriving from Let's go (`carried`), the setup logo glides into this logo's place before it
+ * shows, and the rest of the column fades in. Reduced motion: no glide, everything at once.
+ */
+export function StageEmpty({ carried }: { carried?: CarriedLogo } = {}) {
   const { open, disabled, shortcut } = useOpenReplay();
+  const reducedMotion = usePrefersReducedMotion();
+  const libraryReady = useLibraryWelcomeReady();
+  // Read once: the logo lands when this screen opens, never again on a later render.
+  const [from] = useState(() => (reducedMotion ? undefined : carried));
+  const [landed, setLanded] = useState(from === undefined);
+  const logoSlot = useRef<HTMLDivElement>(null);
   return (
-    <Box sx={{ ...COLUMN, gap: "18px", maxWidth: 420 }}>
-      <Box sx={{ mb: "6px", display: "flex" }}>
-        <RewindLogo size={92} />
+    <Box
+      sx={{
+        ...COLUMN,
+        position: "relative",
+        gap: "18px",
+        maxWidth: 420,
+        ...(from && {
+          "& > :not([data-testid='stage-empty-logo'])": {
+            animation: `stageArrive ${STAGE_ARRIVAL.textFadeMs}ms ease ${STAGE_ARRIVAL.textDelayMs}ms both`,
+          },
+          "@keyframes stageArrive": { from: { opacity: 0, transform: "translateY(6px)" }, to: { opacity: 1, transform: "none" } },
+        }),
+      }}
+    >
+      <Box
+        ref={logoSlot}
+        data-testid="stage-empty-logo"
+        style={landed ? undefined : { visibility: "hidden" }}
+        sx={{ mb: "6px", display: "flex" }}
+      >
+        <RewindLogo size={EMPTY_LOGO} {...(from ? { variant: "animated" as const, startedAt: from.startedAt } : {})} />
       </Box>
+      {from && !landed && (
+        <CarriedLogoLanding from={from} target={logoSlot} size={EMPTY_LOGO} onLanded={() => setLanded(true)} />
+      )}
       <Heading
         title="No replay open"
         body="Drop an .osr file anywhere in this window, or open one from your Replays folder."
@@ -75,6 +112,53 @@ export function StageEmpty() {
       </GlowButton>
       <Box component="span" sx={{ fontSize: 12.5, color: REWIND_COLORS.textTertiary, textWrap: "pretty" }}>
         In osu!, press F2 on a score or fail screen to send the replay here.
+      </Box>
+      {libraryReady && <LibraryReadyLine reducedMotion={reducedMotion} />}
+    </Box>
+  );
+}
+
+/** Once the Library welcome would look full: a quiet line that opens the Library. */
+function LibraryReadyLine({ reducedMotion }: { reducedMotion: boolean }) {
+  const library = useLibraryUi();
+  return (
+    <Box
+      component="button"
+      type="button"
+      aria-keyshortcuts="Control+L"
+      onClick={() => void library?.enterLibrary()}
+      onKeyDown={(event) => event.stopPropagation()}
+      sx={{
+        // Below the column rather than in it: the column is centred, so a new row would shift everything up.
+        position: "absolute",
+        top: "calc(100% + 10px)",
+        left: 0,
+        right: 0,
+        mx: "auto",
+        width: "fit-content",
+        whiteSpace: "nowrap",
+        display: "inline-flex",
+        alignItems: "center",
+        gap: "8px",
+        p: "4px 8px",
+        border: 0,
+        borderRadius: "6px",
+        background: "transparent",
+        cursor: "pointer",
+        font: `500 12.5px ${REWIND_FONTS.ui}`,
+        color: REWIND_COLORS.accentSoft,
+        "&:hover": { backgroundColor: "rgba(255,156,188,.08)" },
+        "&:focus-visible": { outline: `2px solid ${REWIND_COLORS.accentSoft}`, outlineOffset: "2px" },
+        ...(!reducedMotion && {
+          animation: "stageLibraryReady 300ms ease both",
+          "@keyframes stageLibraryReady": { from: { opacity: 0 }, to: { opacity: 1 } },
+        }),
+      }}
+    >
+      <Box component="span" aria-hidden="true" sx={{ width: 6, height: 6, borderRadius: "50%", backgroundColor: REWIND_COLORS.accent }} />
+      Your Library is ready
+      <Box component="span" sx={{ font: `500 12px ${REWIND_FONTS.mono}`, color: REWIND_COLORS.textSecondary }}>
+        Ctrl+L
       </Box>
     </Box>
   );

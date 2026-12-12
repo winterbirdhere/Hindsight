@@ -91,8 +91,22 @@ export function LibraryErrorStripView({ strip }: { strip: LibraryErrorStrip }) {
 export function LibraryArtwork({ resource, compact = false }: { resource?: LibraryViewResources; compact?: boolean }) {
   return <LibraryArtworkAttempt key={resource?.artUrl ?? "missing"} resource={resource} compact={compact} />;
 }
+/** Picture URIs that have displayed this session (most recent last, bounded). A card inserted
+ * above shifts the grid's rows and re-creates the cards below it; their pictures are already
+ * decoded, so a re-created card shows its picture at once instead of hiding it until it loads again. */
+const shownArtwork = new Set<string>();
+function rememberShownArtwork(uri: string): void {
+  shownArtwork.delete(uri);
+  shownArtwork.add(uri);
+  if (shownArtwork.size > 256) {
+    const oldest = shownArtwork.values().next().value;
+    if (oldest !== undefined) shownArtwork.delete(oldest);
+  }
+}
 function LibraryArtworkAttempt({ resource, compact }: { resource?: LibraryViewResources; compact: boolean }) {
-  const [loaded, setLoaded] = useState(false);
+  const uri = resource?.artUrl;
+  const [shownBefore] = useState(() => uri !== undefined && shownArtwork.has(uri));
+  const [loaded, setLoaded] = useState(shownBefore);
   const [failure, setFailure] = useState(resource?.artworkError);
   if (resource?.artworkError && resource.artworkError !== failure) setFailure(resource.artworkError);
   const error = resource?.artworkError ?? failure;
@@ -102,16 +116,22 @@ function LibraryArtworkAttempt({ resource, compact }: { resource?: LibraryViewRe
         <img
           src={resource.artUrl}
           alt=""
-          loading="lazy"
-          decoding="async"
+          loading={shownBefore ? "eager" : "lazy"}
+          decoding={shownBefore ? "sync" : "async"}
           style={{
             width: "100%",
             height: "100%",
             objectFit: "cover",
             visibility: loaded ? "visible" : "hidden",
           }}
-          onLoad={() => setLoaded(true)}
-          onError={() => setFailure("Artwork could not be displayed.")}
+          onLoad={() => {
+            if (uri !== undefined) rememberShownArtwork(uri);
+            setLoaded(true);
+          }}
+          onError={() => {
+            if (uri !== undefined) shownArtwork.delete(uri);
+            setFailure("Artwork could not be displayed.");
+          }}
         />
       )}
       {(error || (!compact && resource && !resource.artUrl && !resource.artworkPending)) && (

@@ -7,7 +7,7 @@ import { markSetupLeft, recordSetupLogo } from "./setup-logo-handoff";
 
 export const LOGO_SIZE = 210;
 export const GLIDE_MS = 800;
-const GLIDE_EASE = "cubic-bezier(.65,0,.2,1)";
+export const GLIDE_EASE = "cubic-bezier(.65,0,.2,1)";
 const PULSE_MS = 1500;
 const BURST_MS = 450;
 const HIT_MS = 300;

@@ -3,35 +3,46 @@ import type { LibraryAnalysisActivity, LibraryAnalysisSettings } from "../../../
 import { libraryKnownNonstandardSql } from "./library-recorded-evidence";
 import { LIBRARY_NUMERIC_PROJECTION_VERSION, LIBRARY_TIMELINE_PROJECTION_VERSION, LIBRARY_RECONSTRUCTED_FC_VERSION } from "../../../../shared/library-analysis";
 import { LIBRARY_P_PRODUCER_VERSION } from "./library-performance-versions";
+import { legacyMapFailure } from "./library-preparation-store";
+
+/** A map source still on its first check: osu!lazer before its first completed scan, or osu! stable
+ * before both its first scan and its map list. Map failures recorded meanwhile are re-queued once those
+ * finish, so status counts them as awaiting inputs rather than failed. */
+const MAP_SOURCE_FIRST_CHECK = `SELECT 1 FROM sources s WHERE s.enabled=1 AND s.configured=1 AND (s.kind='lazer' AND s.baseline_complete=0
+  OR s.kind='stable' AND (s.baseline_complete=0 OR NOT EXISTS(SELECT 1 FROM map_scans g WHERE g.source_id=s.id AND g.current_generation IS NOT NULL))) LIMIT 1`;
 
 /** Connection-local, transactionally maintained summaries. No persistent schema or
  * work admission changes. Initialization reads existing intents once; status reads
- * only the fixed-cardinality group table. Mutation refreshes use replay PK indexes. */
+ * only the fixed-cardinality group table, plus the small sources table while a map
+ * failure is counted. Mutation refreshes use replay PK indexes. */
 export class LibraryAnalysisActivityStore {
   constructor(private readonly db: DatabaseSync) {
+    db.function("library_activity_map_failure", { deterministic: true },
+      (stage, error) => (stage === "P" || stage === "S") && legacyMapFailure(stage, error) ? 1 : 0);
     const eligibility = (id: string) => `CASE WHEN NOT EXISTS(SELECT 1 FROM replays r WHERE r.id=${id}
       AND r.merged_into IS NULL AND NOT ${libraryKnownNonstandardSql("r.id", "r.metadata")}) THEN 0
       WHEN EXISTS(SELECT 1 FROM locations l JOIN sources s ON s.id=l.source_id
         WHERE l.replay_id=${id} AND s.enabled=1 AND s.configured=1) THEN 2 ELSE 1 END`;
     db.exec(`CREATE TEMP TABLE analysis_activity_work(kind TEXT, replay_id TEXT, slot TEXT,
-      stage TEXT, state TEXT, reason TEXT, eligibility INTEGER, PRIMARY KEY(kind,replay_id,slot));
+      stage TEXT, state TEXT, reason TEXT, eligibility INTEGER, map_failure INTEGER, PRIMARY KEY(kind,replay_id,slot));
       CREATE INDEX temp.analysis_activity_replay ON analysis_activity_work(replay_id);
-      CREATE TEMP TABLE analysis_activity_counts(kind TEXT,stage TEXT,state TEXT,reason TEXT,eligibility INTEGER,n INTEGER NOT NULL,
-        PRIMARY KEY(kind,stage,state,reason,eligibility));
+      CREATE TEMP TABLE analysis_activity_counts(kind TEXT,stage TEXT,state TEXT,reason TEXT,eligibility INTEGER,map_failure INTEGER,n INTEGER NOT NULL,
+        PRIMARY KEY(kind,stage,state,reason,eligibility,map_failure));
       CREATE TEMP TRIGGER activity_count_insert AFTER INSERT ON analysis_activity_work BEGIN
-        INSERT INTO analysis_activity_counts VALUES(NEW.kind,NEW.stage,NEW.state,NEW.reason,NEW.eligibility,1)
-          ON CONFLICT(kind,stage,state,reason,eligibility) DO UPDATE SET n=n+1;
+        INSERT INTO analysis_activity_counts VALUES(NEW.kind,NEW.stage,NEW.state,NEW.reason,NEW.eligibility,NEW.map_failure,1)
+          ON CONFLICT(kind,stage,state,reason,eligibility,map_failure) DO UPDATE SET n=n+1;
       END;
       CREATE TEMP TRIGGER activity_count_delete AFTER DELETE ON analysis_activity_work BEGIN
         UPDATE analysis_activity_counts SET n=n-1 WHERE kind=OLD.kind AND stage=OLD.stage AND state=OLD.state
-          AND reason=OLD.reason AND eligibility=OLD.eligibility;
+          AND reason=OLD.reason AND eligibility=OLD.eligibility AND map_failure=OLD.map_failure;
       END;
       CREATE TEMP VIEW analysis_activity_intents AS
-        SELECT 'preparation' AS kind,a.replay_id,a.stage AS slot,a.stage,a.state,a.reason,${eligibility("a.replay_id")} AS eligibility
+        SELECT 'preparation' AS kind,a.replay_id,a.stage AS slot,a.stage,a.state,a.reason,${eligibility("a.replay_id")} AS eligibility,
+          CASE WHEN a.state='failed' THEN library_activity_map_failure(a.stage,a.error) ELSE 0 END AS map_failure
         FROM main.analysis_requests a INDEXED BY sqlite_autoindex_analysis_requests_1
         WHERE a.stage IN ('P','S') AND a.state IN ('queued','running','failed')
         UNION ALL
-        SELECT 'metric',j.replay_id,j.slot,j.stage,j.state,j.reason,${eligibility("j.replay_id")}
+        SELECT 'metric',j.replay_id,j.slot,j.stage,j.state,j.reason,${eligibility("j.replay_id")},0
         FROM main.metric_jobs j JOIN main.metric_targets t ON t.replay_id=j.replay_id AND t.slot=j.slot
           AND t.stage=j.stage AND t.input_key=j.input_key AND t.producer_version=j.producer_version AND t.generation=j.generation
         WHERE j.stage IN ('P','S') AND j.slot<>'incidents' AND j.state IN ('queued','running','failed')
@@ -111,10 +122,16 @@ export class LibraryAnalysisActivityStore {
       viewerHold: false, batteryHold: false, resumePending: false };
     const progress=this.db.prepare("SELECT sum(n) AS total,sum(CASE WHEN completed=1 THEN n ELSE 0 END) AS completed FROM analysis_progress_counts").get();
     value.progress={unit:"replays",total:Number(progress?.total),completed:Number(progress?.completed),ready:false};
-    for (const row of this.db.prepare("SELECT kind,stage,state,reason,eligibility,n FROM analysis_activity_counts WHERE n>0").all()) {
+    let mapSourceChecking: boolean | undefined;
+    for (const row of this.db.prepare("SELECT kind,stage,state,reason,eligibility,map_failure,n FROM analysis_activity_counts WHERE n>0").all()) {
       if (row.eligibility === 0) continue;
       const n = Number(row.n);
-      if (row.state === "failed") { value.failed += n; continue; }
+      if (row.state === "failed") {
+        if (row.map_failure === 1 && row.eligibility === 2 && (mapSourceChecking ??= !!this.db.prepare(MAP_SOURCE_FIRST_CHECK).get()))
+          value.awaitingInputs += n;
+        else value.failed += n;
+        continue;
+      }
       if (row.eligibility === 1 || row.stage === "S" && (settings.mode === "off" || settings.mode === "demand" && ["background","strip-repair","clock-enrichment"].includes(String(row.reason))))
         value.deferred += n;
       else if (row.state === "running") value.running += n;

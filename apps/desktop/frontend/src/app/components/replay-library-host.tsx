@@ -5,11 +5,13 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import { useObservable } from "rxjs-hooks";
+import { of, switchMap, type Observable } from "rxjs";
 import { Box, Button, IconButton } from "@mui/material";
 import { ChevronLeft, ChevronRight, VideoLibraryOutlined } from "@mui/icons-material";
 import { ReplayLibraryView } from "./replay-library/ReplayLibraryView";
@@ -21,14 +23,28 @@ import { InspectorKeyboardScope } from "../providers/InspectorProvider";
 import type { ReplayLibraryViewProps } from "./replay-library/library-view-types";
 import { useOpenReplayAction } from "../hooks/open-replay";
 import { ReplayOpeningContext } from "../hooks/replay-load-state";
-import { LibraryWelcome, type LibraryWelcomeResult } from "./library-welcome/LibraryWelcome";
+import { LibraryWelcome, type LibraryWelcomeResult, type WelcomeMemory } from "./library-welcome/LibraryWelcome";
 import { firstScanRunning, libraryIndexedBefore, libraryWelcomeMode, type LibraryWelcomeMode } from "./library-welcome/welcome-rules";
 import { WELCOME_EXIT_MS } from "./library-welcome/welcome-style";
-import { CarriedLogoExit } from "./library-welcome/CarriedLogoExit";
-import { readSetupLogo } from "../screens/setup/setup-logo-handoff";
+import { WelcomeReadyWatch } from "./library-welcome/welcome-ready";
 
 const LibraryHostContext = createContext<LibraryUiCoordinator | null>(null);
 export const useLibraryUi = () => useContext(LibraryHostContext);
+
+const WelcomeReadyContext = createContext<Observable<boolean> | null>(null);
+/** Shares whether the Library welcome would look full (the main screen's ready signal). */
+export function LibraryWelcomeReadyProvider({ ready$, children }: { ready$: Observable<boolean>; children: ReactNode }) {
+  return <WelcomeReadyContext.Provider value={ready$}>{children}</WelcomeReadyContext.Provider>;
+}
+/** True once the Library welcome would look full, while it is still due. False outside any provider. */
+export function useLibraryWelcomeReady(): boolean {
+  const ready$ = useContext(WelcomeReadyContext);
+  return useObservable(
+    (_state$: Observable<boolean>, inputs$: Observable<[Observable<boolean> | null]>) => inputs$.pipe(switchMap(([source]) => source ?? of(false))),
+    false,
+    [ready$],
+  );
+}
 
 const replayTimelineInput = 'input[type="range"][name="replay-timeline"]';
 
@@ -103,8 +119,16 @@ export function LibraryHostProvider({
       window.removeEventListener("keydown", key);
     };
   }, [coordinator, viewerActive]);
+  // One ready check per Library session; StrictMode stops and starts it again.
+  const watch = useMemo(() => new WelcomeReadyWatch(coordinator), [coordinator]);
+  useEffect(() => {
+    watch.start();
+    return () => watch.stop();
+  }, [watch]);
   return <LibraryHostContext.Provider value={coordinator}>
-    <ReplayOpeningContext.Provider value={coordinator.view}>{children}</ReplayOpeningContext.Provider>
+    <ReplayOpeningContext.Provider value={coordinator.view}>
+      <LibraryWelcomeReadyProvider ready$={watch.ready$}>{children}</LibraryWelcomeReadyProvider>
+    </ReplayOpeningContext.Provider>
   </LibraryHostContext.Provider>;
 }
 
@@ -113,11 +137,22 @@ export function ReplayLibraryHost() {
   if (!coordinator) throw new Error("Library host is unavailable");
   return <ConnectedReplayLibrary coordinator={coordinator} />;
 }
-/** Visibility changes retain the viewer component and its WebGL resources. */
-export function LibraryScreenSwitch({ libraryActive, children }: { libraryActive: boolean; children: ReactNode }) {
+const VIEWER_ARRIVE_MS = 400;
+/**
+ * Visibility changes retain the viewer component and its WebGL resources. `arriving`: the main screen opens from Let's
+ * go and fades in while the setup logo lands.
+ */
+export function LibraryScreenSwitch({ libraryActive, arriving = false, children }: { libraryActive: boolean; arriving?: boolean; children: ReactNode }) {
   return (
     <Box sx={{ position: "relative", width: "100%", height: "100%" }}>
-      <div
+      <Box
+        component="div"
+        data-testid="viewer-screen"
+        data-arriving={arriving || undefined}
+        sx={arriving ? {
+          animation: `viewerArrive ${VIEWER_ARRIVE_MS}ms ease both`,
+          "@keyframes viewerArrive": { from: { opacity: 0 }, to: { opacity: 1 } },
+        } : undefined}
         aria-hidden={libraryActive || undefined}
         inert={libraryActive || undefined}
         style={{
@@ -128,7 +163,7 @@ export function LibraryScreenSwitch({ libraryActive, children }: { libraryActive
         }}
       >
         <InspectorKeyboardScope active={!libraryActive}>{children}</InspectorKeyboardScope>
-      </div>
+      </Box>
       {libraryActive && (
         <Box sx={{ position: "absolute", inset: 0 }}>
           <ReplayLibraryHost />
@@ -146,8 +181,10 @@ const coordinatorsOpenedEarly = new WeakSet<LibraryUiCoordinator>();
 const coordinatorsIndexedBefore = new WeakMap<LibraryUiCoordinator, boolean>();
 // Names saved at any point this session keep the names form away until the next session, so removing them all never takes over the Library.
 const coordinatorsWithNames = new WeakSet<LibraryUiCoordinator>();
+// What the welcome last showed this session: leaving and coming back while the index catches up never opens it empty.
+const coordinatorsWelcomeMemory = new WeakMap<LibraryUiCoordinator, WelcomeMemory>();
 const reducedMotionQuery = "(prefers-reduced-motion: reduce)";
-function usePrefersReducedMotion(): boolean {
+export function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = useState(
     () => typeof window.matchMedia === "function" && window.matchMedia(reducedMotionQuery)?.matches === true,
   );
@@ -199,16 +236,6 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
   // While Save or Skip finishes, the welcome stays up: Me is committed behind its exit, so the Library appears already filtered.
   const [heldMode, setHeldMode] = useState<LibraryWelcomeMode | null>(null);
   const welcomeMode = heldMode ?? computedMode;
-  // The setup screen's logo after Let's go, read once as the Library opens: the welcome takes it over, or, when no
-  // welcome is due, it fades out while the Library fades in. Stale (or no setup screen this session): nothing.
-  // Once the Library has shown, the logo is spent: a welcome that comes due later starts without it.
-  const [carried] = useState(() => readSetupLogo());
-  const [logoTaken, setLogoTaken] = useState(false);
-  const [logoSpent, setLogoSpent] = useState(false);
-  useEffect(() => {
-    if (welcomeMode === "names" || welcomeMode === "first-load") setLogoTaken(true);
-    else if (welcomeMode === "none") setLogoSpent(true);
-  }, [welcomeMode]);
   const finishWelcome = async (result: LibraryWelcomeResult) => {
     const started = Date.now(), continues = scanContinues;
     setHeldMode(computedMode);
@@ -291,8 +318,11 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
         scanContinues={scanContinues}
         onOpenNow={() => openEarly(false)}
         onOpenSources={() => openEarly(true)}
-        onReturnToViewer={nowPlaying ? () => coordinator.returnToViewer() : undefined}
-        carried={logoSpent ? undefined : carried}
+        onReturnToViewer={() => coordinator.returnToViewer()}
+        replayOpen={Boolean(nowPlaying)}
+        indexedBefore={indexedBefore}
+        memory={coordinatorsWelcomeMemory.get(coordinator)}
+        onRemember={(memory) => coordinatorsWelcomeMemory.set(coordinator, { ...coordinatorsWelcomeMemory.get(coordinator), ...memory })}
       />
     );
   const library = (
@@ -380,29 +410,62 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
       onAnalysisSettings={(settings) => void coordinator.analysisSettings(settings)}
     />
   );
-  // Arriving from setup with no welcome due: the carried logo fades where it was while the Library fades in. Its
-  // conditions never change while this view is up, so the wrapper never remounts the view.
-  if (carried && !logoTaken && !reducedMotion)
-    return (
-      <>
-        <Box sx={{ position: "absolute", inset: 0, animation: "libArrive .3s ease both",
-          "@keyframes libArrive": { from: { opacity: 0 }, to: { opacity: 1 } } }}>{library}</Box>
-        <CarriedLogoExit logo={carried} />
-      </>
-    );
   return library;
 }
 
 /** Inserted immediately after the existing dock Analysis action. */
+const READY_PULSE_MS = 600;
+/** The Library welcome would look full: a small pink dot on the icon, with one ring as it appears. */
+function LibraryReadyDot({ pulse }: { pulse: boolean }) {
+  return (
+    <Box
+      component="span"
+      data-testid="library-ready-dot"
+      aria-hidden="true"
+      sx={{
+        position: "absolute",
+        top: -2,
+        right: -3,
+        width: 7,
+        height: 7,
+        borderRadius: "50%",
+        backgroundColor: REWIND_COLORS.accent,
+        ...(pulse && {
+          "&::after": {
+            content: '""',
+            position: "absolute",
+            inset: 0,
+            borderRadius: "50%",
+            boxShadow: "0 0 0 1.5px rgba(255,156,188,.9)",
+            opacity: 0,
+            animation: `libraryReadyPulse ${READY_PULSE_MS}ms cubic-bezier(.2,.7,.2,1)`,
+          },
+          "@keyframes libraryReadyPulse": {
+            from: { transform: "scale(1)", opacity: 0.9 },
+            to: { transform: "scale(2.4)", opacity: 0 },
+          },
+        }),
+      }}
+    />
+  );
+}
+
 export function LibraryViewerNavigation() {
   const coordinator = useLibraryUi();
+  const ready = useLibraryWelcomeReady();
+  const reducedMotion = usePrefersReducedMotion();
   if (!coordinator) return null;
   return (
     <Button
       size="small"
-      aria-label="Library"
-      title="Library · Ctrl+L"
-      startIcon={<VideoLibraryOutlined />}
+      aria-label={ready ? "Library, ready" : "Library"}
+      title={ready ? "Library · Ctrl+L · Your Library is ready" : "Library · Ctrl+L"}
+      startIcon={
+        <Box component="span" sx={{ position: "relative", display: "inline-flex" }}>
+          <VideoLibraryOutlined />
+          {ready && <LibraryReadyDot pulse={!reducedMotion} />}
+        </Box>
+      }
       onClick={() => void coordinator.enterLibrary()}
       onMouseDown={preventPointerFocus}
       sx={dockTextButton}

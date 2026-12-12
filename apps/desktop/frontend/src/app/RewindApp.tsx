@@ -12,7 +12,8 @@ import { ScreenshotProvider, useScreenshot } from "./hooks/screenshot";
 import { releaseActiveActivationFocus } from "./utils/focus";
 import type { StartupProgress } from "./services/startup/startup-steps";
 import { LibraryDemandBridge } from "./services/library/LibraryDemandBridge";
-import { LibraryHostProvider, LibraryScreenSwitch, useLibraryUi } from "./components/replay-library-host";
+import { LibraryHostProvider, LibraryScreenSwitch, useLibraryUi, usePrefersReducedMotion } from "./components/replay-library-host";
+import { readSetupLogo } from "./screens/setup/setup-logo-handoff";
 import { LibraryUiCoordinator } from "./services/library/library-ui-coordinator";
 import { LibraryPassiveResourceClient } from "./services/library/library-passive-resource-client";
 import { readLibraryPreferences, saveLibraryPreferences } from "./services/library/library-preferences";
@@ -28,12 +29,15 @@ function NormalView() {
 function ViewerLibraryShell() {
   const location = useLocation(),
     library = useLibraryUi(),
+    reducedMotion = usePrefersReducedMotion(),
     active = location.pathname === "/app/library";
+  // Opened by Let's go: the main screen fades in while the setup logo lands on it.
+  const [arriving] = useState(() => readSetupLogo() !== undefined);
   useEffect(() => {
     if (active && library?.view.snapshot().route !== "library") void library?.enterLibrary();
   }, [active, library]);
   return (
-    <LibraryScreenSwitch libraryActive={active}>
+    <LibraryScreenSwitch libraryActive={active} arriving={arriving && !reducedMotion}>
       <Analyzer />
     </LibraryScreenSwitch>
   );

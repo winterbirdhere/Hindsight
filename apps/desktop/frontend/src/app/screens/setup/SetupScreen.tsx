@@ -22,7 +22,8 @@ const CONTENT_STAGGER_MS = 70;
 const FORM_WIDTH = 480;
 /** Let's go: the ring bursts and the form drops away for this long, then the Library takes over the logo. */
 export const SETUP_EXIT_MS = 280;
-export const LIBRARY_ROUTE = "/app/library";
+/** Let's go opens the main screen; the Library waits there until the player opens it. */
+export const VIEWER_ROUTE = "/app/analyzer";
 
 const prefersReducedMotion = (): boolean =>
   typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)")?.matches === true;
@@ -179,11 +180,11 @@ export function SetupScreen() {
     leavingNow.current = true;
     analyzer.osuFolderService.setOsuFolder(trimmedPath);
     if (reducedMotion) {
-      navigate(LIBRARY_ROUTE);
+      navigate(VIEWER_ROUTE);
       return;
     }
     setLeaving(true);
-    exitTimer.current = setTimeout(() => navigate(LIBRARY_ROUTE), SETUP_EXIT_MS);
+    exitTimer.current = setTimeout(() => navigate(VIEWER_ROUTE), SETUP_EXIT_MS);
   }, [analyzer.osuFolderService, navigate, trimmedPath, ready, reducedMotion]);
 
   const contentStart = handoff ? GLIDE_MS : CONTENT_DELAY_MS;

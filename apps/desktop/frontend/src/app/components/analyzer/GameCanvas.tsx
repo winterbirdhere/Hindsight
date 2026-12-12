@@ -1,14 +1,28 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useAnalysisApp } from "../../providers/TheaterProvider";
 import { Box } from "@mui/material";
 import { REWIND_COLORS } from "../../styles/tokens";
 import { useReplayLoadState } from "../../hooks/replay-load-state";
 import { StageEmpty, StageError, StageLoading } from "./StageStates";
+import { CarriedLogoExit } from "../logo/CarriedLogoExit";
+import { readSetupLogo } from "../../screens/setup/setup-logo-handoff";
+import { GLIDE_MS } from "../../screens/setup/SetupWelcomeLogo";
+import { usePrefersReducedMotion } from "../replay-library-host";
 
 export const GameCanvas = () => {
   const canvasContainer = useRef<HTMLDivElement | null>(null);
   const analysisApp = useAnalysisApp();
   const loadState = useReplayLoadState();
+  const reducedMotion = usePrefersReducedMotion();
+  // The setup logo after Let's go, read as the main screen opens. It lands on the empty stage, or fades where it was
+  // when the stage isn't empty. Held only for the glide, so an empty stage shown later starts plainly.
+  const [arrival, setArrival] = useState(() => (reducedMotion ? undefined : readSetupLogo()));
+  const [stageBusyOnArrival] = useState(() => loadState.phase !== "idle");
+  useEffect(() => {
+    if (!arrival) return undefined;
+    const timer = window.setTimeout(() => setArrival(undefined), GLIDE_MS);
+    return () => window.clearTimeout(timer);
+  }, [arrival]);
 
   useEffect(() => {
     const container = canvasContainer.current;
@@ -66,11 +80,12 @@ export const GameCanvas = () => {
             backgroundColor: REWIND_COLORS.stage,
           }}
         >
-          {loadState.phase === "idle" && <StageEmpty />}
+          {loadState.phase === "idle" && <StageEmpty carried={stageBusyOnArrival ? undefined : arrival} />}
           {loadState.phase === "loading" && <StageLoading state={loadState} />}
           {loadState.phase === "failed" && <StageError state={loadState} />}
         </Box>
       )}
+      {arrival && stageBusyOnArrival && <CarriedLogoExit logo={arrival} />}
     </Box>
   );
 };

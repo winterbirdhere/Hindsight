@@ -58,6 +58,14 @@ export interface LibraryUiOptions {
   persistPreferences?: (preferences: LibraryPreferences) => void;
   width?: number;
 }
+/** What the welcome would show now, read for the main screen's ready signal. */
+export interface LibraryWelcomeReadiness {
+  savedNames: string[];
+  status: LibraryStatus | null;
+  /** How many player names the welcome would suggest (at most one is read). */
+  topNames: number;
+  maps: LibraryMostReplayedMap[];
+}
 export interface LibraryUiSnapshot {
   deletion?: LibraryDeletionOperation;
   deletionPending: LibraryDeletionPendingView;
@@ -164,6 +172,8 @@ export class LibraryUiCoordinator {
   private resourceController?: AbortController;
   private resourceRun?: { key: string; controller: AbortController; refresh: boolean };
   private visibleIds: string[] = [];
+  /** Art the main screen's ready check wants while the Library isn't showing. */
+  private welcomeArtIds: string[] = [];
   private resourceKey = "";
   private resourceRevision?: string;
   private resourceReadyOwner?: string;
@@ -220,10 +230,12 @@ export class LibraryUiCoordinator {
           if (!event.ready || event.resourceRevision === undefined || event.resourceRevision !== this.resourceRevision) this.clearOpenError();
           this.revisionRetryUsed = false;
           this.dirty = true;
+          let rereadResources = false;
           if (resourceChanged) {
             this.artworkDirty = true;
             const changes = event.resourceRevision === undefined ? undefined : readLibraryResourceChanges(event.resourceChanges, event.resourceRevision);
-            if (continuous && changes && changes.from === this.resourceRevision && changes.scope === "replays") {
+            const unbroken = continuous && changes !== undefined && changes.from === this.resourceRevision;
+            if (unbroken && changes.scope === "replays") {
               // Fence affected admitted reads now, including while hidden. Applying
               // each interval immediately accumulates stale IDs without a deferred
               // scope queue; unaffected entries and admitted peers remain current.
@@ -231,7 +243,11 @@ export class LibraryUiCoordinator {
             } else {
               // Missing/gapped/global evidence cannot certify any retained alias.
               // Clear now so a later scoped interval cannot undo this boundary.
-              this.resourceReadyOwner = undefined;
+              // A global change that continues this library's unbroken sequence (osu! stable's
+              // map list landing mid-import) still admits fresh reads, as any continuous change
+              // does: read the wanted pictures again now instead of after the index settles.
+              if (!unbroken) this.resourceReadyOwner = undefined;
+              rereadResources = unbroken;
               this.invalidateResources(true);
               this.resourceKey = "";
             }
@@ -240,6 +256,7 @@ export class LibraryUiCoordinator {
           this.ready = event.ready;
           this.resourceRevision = event.resourceRevision;
           this.patch({ updating: !event.ready });
+          if (rereadResources) void this.refreshResources();
           if (event.ready) this.scheduleRefresh();
           else {
             this.statusDirty = true;
@@ -755,7 +772,9 @@ export class LibraryUiCoordinator {
     if (!this.options.readResources || this.closed) return;
     const state = this.view.snapshot(),
       selectedId = state.route === "library" ? state.selectedId ?? undefined : undefined,
-      ids = [...new Set([...(selectedId ? [selectedId] : []), ...this.visibleIds])].slice(0, 32),
+      ids = state.route === "library"
+        ? [...new Set([...(selectedId ? [selectedId] : []), ...this.visibleIds])].slice(0, 32)
+        : this.welcomeArtIds,
       key = JSON.stringify([ids, selectedId]);
     if (!force && key === this.resourceKey) return;
     if (key !== this.resourceKey) this.publishResources(selectLibraryPassiveResourceSnapshot(this.snapshot().resources, ids));
@@ -1069,6 +1088,31 @@ export class LibraryUiCoordinator {
   }
   welcomeArt(ids: string[]): void {
     this.visibleReplays(ids);
+  }
+  /**
+   * For the main screen's ready signal: saved names, status, and what the welcome would show. Reads only, on any
+   * screen. Undefined when the saved names or the status can't be read, so nobody guesses whether the welcome is due.
+   */
+  async welcomeReadiness(): Promise<LibraryWelcomeReadiness | undefined> {
+    const [names, status, top, maps] = await Promise.allSettled([
+      this.transport.request({ method: "query-player-names" }),
+      this.transport.request({ method: "status" }),
+      this.welcomeTopNames(1),
+      this.welcomeMostReplayedMaps(8),
+    ]);
+    if (names.status === "rejected" || status.status === "rejected") return undefined;
+    const saved = (names.value as { names?: unknown } | null)?.names;
+    return {
+      savedNames: Array.isArray(saved) ? saved.filter((name): name is string => typeof name === "string") : [],
+      status: (status.value as LibraryStatus | null) ?? null,
+      topNames: top.status === "fulfilled" ? top.value?.items.length ?? 0 : 0,
+      maps: maps.status === "fulfilled" ? maps.value : [],
+    };
+  }
+  /** Art for the main screen's ready check: up to 8 replays, read while the Library isn't showing. [] lets it go. */
+  preloadWelcomeArt(ids: string[]): void {
+    this.welcomeArtIds = [...new Set(ids)].slice(0, 8);
+    if (this.view.snapshot().route !== "library") void this.refreshResources();
   }
   /**
    * Save: store the names (a failure rejects and leaves the welcome open), turn on Me as first-time setup does,

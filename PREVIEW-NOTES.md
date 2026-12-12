@@ -1,12 +1,15 @@
-# Hindsight 0.9.1
+# Hindsight 0.9.2
 
-This archive contains the source for Hindsight 0.9.1. The desktop build targets Windows x64.
+This archive contains the source for Hindsight 0.9.2. The desktop build targets Windows x64.
 
-## What's new since 0.9.0
+## What's new since 0.9.1
 
-- Choose **Let's go** to move from setup into the replay library. The Hindsight logo, glow and triangles carry through the transition.
-- The Library welcome shows up to four cards with artwork from your most-replayed local maps. Pick your player names and the cards turn over to show your best plays. The cards replace the full-screen map backgrounds.
-- Cards keep their artwork while the first scan refreshes the library. Setup now reads just the replay headers it needs to identify player names.
+- **Let's go** now opens the main screen while Hindsight scans your replays in the background. Open **Library** or press **Ctrl+L** when you're ready.
+- The Library welcome has a **Back to the main screen** button. If you return during the same session, your last player names and cards stay visible while the scan catches up.
+- Your most-replayed maps refresh as Hindsight finds more plays. We fixed missing artwork during the first scan and flickering when you scroll back through the grid.
+- The Library processes osu!stable's beatmap list faster and explains when an update is holding back results. Replays waiting for a beatmap during the first scan no longer count as failed analyses.
+
+Hindsight refreshes the Library index once after this update. Large libraries may take time to show results.
 
 ## Changes since 0.1.1
 

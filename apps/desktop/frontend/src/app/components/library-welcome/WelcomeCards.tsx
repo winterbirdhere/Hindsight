@@ -1,22 +1,26 @@
-import { useEffect, useId, useMemo, useRef, type CSSProperties } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  retainLibraryPassiveResourceSnapshot, selectLibraryPassiveResourceSnapshot, type LibraryPassiveDisplayResource,
+} from "../../services/library/library-passive-resource-client";
 import { REWIND_FONTS } from "../../styles/tokens";
-import { useUsablePlays, type WelcomeArtLookup, type WelcomeArtPlay } from "./WelcomeArt";
-import { CARD_AREA, CARD_SLOTS, cardAreaScale, cardCaption, placeCards, rankCards, type CardKind, type WelcomeCard } from "./welcome-cards";
+import { useCardArt, type WelcomeArtLookup, type WelcomeArtPlay } from "./WelcomeArt";
+import {
+  CARD_AREA, CARD_SLOTS, SWAP_GAP_MS, cardAreaScale, cardCaption, stepDeck, toCards, type CardKind, type Deck, type DeckSide, type WelcomeCard,
+} from "./welcome-cards";
 
 export interface WelcomeCardsProps {
   plays: WelcomeArtPlay[];
   art: WelcomeArtLookup;
   /** What `plays` are: the most-replayed maps, or the picked names' best plays. */
   kind: CardKind;
+  /** Which list `plays` are (the kind with the picked names): when it changes, every card turns over. Defaults to the kind. */
+  list?: string;
   stage: { width: number; height: number };
   reducedMotion: boolean;
   /** Hidden window or viewer on top: the cards hold still. */
   paused: boolean;
 }
 
-type Side = "front" | "back";
-type Face = { kind: CardKind; cards: (WelcomeCard | undefined)[] };
-type Faces = { up: Side; front: Face; back: Face };
 
 const RING_R = 12;
 const RING_C = 2 * Math.PI * RING_R;
@@ -51,7 +55,7 @@ function CardRing({ rank, share }: { rank: number; share?: number }) {
   );
 }
 
-function CardFace({ side, card, kind }: { side: Side; card?: WelcomeCard; kind: CardKind }) {
+function CardFace({ side, card, kind }: { side: DeckSide; card?: WelcomeCard; kind: CardKind }) {
   if (!card) return <div className={`wl-face wl-face-${side} wl-empty`} />;
   const caption = cardCaption(card, kind);
   return (
@@ -75,45 +79,74 @@ const artLoading = (record: WelcomeArtLookup[string]) => !record || record.artwo
 
 /**
  * The welcome's right side: up to four of the player's maps as tilted ticket-stub cards in a fixed composition.
- * Cards keep their slots while the list fills. When the list changes kind (a name picked or unpicked), every card
- * turns over to the new list once it has art; while its art is still loading the current face stays, and a new list
- * with nothing to show leaves no cards. Reduced motion: no drift, tilt, entrance or turn animation.
+ * Cards keep their slots as the list refreshes (`stepDeck`): a shown card stays, with its picture, until a song worth
+ * strictly more has loaded art and takes the weakest card's slot, one swap per `SWAP_GAP_MS`, that card alone turning
+ * over. Each shown picture's link is retained while any face shows it, so it never goes blank. When the list changes
+ * (a name picked or unpicked), every card turns over to the new list once it has art; while its art is still
+ * loading the current face stays, and a new list with nothing to show leaves no cards. Reduced motion: no drift, tilt,
+ * entrance or turn animation.
  */
-export function WelcomeCards({ plays, art, kind, stage, reducedMotion, paused }: WelcomeCardsProps) {
-  const shown = useUsablePlays(plays, art);
-  const ranked = useMemo(() => rankCards(shown, kind), [shown, kind]);
-  const facesRef = useRef<Faces | null>(null);
-  const faces = useMemo(() => {
-    const previous = facesRef.current;
-    let next: Faces;
-    if (!previous) {
-      next = { up: "front", front: { kind, cards: placeCards([], ranked) }, back: { kind, cards: [] } };
-    } else if (previous[previous.up].kind === kind) {
-      next = { ...previous, [previous.up]: { kind, cards: placeCards(previous[previous.up].cards, ranked) } };
-    } else if (!ranked.length && plays.some(play => artLoading(art[play.replayId]))) {
-      // The new list's art is still loading: keep showing the current face rather than turning to an empty one.
-      next = previous;
-    } else {
-      const hidden: Side = previous.up === "front" ? "back" : "front";
-      next = { ...previous, up: hidden, [hidden]: { kind, cards: placeCards([], ranked) } };
-    }
-    facesRef.current = next;
+export function WelcomeCards({ plays, art, kind, list, stage, reducedMotion, paused }: WelcomeCardsProps) {
+  const { usable, loaded, failed } = useCardArt(plays, art);
+  const candidates = useMemo(() => toCards(usable, kind), [usable, kind]);
+  const deckRef = useRef<Deck | undefined>(undefined);
+  const lastSwap = useRef(-Infinity);
+  // When a waiting swap's timer fires: the step after it may swap.
+  const [clock, setClock] = useState(0);
+  const step = useMemo(() => {
+    // A steady clock: setting the system clock back must not stall the swaps.
+    const now = Math.max(performance.now(), clock);
+    const next = stepDeck(deckRef.current, {
+      kind, list, candidates, plays, loading: plays.some(play => artLoading(art[play.replayId])),
+      failed: url => failed.has(url), loaded: url => loaded.has(url), swap: now - lastSwap.current >= SWAP_GAP_MS,
+    });
+    // A swap, or the cards appearing or turning to a new list: the next swap waits a whole gap, never landing mid-turn.
+    if (next.swapped || next.deck.list !== deckRef.current?.list) lastSwap.current = now;
+    deckRef.current = next.deck;
     return next;
-  }, [ranked, kind, plays, art]);
+  }, [kind, list, candidates, plays, art, failed, loaded, clock]);
+  const deck = step.deck;
 
-  const deck = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!step.waiting) return undefined;
+    const timer = window.setTimeout(() => setClock(performance.now()), Math.max(0, lastSwap.current + SWAP_GAP_MS - performance.now()));
+    return () => window.clearTimeout(timer);
+  }, [step]);
+
+  // Every picture on either face keeps its link alive until no face shows it: only that picture, not the rest of the
+  // Library snapshot it came from.
+  const pins = useRef(new Map<string, () => void>());
+  useLayoutEffect(() => {
+    const showing = new Map<string, WelcomeCard>();
+    for (const slot of deck.slots)
+      for (const face of [slot.front, slot.back]) if (face.card?.source) showing.set(face.card.url, face.card);
+    for (const [url, card] of showing) {
+      if (pins.current.has(url)) continue;
+      const own = selectLibraryPassiveResourceSnapshot(card.source as Readonly<Record<string, LibraryPassiveDisplayResource | undefined>>,
+        [card.play.replayId]);
+      pins.current.set(url, retainLibraryPassiveResourceSnapshot(own));
+    }
+    for (const [url, release] of pins.current)
+      if (!showing.has(url)) { release(); pins.current.delete(url); }
+  }, [deck]);
+  useLayoutEffect(() => () => {
+    for (const release of pins.current.values()) release();
+    pins.current.clear();
+  }, []);
+
+  const deckElement = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (reducedMotion || paused) return undefined;
     const follow = (event: MouseEvent) => {
-      deck.current?.style.setProperty("--tilt-x", round3(event.clientX / window.innerWidth - 0.5));
-      deck.current?.style.setProperty("--tilt-y", round3(event.clientY / window.innerHeight - 0.5));
+      deckElement.current?.style.setProperty("--tilt-x", round3(event.clientX / window.innerWidth - 0.5));
+      deckElement.current?.style.setProperty("--tilt-y", round3(event.clientY / window.innerHeight - 0.5));
     };
     window.addEventListener("pointermove", follow);
     return () => window.removeEventListener("pointermove", follow);
   }, [reducedMotion, paused]);
 
   const scale = cardAreaScale(stage);
-  if (scale === undefined || !faces[faces.up].cards.some(Boolean)) return null;
+  if (scale === undefined || !deck.slots.some(slot => slot[slot.up].card)) return null;
   const left = CARD_AREA.left + Math.max(0, (stage.width - CARD_AREA.left - CARD_AREA.width * scale) / 2);
   const top = Math.max(0, (stage.height - CARD_AREA.height * scale) / 2);
   const className = ["wl-cards", reducedMotion && "wl-still", paused && "wl-paused"].filter(Boolean).join(" ");
@@ -121,9 +154,9 @@ export function WelcomeCards({ plays, art, kind, stage, reducedMotion, paused }:
   return (
     <div className={className} aria-hidden="true"
       style={{ left, top, width: CARD_AREA.width, height: CARD_AREA.height, transform: `scale(${scale})` }}>
-      <div className="wl-deck" ref={deck}>
+      <div className="wl-deck" ref={deckElement}>
         {CARD_SLOTS.map((slot, index) => {
-          const front = faces.front.cards[index], back = faces.back.cards[index];
+          const faces = deck.slots[index], front = faces.front.card, back = faces.back.card;
           if (!front && !back) return null;
           const style = {
             "--x": `${slot.left}px`, "--y": `${slot.top}px`, "--w": `${slot.width}px`, "--rx": `${slot.rx}deg`,

@@ -8,11 +8,6 @@ export const WELCOME_LAYOUT = {
   columnTop: 58,
 } as const;
 export const WELCOME_INTRO = { artAt: 850, logoFlyAt: 1300, columnAt: 1420 } as const;
-/**
- * After Let's go: the carried logo glides for `glideMs`, and the column comes in `columnAt` after the welcome is ready.
- * While it waits, it rests and beats next `holdBeatDelayMs` after the hand-over: 1.5 s after Let's go, less the 280 ms exit.
- */
-export const WELCOME_CARRY = { columnAt: 500, glideMs: 900, holdBeatDelayMs: 1220 } as const;
 /** The exit: the column slides out and the art brightens, then the Library takes over. */
 export const WELCOME_EXIT_MS = 700;
 
@@ -22,17 +17,13 @@ const mono = REWIND_FONTS.mono;
 export const welcomeStageSx: SxProps<Theme> = {
   position: "relative", width: "100%", height: "100%", minHeight: 0, overflow: "clip", background: c.stage,
   color: c.textPrimary, fontFamily: REWIND_FONTS.ui, WebkitFontSmoothing: "antialiased",
-  // The background the setup screen had: its glow (crossfading to the welcome's own, shifted toward the cards) and triangles.
+  // The setup screen's kind of background: a glow (shifted toward the cards) and its triangles.
   "& .wl-bg": { position: "absolute", inset: 0, pointerEvents: "none", opacity: 0, transition: "opacity .7s ease" },
   "&.wl-bg-in .wl-bg": { opacity: 1 },
-  "& .wl-glow, & .wl-glow-setup": { position: "absolute", inset: 0, transition: "opacity .7s ease" },
-  "& .wl-glow": { opacity: 0,
+  "& .wl-glow": { position: "absolute", inset: 0, transition: "opacity .7s ease", opacity: 0,
     background: "radial-gradient(circle at 71% 46%, rgba(255,122,160,.11), transparent 38%), radial-gradient(circle at 60% 125%, rgba(90,120,255,.08), transparent 52%)" },
-  "& .wl-glow-setup": {
-    background: "radial-gradient(circle at 50% 34%, rgba(255,122,160,.13), transparent 34%), radial-gradient(circle at 50% 120%, rgba(90,120,255,.08), transparent 50%)" },
   "&.wl-glow-on .wl-glow": { opacity: 1 },
-  "&.wl-glow-on .wl-glow-setup": { opacity: 0 },
-  "&.wl-reduced .wl-bg, &.wl-reduced .wl-glow, &.wl-reduced .wl-glow-setup, &.wl-reduced .wl-logo, &.wl-reduced .wl-beat":
+  "&.wl-reduced .wl-bg, &.wl-reduced .wl-glow, &.wl-reduced .wl-logo, &.wl-reduced .wl-beat":
     { transition: "none", animation: "none" },
   "& .wl-col": { position: "absolute", top: 0, bottom: 0, left: WELCOME_LAYOUT.columnLeft, width: WELCOME_LAYOUT.columnWidth,
     maxWidth: "calc(100% - 48px)", display: "flex", flexDirection: "column", paddingTop: `${WELCOME_LAYOUT.columnTop}px`,
@@ -82,15 +73,14 @@ export const welcomeStageSx: SxProps<Theme> = {
   "& .wl-logo": { position: "absolute", left: 0, top: 0, width: 150, height: 150, transformOrigin: "center center", pointerEvents: "none",
     transition: "opacity .4s ease", zIndex: 3 },
   "& .wl-logo.wl-fly": { transition: "transform .8s cubic-bezier(.65,0,.2,1), opacity .4s ease" },
-  "& .wl-logo.wl-carry": { transition: `transform ${WELCOME_CARRY.glideMs / 1000}s cubic-bezier(.65,0,.2,1), opacity .4s ease` },
   "& .wl-beat": { width: "100%", height: "100%" },
-  // The carried logo keeps the setup screen's beat while it waits for the welcome, resting until the next beat is due.
-  "& .wl-hold .wl-beat": { animation: `wl-beat 1.5s ease-out ${WELCOME_CARRY.holdBeatDelayMs}ms infinite` },
-  "@keyframes wl-beat": { "0%": { transform: "scale(1.035)" }, "30%, 100%": { transform: "scale(1)" } },
   "&.wl-leave .wl-logo": { opacity: 0 },
-  "& .wl-back": { position: "absolute", top: 16, right: 18, zIndex: 4, height: 32, padding: "0 12px", border: 0, borderRadius: "6px",
-    background: "rgba(26,27,32,.72)", boxShadow: c.controlEdge, color: c.textSecondary, fontSize: 13, cursor: "pointer",
-    "&:hover": { background: c.controlHover, color: c.white } },
+  // The way back: a quiet text button closing the brand row, its words ending on the column's right edge.
+  "& .wl-back": { marginLeft: "auto", marginRight: "-8px", display: "inline-flex", alignItems: "center", gap: "6px", height: 28,
+    padding: "0 8px 0 7px", border: 0, borderRadius: "5px", background: "transparent", color: c.textTertiary, fontSize: 13, fontWeight: 400,
+    whiteSpace: "nowrap", cursor: "pointer", transition: "color .15s, background-color .15s",
+    "& svg": { width: 12, height: 12, flex: "none" },
+    "&:hover": { color: c.textPrimary, background: "rgba(255,255,255,.07)" } },
   "& .wl-ready": { listStyle: "none", margin: 0, padding: 0 },
   "& .wl-step": { display: "grid", gridTemplateColumns: "1fr auto", gap: "12px", alignItems: "baseline", minHeight: 46,
     padding: "12px 6px 12px 12px", borderBottom: `1px solid ${c.hairlineSoft}`, fontSize: 15, color: c.textSecondary,

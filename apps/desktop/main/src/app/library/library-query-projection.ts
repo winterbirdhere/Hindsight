@@ -118,6 +118,8 @@ function currentDisplayMapMetadataSql(mapMd5: string): string {
     WHERE m.md5=${mapMd5}
     ORDER BY CASE WHEN s.kind='stable' THEN 0 ELSE 1 END,m.source_id,m.source_key LIMIT 1)`;
 }
+// The map a replay is indexed under (query_projection.map_identity), read from that replay's own metadata.
+const replayMapIdentitySql=(alias:string):string=>`coalesce(json_extract(${alias}.metadata,'$.nativeScore.beatmap.md5'),json_extract(${alias}.metadata,'$.header.beatmapMD5'),json_extract(${alias}.metadata,'$.savedScore.header.beatmapMD5'))`;
 // Only current scalar target/results participate. No replay frames, strip payload, cause data,
 // admission API, filesystem or worker is available to this read-only adapter.
 export const libraryQueryLegacyCte = `WITH current_metrics AS (
@@ -131,13 +133,13 @@ export const libraryQueryLegacyCte = `WITH current_metrics AS (
 ), indexed AS (
   SELECT r.*,cm.h,cm.m,cm.p,cm.a,cm.n,cm.t,cm.f,cm.numerical_version,cm.numerical_key,cm.timeline_version,cm.timeline_key,
     coalesce(json_extract(r.metadata,'$.header'),json_extract(r.metadata,'$.savedScore.header'),'{}') AS header,
-    ${currentDisplayMapMetadataSql("coalesce(json_extract(r.metadata,'$.nativeScore.beatmap.md5'),json_extract(r.metadata,'$.header.beatmapMD5'),json_extract(r.metadata,'$.savedScore.header.beatmapMD5'))")} AS map_metadata,
+    ${currentDisplayMapMetadataSql(replayMapIdentitySql("r"))} AS map_metadata,
     coalesce((SELECT state FROM review_edits e WHERE e.replay_id=r.id ORDER BY sequence DESC LIMIT 1),'not-reviewed') AS review,
     (SELECT json_group_array(kind) FROM (SELECT DISTINCT s.kind FROM locations l JOIN sources s ON s.id=l.source_id
       WHERE l.replay_id=r.id AND s.enabled=1 AND s.configured=1 ORDER BY s.kind)) AS source_kinds,
     (SELECT json_group_array(collection_id) FROM (SELECT DISTINCT collection_id FROM memberships x JOIN collections k ON k.id=x.collection_id WHERE x.replay_id=r.id ORDER BY collection_id LIMIT 16)) AS collection_ids,
     (SELECT count(DISTINCT collection_id) FROM memberships x JOIN collections k ON k.id=x.collection_id WHERE x.replay_id=r.id) AS collection_count,
-    coalesce(json_extract(r.metadata,'$.nativeScore.beatmap.md5'),json_extract(r.metadata,'$.header.beatmapMD5'),json_extract(r.metadata,'$.savedScore.header.beatmapMD5')) AS map_identity,
+    ${replayMapIdentitySql("r")} AS map_identity,
     EXISTS(SELECT 1 FROM locations l JOIN sources s ON s.id=l.source_id WHERE l.replay_id=r.id AND s.enabled=1 AND s.configured=1 AND l.available=1) AS available
   FROM replays r LEFT JOIN current_metrics cm ON cm.replay_id=r.id WHERE r.merged_into IS NULL
     AND EXISTS(SELECT 1 FROM locations l JOIN sources s ON s.id=l.source_id WHERE l.replay_id=r.id AND s.enabled=1 AND s.configured=1)
@@ -650,10 +652,28 @@ export class LibraryQueryProjection {
     const rows=this.db.prepare(sql).all(scope.scopeId,after,limit+1),more=rows.length>limit;if(more)rows.pop();
     return{ids:rows.map(row=>String(["map-source","map-source-visibility"].includes(scope.kind)?row.md5:row.id)),...(more?{next:String(rows[rows.length-1].id)}:{})};
   }
-  private expand(limit:number):void {
-    const invalidation=this.invalidation;if(!invalidation)return;
-    invalidation.expandInTransaction(Math.min(limit,256),(scope,after,bound)=>this.scopePage(scope,after,bound),(ids,scope)=>{
-      if(["map-source","map-source-visibility","map-publication"].includes(scope.kind))for(const id of ids)invalidation.enqueue(scope.kind==="map-source-visibility"?"map-visibility":"map-md5",id);
+  /** Returns the part of the replay budget already used to bring map identities up to date. */
+  private expand(limit:number):number {
+    const invalidation=this.invalidation;if(!invalidation)return 0;
+    // Size the page for the pass the queue will claim or resume. Only a first
+    // publication has a single generation to read and no old metrics to compare.
+    const head=this.db.prepare(`SELECT kind,scope_id, CASE WHEN kind='map-publication' THEN
+      json_type(CASE WHEN pass_version=0 THEN desired_metadata ELSE pass_metadata END,'$.oldGeneration')='null'
+      END AS first_publication FROM query_projection_scopes ORDER BY sequence LIMIT 1`);
+    const first=head.get();if(!first)return 0;
+    const select=(scope:LibraryQueryInvalidationScope,after:string,bound:number)=>this.scopePage(scope,after,bound);
+    const markIds=(ids:readonly string[],scope:LibraryQueryInvalidationScope)=>{
+      // A map scope marks the indexed rows that use its map (scopePage) and binds each to it again. Queue it only when
+      // an indexed row uses the map or a row waiting for a full rebuild (the only writer of map_identity) now names it:
+      // rows written later are bound when written and indexed from the current map list. A first osu! stable map list
+      // otherwise queues an update for each of its thousands of maps that no replay uses. CROSS JOIN keeps
+      // the scan on the waiting rows; the list is built at most once per page, only when a map has no indexed row.
+      if(["map-source","map-source-visibility","map-publication"].includes(scope.kind)){
+        const used=new Set(this.db.prepare(`SELECT value AS md5 FROM json_each(?) WHERE EXISTS(SELECT 1 FROM query_projection WHERE map_identity=value)
+          OR value IN (SELECT ${replayMapIdentitySql("r")} FROM query_projection_dirty d CROSS JOIN replays r ON r.id=d.id WHERE (d.flags & 1)<>0)`)
+          .all(JSON.stringify(ids)).map(row=>String(row.md5)));
+        for(const id of ids)if(used.has(id))invalidation.enqueue(scope.kind==="map-source-visibility"?"map-visibility":"map-md5",id);
+      }
       else {
         const mark=this.db.prepare("INSERT INTO query_projection_dirty(id,flags) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET flags=flags|excluded.flags");
         for(const id of ids){
@@ -663,11 +683,43 @@ export class LibraryQueryProjection {
           mark.run(id,scope.kind==="c-source"?2:["source-locations","source-visibility"].includes(scope.kind)?8:4);
         }
       }
-    });
+    };
+    if(first.kind!=="map-md5"){
+      const bound=first.first_publication&&limit>1?64:Math.min(limit,256);
+      invalidation.expandInTransaction(bound,select,markIds);
+      return 0;
+    }
+    // Map pages select by projected identity. Publish waiting rows first, then
+    // spend any remaining capacity on maps even if new writes arrive every turn.
+    // A one-row writer can still fold a map refresh into its own pending update
+    // when that single replay is already indexed under this map.
+    let used=0;
+    const waiting=this.db.prepare("SELECT id FROM query_projection_dirty LIMIT 2").all();
+    if(waiting.length){
+      const sameMap=limit===1&&waiting.length===1&&this.db.prepare(
+        "SELECT 1 FROM query_projection WHERE id=? AND map_identity=?").get(waiting[0].id,first.scope_id);
+      if(!sameMap){
+        used=this.flushRows(limit);
+        if(used===limit)return used;
+      }
+    }
+    // Bound both callback work and queue advances, including empty maps. Each
+    // expansion still owns its durable cursor and any requested follow-up pass.
+    const mapLimit=Math.min(limit-used,8);
+    let remaining=mapLimit;
+    for(let i=0;i<mapLimit&&remaining>0;i++){
+      if(i>0&&head.get()?.kind!=="map-md5")break;
+      remaining-=invalidation.expandInTransaction(remaining,select,markIds).processed;
+    }
+    return used;
   }
   flushInTransaction(limit=128,upgradeIds?:readonly string[]):{updated:number;pending:number}{
     if(!Number.isInteger(limit)||limit<1||limit>1024)throw new Error("Invalid library projection batch limit");
-    if(!upgradeIds)this.expand(limit);
+    const used=upgradeIds?0:this.expand(limit);
+    const updated=used+(used<limit?this.flushRows(limit-used,upgradeIds):0);
+    return{updated,pending:this.pendingCount()};
+  }
+  private flushRows(limit:number,upgradeIds?:readonly string[]):number {
     this.db.exec("DELETE FROM temp.query_projection_work");
     if(upgradeIds)this.db.prepare("INSERT INTO temp.query_projection_work SELECT value,1 FROM json_each(?)").run(JSON.stringify(upgradeIds));
     else this.db.prepare(`INSERT INTO temp.query_projection_work SELECT id${this.invalidation?",flags":""} FROM query_projection_dirty ORDER BY id LIMIT ?`).run(limit);
@@ -678,7 +730,7 @@ export class LibraryQueryProjection {
       max(CASE WHEN (flags & 1)=0 THEN flags & 4 ELSE 0 END) AS display,
       max(CASE WHEN (flags & 1)=0 THEN flags & 8 ELSE 0 END) AS source`:""} FROM temp.query_projection_work`).get();
     const updated=Number(work?.count??0);
-    if(!updated)return{updated:0,pending:this.pendingCount()};
+    if(!updated)return 0;
     for(const row of this.db.prepare(`SELECT id FROM temp.query_projection_work${this.invalidation?" WHERE (flags & 1)<>0":""}`).all())this.options.onMetricPresentation?.(String(row.id));
     if(!this.invalidation||Number(work?.full))this.rebuildScalars();
     if(this.invalidation)this.patchScalars(Number(work?.incidents)|Number(work?.display)|Number(work?.source));
@@ -686,7 +738,7 @@ export class LibraryQueryProjection {
       this.submission.refresh(String(row.id));
     if(this.identity)this.repairAnalysis(this.db.prepare(`SELECT id FROM temp.query_projection_work${this.invalidation?" WHERE (flags & 3)<>0":""}`).all().map(row=>String(row.id)));
     this.db.exec("DELETE FROM query_projection_dirty WHERE id IN (SELECT id FROM temp.query_projection_work)");
-    return{updated,pending:this.pendingCount()};
+    return updated;
   }
   private rebuildScalars():void {
     const ids=`SELECT id FROM temp.query_projection_work${this.invalidation?" WHERE (flags & 1)<>0":""}`;

@@ -611,10 +611,15 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
     )
     .join(" ");
   const sourceWork = [props.sources.status?.rebuild.state, ...connectedSources.map((source) => source.state)];
+  // Pages are held back while the index updates (for example after osu! stable's map list arrives).
+  // Its pending count is index work, not replays, so it is not shown here.
+  const indexUpdating = props.updating && props.sources.status?.indexMaintenance?.ready === false;
   // Service status already normalizes active work; pending alone can be retained dirty intent after failure.
   const emptyLibraryMessage =
     resultsUnavailable
       ? { title: "Library unavailable", detail: "The current replay count could not be read. Open Sources to review the problem." }
+      : indexUpdating
+      ? { title: "Updating your replay library", detail: "Your replays appear here when this update finishes." }
       : sourceWork.includes("scanning")
       ? {
           title: "Indexing your replay library",
