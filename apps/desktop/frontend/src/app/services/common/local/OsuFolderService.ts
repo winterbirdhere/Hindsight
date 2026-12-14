@@ -16,6 +16,7 @@ const filesToCheck = ["osu!.db", "scores.db", "Skins"];
  * @param osuFolderPath the folder path to check the files in
  */
 export async function osuFolderSanityCheck(osuFolderPath: string) {
+  if (!osuFolderPath.trim()) return false;
   try {
     await Promise.all(filesToCheck.map((f) => access(join(osuFolderPath, f), constants.R_OK)));
   } catch (err) {
@@ -27,6 +28,8 @@ export async function osuFolderSanityCheck(osuFolderPath: string) {
 
 interface OsuSettings {
   osuStablePath: string;
+  /** Set at confirmation. The Library owns the native directory, including later changes. */
+  lazerOnly?: boolean;
 }
 
 export const DEFAULT_OSU_SETTINGS: OsuSettings = Object.freeze({
@@ -36,6 +39,7 @@ export const OsuSettingsSchema: JSONSchemaType<OsuSettings> = {
   type: "object",
   properties: {
     osuStablePath: { type: "string", default: DEFAULT_OSU_SETTINGS.osuStablePath },
+    lazerOnly: { type: "boolean", nullable: true },
   },
   required: [],
 };
@@ -62,7 +66,7 @@ export class OsuFolderService extends PersistentService<OsuSettings> {
   onFolderChange(osuSettings: OsuSettings) {
     const { osuStablePath } = osuSettings;
     const generation = ++this.folderGeneration;
-    ipcRenderer.send("osuFolderChanged", osuStablePath);
+    ipcRenderer.send("osuFolderChanged", osuStablePath, !osuStablePath && osuSettings.lazerOnly === true);
     this.replaysFolder$.next(osuStablePath ? join(osuStablePath, "Replays") : "");
     this.songsFolder$.next("");
     this.folderResolution = (async () => {
@@ -95,6 +99,20 @@ export class OsuFolderService extends PersistentService<OsuSettings> {
 
   setOsuFolder(path: string) {
     const nextSettings = { ...this.settings, osuStablePath: path };
+    delete nextSettings.lazerOnly;
+    this.saveInstallation(nextSettings);
+  }
+
+  get lazerOnly(): boolean {
+    return !this.getOsuFolder() && this.settings.lazerOnly === true;
+  }
+
+  setLazerOnly() {
+    this.saveInstallation({ ...this.settings, osuStablePath: "", lazerOnly: true });
+  }
+
+  private saveInstallation(nextSettings: OsuSettings) {
+    const path = nextSettings.osuStablePath;
     // The directory picker may restart immediately. Persist before notifying
     // consumers so a failed save cannot switch their paths or lose the choice.
     window.localStorage.setItem(this.key, JSON.stringify(nextSettings));

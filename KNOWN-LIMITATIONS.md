@@ -2,15 +2,17 @@
 
 ## Platform and setup
 
-The desktop build targets Windows x64. Validation on a clean Windows installation is outstanding. Linux and macOS packages are unverified. Initial setup requires an osu!stable installation. The library has separate settings for native lazer sources. Only osu!standard is supported. Missing or inaccessible replay, beatmap or media files can prevent a play from opening.
+The desktop build targets Windows x64. Validation on a clean Windows installation is outstanding. Linux and macOS packages are unverified. Setup accepts osu!stable or osu!lazer. With lazer alone, direct playback requires an enabled lazer source with matching beatmap and media files. Only osu!standard is supported. Missing or inaccessible replay, beatmap or media files can prevent a play from opening.
 
 ## Result and FC
 
-**Result** uses saved pass/fail evidence and can also recognize a full combo when complete replay analysis verifies the pass, misses and combo breaks. Those plays appear under both **FC** and **Passed**. Replay details identify a full combo confirmed by analysis.
-
-For example, a play can have zero misses and still lose combo on a slider. A score with insufficient evidence stays **Unknown**, even if its grade, combo or PP looks like a pass. Some recordings lack the evidence needed to settle the result. Opening a filter only reads the available results.
+**Result** uses saved results and replay evidence. A completed play can count as **Passed** without being a full combo. A stable life bar ending at zero without No Fail can indicate a failed attempt. Review **How results are decided** for details. A full combo confirmed by analysis appears under **FC** and **Passed**. Hindsight keeps uncertain results under **Unknown**.
 
 Analysis reconstructs gameplay under the selected profile; it is not automatically a historical-client verification. Differences from saved score, grade, miss or combo statistics should be reported with their context.
+
+## Library updates
+
+Quick refresh finds new plays after a full scan. Use **Sources → Scan now** for changed or missing files. The Library groups disk writes to reduce waiting. A sudden power loss or operating system crash can lose recent Library changes. See [Data and backup](DATA-AND-BACKUP.md).
 
 ## Performance
 

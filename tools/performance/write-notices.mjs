@@ -70,7 +70,7 @@ inventory.push({ id: 'Hindsight.Realm.NoConversion', version: '1', modified: tru
 inventory.sort((a, b) => a.id.localeCompare(b.id));
 const curated = path.join(workspace, 'engine', 'RewindPerformance', 'licenses');
 await cp(curated, licensesDirectory, { recursive: true });
-await writeFile(path.join(output, 'dependency-licenses.json'), JSON.stringify({ engineVersion: '2026.730.0-official-pp-v9', packages: inventory }, null, 2) + '\n');
+await writeFile(path.join(output, 'dependency-licenses.json'), JSON.stringify({ engineVersion: '2026.730.0-official-pp-v10', packages: inventory }, null, 2) + '\n');
 const text = [
   '# Rewind native performance engine dependencies', '',
   'The Rewind host is independently written and licensed under MIT. Official osu! calculator package: 2026.730.0; upstream commit 1032a7c31581513c8be751e46f0940e1c95ed252.',

@@ -24,6 +24,7 @@ import type {
 import type { LibraryAnalysisSettings } from "../../../../../shared/replay-library-metrics";
 import { readLibraryResourceChanges } from "../../../../../shared/library-resource-changes";
 import type { LibraryReplayOpenError, LibraryViewResources, LibraryDeletionOperation, LibraryDeletionPendingView, LibraryDeletionAttention, LibraryDeletionUiAction } from "../../components/replay-library/library-view-types";
+import { SOURCE_LABELS } from "../../components/replay-library/library-view-types";
 import type { LibraryDeletionRequest, LibraryDeletionResult, LibraryDeletionPendingPage } from "../../../../../shared/library-deletion";
 import { LibraryExactMapUnavailableError } from "./library-replay-resources";
 import { LibraryQueryClient, libraryQueryErrorCode } from "./library-query-client";
@@ -74,11 +75,14 @@ export interface LibraryUiSnapshot {
     status: LibraryStatus | null;
     analysis: LibraryAnalysisSettings;
     analysisLoading: boolean;
+    quickRefreshPending?: boolean;
+    quickRefreshMessage?: string;
     error?: string;
   };
   collections: LibraryCollectionPage;
   bands: LibraryQueryBandPage;
   sameMap?: LibraryQueryPage;
+  sameMapError?: string;
   memberships?: {
     replayId: string;
     ids: string[];
@@ -125,6 +129,16 @@ function deletionIdentity(item?: LibraryQueryItem): Pick<LibraryDeletionOperatio
 const resourceOwner = (revision?: string) => revision?.match(/^(\d+):\d+$/)?.[1];
 const navigationReadPending = (reason: unknown) =>
   ["library-query-updating", "library-query-invalidated"].includes(libraryQueryErrorCode(reason) ?? "");
+const scanActive = (state: string) => ["queued", "scanning", "waiting-for-viewer"].includes(state);
+const sourcesBusy = (status: LibraryStatus) => scanActive(status.rebuild.state) ||
+  status.sources.some(source => source.enabled && scanActive(source.state));
+interface QuickRefreshRun {
+  submitting: boolean;
+  accepted: string[];
+  skipped: string[];
+  failure?: string;
+  stopped?: boolean;
+}
 
 /** Root-lifetime UI owner. Indexed reads and explicit mutations have separate paths; notifications
  * only refresh a visible library, with one refresh in flight and one coalesced pending refresh. */
@@ -150,6 +164,7 @@ export class LibraryUiCoordinator {
   private interactiveRead?: object;
   private dirty = false;
   private ready = true;
+  private waitingForReadyRead = false;
   private revisionRetryUsed = false;
   private auxiliarySequence = 0;
   private navigationSequence = 0;
@@ -158,7 +173,8 @@ export class LibraryUiCoordinator {
   private statusSequence = 0;
   private statusDirty = false;
   private statusReading = false;
-  private sourceError?: { owner: "action" | "auxiliary" | "status"; message: string };
+  private quickRun?: QuickRefreshRun;
+  private sourceError?: { owner: "action" | "auxiliary" | "status"; message: string; quick?: true };
   private selectedSequence = 0;
   private membershipSequence = 0;
   private mutations: Promise<void> = Promise.resolve();
@@ -205,7 +221,14 @@ export class LibraryUiCoordinator {
     let selectedId = this.view.snapshot().selectedId;
     this.subscriptions.add(
       this.view.state$.subscribe((state) => {
-        if (state.selectedId !== selectedId) { selectedId = state.selectedId; this.clearOpenError(); }
+        if (state.selectedId !== selectedId) {
+          selectedId = state.selectedId;
+          this.clearOpenError();
+          // The old inspector's rows and cursor belong to that replay, even
+          // while a replacement detail or its other plays are still loading.
+          this.selectedSequence++;
+          if (this.snapshot().sameMap || this.snapshot().sameMapError) this.patch({ sameMap: undefined, sameMapError: undefined });
+        }
         if (state.route !== "library") this.visibleIds = [];
         void this.refreshResources();
       }),
@@ -255,7 +278,12 @@ export class LibraryUiCoordinator {
           if (event.ready) this.resourceReadyOwner = owner;
           this.ready = event.ready;
           this.resourceRevision = event.resourceRevision;
-          this.patch({ updating: !event.ready });
+          // Ready admits a read. Keep the previous page marked stale during
+          // the coalescing delay until the replacement actually arrives.
+          if (!event.ready) {
+            this.waitingForReadyRead = true;
+            if (!this.snapshot().updating) this.patch({ updating: true });
+          }
           if (rereadResources) void this.refreshResources();
           if (event.ready) this.scheduleRefresh();
           else {
@@ -344,6 +372,9 @@ export class LibraryUiCoordinator {
   private matchesPageRevision(value: { revision?: string }): boolean {
     return value.revision === this.view.snapshot().page?.revision;
   }
+  private get resultsPending(): boolean {
+    return this.waitingForReadyRead || this.navigationPending;
+  }
   private refreshRevisionMismatch(): void {
     this.patch({ updating: true });
     if (this.revisionRetryUsed) return;
@@ -355,6 +386,7 @@ export class LibraryUiCoordinator {
     if (this.closed || !this.ready || this.interactiveRead || this.view.snapshot().route !== "library") return;
     const query = this.view.snapshot().query, navigation = this.openSequence;
     this.dirty = false;
+    this.waitingForReadyRead = false;
     this.refreshRunning = true;
     try {
       const resourceRevision = this.resourceRevision;
@@ -396,6 +428,7 @@ export class LibraryUiCoordinator {
     this.options.navigate("/app/library");
     void this.readDeletionPending();
     this.dirty = false;
+    this.waitingForReadyRead = !this.ready;
     const query = this.view.snapshot().query;
     await this.view.returnToLibrary();
     if (!this.ownsVisibleQuery(query, navigation) || this.interactiveRead) return;
@@ -421,9 +454,19 @@ export class LibraryUiCoordinator {
       const pending = this.view.commitQuery(query, action);
       const committed = this.view.snapshot().query;
       await pending;
-      if (this.interactiveRead !== owner || !this.ownsVisibleQuery(committed, navigation) || !this.view.snapshot().page) return;
-      if (this.snapshot().countsRevision !== this.view.snapshot().page?.revision) await this.refreshAuxiliary();
-      else await this.refreshBands();
+      if (this.interactiveRead !== owner || !this.ownsVisibleQuery(committed, navigation)) return;
+      const page = this.view.snapshot().page;
+      if (page && this.snapshot().countsRevision !== page.revision) await this.refreshAuxiliary();
+      else {
+        // The superseded maintenance pass may have consumed the only
+        // completion event for a Quick check that found no new scores.
+        if (this.quickRun && !this.quickRun.submitting) {
+          this.statusDirty = true;
+          void this.refreshStatus();
+        }
+        if (!page) return;
+        await this.refreshBands();
+      }
       if (this.interactiveRead === owner && !this.view.snapshot().selectedId) {
         this.selectedSequence++;
         this.patch({ sameMap: undefined });
@@ -528,14 +571,15 @@ export class LibraryUiCoordinator {
             // A display-only read can recover its own failure, not a failed
             // settings write, source action, or a different auxiliary read.
             if (this.sourceError?.owner === "status") this.sourceError = undefined;
-            this.patch({ sources: { ...this.snapshot().sources, status, error: this.sourceError?.message } });
+            this.patch({ sources: { ...this.snapshot().sources, status, error: this.sourceError?.message,
+              ...this.quickFeedback(status) } });
           }
         } catch (error) {
           if (!this.closed && sequence === this.statusSequence && this.view.snapshot().route === "library") {
             if (!this.sourceError || this.sourceError.owner === "status")
               this.sourceError = { owner: "status", message: message(error) };
             const sources = this.snapshot().sources;
-            this.patch({ sources: { ...sources, error: this.sourceError.message,
+            this.patch({ sources: { ...sources, error: this.sourceError.message, ...this.quickFeedback(null),
               status: sources.status && { ...sources.status, analysis: undefined } } });
           }
         }
@@ -561,6 +605,7 @@ export class LibraryUiCoordinator {
         this.sourceError = status.status === "rejected" ? { owner: "auxiliary", message: message(status.reason) } : undefined;
       if (status.status === "fulfilled") sources.status = status.value as LibraryStatus;
       else if (sources.status) sources.status = { ...sources.status, analysis: undefined };
+      Object.assign(sources, this.quickFeedback(status.status === "fulfilled" ? sources.status : null));
     }
     if (analysis.status === "fulfilled") {
       sources.analysis = analysis.value as LibraryAnalysisSettings;
@@ -568,20 +613,23 @@ export class LibraryUiCoordinator {
     } else if (this.sourceError?.owner !== "action")
       this.sourceError = { owner: "auxiliary", message: message(analysis.reason) };
     sources.error = this.sourceError?.message;
-    const matchingBands = bands.status === "fulfilled" && bands.value && this.matchesPageRevision(bands.value);
+    // More bands can supersede this read while the other requests settle.
+    // A superseded response is undefined, not an empty replacement.
+    const candidate = bands.status === "fulfilled" ? bands.value ?? this.snapshot().bands : undefined;
+    const matchingBands = candidate && this.matchesPageRevision(candidate) ? candidate : undefined;
     this.patch({
       sources,
       myNames:
         names.status === "fulfilled"
           ? { ...(names.value as LibraryPlayerNames), loading: false }
           : { ...this.snapshot().myNames, loading: false, error: message(names.reason) },
-      bands: matchingBands && bands.value ? bands.value : { items: [] },
-      updating: this.navigationPending || !matchingBands || !this.ready,
+      bands: matchingBands ?? { items: [] },
+      updating: this.resultsPending || !matchingBands,
     });
-    if (bands.status === "fulfilled" && bands.value && !matchingBands)
-      await this.repairBands(query);
-    if (sequence !== this.auxiliarySequence || !this.ownsVisibleQuery(query)) return;
-    if (bands.status === "fulfilled" && bands.value && !matchingBands) this.refreshRevisionMismatch();
+    if (bands.status === "fulfilled" && bands.value && !matchingBands) {
+      const repaired = await this.repairBands(query);
+      if (!repaired && sequence === this.auxiliarySequence && this.ownsVisibleQuery(query)) this.refreshRevisionMismatch();
+    }
     if (bands.status === "rejected") this.report(bands.reason);
   }
   private async refreshNavigation(): Promise<void> {
@@ -635,7 +683,7 @@ export class LibraryUiCoordinator {
     try {
       const bands = await this.query.bands(query, { limit: 100 });
       if (!this.ownsVisibleQuery(query, navigation)) return;
-      if (bands && this.matchesPageRevision(bands)) this.patch({ bands });
+      if (bands && this.matchesPageRevision(bands)) this.patch({ bands, updating: this.resultsPending });
       else if (bands) {
         this.patch({ bands: { items: [] }, updating: true });
         await this.repairBands(query);
@@ -644,16 +692,18 @@ export class LibraryUiCoordinator {
       if (this.ownsVisibleQuery(query, navigation)) this.report(error);
     }
   }
-  private async repairBands(query: LibraryQuery): Promise<void> {
+  private async repairBands(query: LibraryQuery): Promise<boolean> {
     const navigation = this.openSequence;
     try {
       const bands = await this.view.repairPageBands();
       if (bands && this.ownsVisibleQuery(query, navigation) && this.matchesPageRevision(bands)) {
-        this.patch({ bands, updating: !this.ready || this.navigationPending });
+        this.patch({ bands, updating: this.resultsPending });
+        return true;
       }
     } catch (error) {
       if (this.ownsVisibleQuery(query, navigation)) this.report(error);
     }
+    return false;
   }
   async loadMoreBands(next = this.snapshot().bands.next, query = this.view.snapshot().query): Promise<void> {
     const previous = this.snapshot().bands, navigation = this.openSequence;
@@ -759,10 +809,12 @@ export class LibraryUiCoordinator {
     try {
       const sameMap = await this.query.sameMap(id, { sort: "pp", direction: "desc", limit: 16 });
       if (!current()) return;
-      this.patch({ sameMap });
+      if (sameMap) this.patch({ sameMap, sameMapError: undefined });
       await this.refreshResources();
     } catch (error) {
-      if (current()) this.report(error);
+      if (!current()) return;
+      if (libraryQueryErrorCode(error) === "library-query-updating") this.report(error);
+      else this.patch({ sameMapError: message(error) });
     }
   }
   visibleReplays(ids: string[]): void {
@@ -828,7 +880,9 @@ export class LibraryUiCoordinator {
     const selectedId = this.view.snapshot().selectedId,
       previous = this.snapshot().sameMap;
     if (!selectedId || !previous?.next) return;
-    const sequence = this.selectedSequence;
+    const sequence = this.selectedSequence, navigation = this.openSequence;
+    const current = () => !this.closed && navigation === this.openSequence && sequence === this.selectedSequence &&
+      this.view.snapshot().route === "library" && this.view.snapshot().selectedId === selectedId && this.snapshot().sameMap === previous;
     try {
       const page = await this.query.sameMap(selectedId, {
         sort: "pp",
@@ -836,10 +890,12 @@ export class LibraryUiCoordinator {
         limit: 16,
         cursor: previous.next,
       });
-      if (page && sequence === this.selectedSequence && this.view.snapshot().selectedId === selectedId)
-        this.patch({ sameMap: { ...page, items: [...previous.items, ...page.items].slice(-128) } });
+      if (page && current()) {
+        if (page.revision !== previous.revision) return this.refreshSelected(selectedId, false);
+        this.patch({ sameMap: { ...page, items: [...previous.items, ...page.items].slice(-128) }, sameMapError: undefined });
+      }
     } catch (error) {
-      this.report(error);
+      if (current()) this.patch({ sameMapError: message(error) });
     }
   }
   facets(field: LibraryFilterField, search?: string, cursor?: string) {
@@ -1130,7 +1186,78 @@ export class LibraryUiCoordinator {
     // The query switches to Me at once; its page keeps loading behind the welcome's exit.
     await this.commitQuery(libraryMeQuery(this.view.snapshot().query));
   }
+  /** A scan command acknowledges admission only. Observe the normal status stream
+   * for completion and keep the button busy until every accepted source settles. */
+  private quickFeedback(status: LibraryStatus | null): Partial<LibraryUiSnapshot["sources"]> {
+    const run = this.quickRun;
+    if (!run) {
+      const previous = this.snapshot().sources;
+      return previous.quickRefreshMessage && status && sourcesBusy(status) && !(previous.status && sourcesBusy(previous.status))
+        ? { quickRefreshMessage: undefined } : {};
+    }
+    if (run.submitting) return {};
+    const sources = run.accepted.map(id => status?.sources.find(source => source.sourceId === id));
+    // A watcher may already be running another scan. Its progress and outcome
+    // are only a fallback for older sources without a dedicated Quick result.
+    const states = sources.map(source => source?.quickState ??
+      (source && (scanActive(source.state) || source.update?.active) ? "running" : source?.state));
+    if (states.includes("running")) return {};
+    this.quickRun = undefined;
+    // A short manual check may finish before the first progress notification.
+    // Reuse the shared coalescer so the current window and counts catch up.
+    if (run.accepted.length) {
+      this.dirty = true;
+      this.scheduleRefresh();
+    }
+    let quickRefreshMessage = run.failure || states.includes("error") ? "Quick refresh failed. Check Sources."
+      : run.stopped || states.includes("stopped") ? "Quick refresh stopped"
+      : states.length && states.every(state => state === "complete") ? "Quick refresh complete"
+      : "Quick refresh status unavailable";
+    if (run.skipped.length) quickRefreshMessage += ` · Skipped ${run.skipped.join(", ")}`;
+    if (status?.updateMode === "auto" && sources.some((source, index) => states[index] === "complete" && source?.update?.stopped))
+      quickRefreshMessage += " · Automatic checks remain stopped for paused sources";
+    return { quickRefreshPending: false, quickRefreshMessage };
+  }
+  async quickRefresh(): Promise<void> {
+    if (this.closed || this.quickRun || this.view.snapshot().route !== "library") return;
+    const { sources } = this.snapshot(), status = sources.status;
+    const connected = status?.sources.filter(source => source.enabled && source.kind !== "imported" &&
+      !(source.kind === "lazer" && source.state === "error" && source.configuration === "automatic" &&
+        source.hasIndexHistory === false && source.failureReason === "source-missing")) ?? [];
+    const targets = connected.filter(source => source.quickAvailable);
+    if (!status || !targets.length || sourcesBusy(status)) {
+      const quickRefreshMessage = !status ? "Source status unavailable" : sourcesBusy(status)
+        ? "A source scan or rebuild is running" : "Run Scan now in Sources before using Quick refresh";
+      this.patch({ sources: { ...sources, quickRefreshMessage } });
+      return;
+    }
+    const skipped = connected.filter(source => !source.quickAvailable).map(source => SOURCE_LABELS[source.kind]);
+    const run: QuickRefreshRun = { submitting: true, accepted: [], skipped };
+    this.quickRun = run;
+    if (this.sourceError?.quick) this.sourceError = undefined;
+    this.patch({ sources: { ...sources, quickRefreshPending: true, quickRefreshMessage: "Checking for new replays…" } });
+    for (const source of targets) {
+      if (this.closed || run.stopped) break;
+      try {
+        await this.transport.request({ method: "scan", sourceId: source.sourceId, quick: true });
+        run.accepted.push(source.sourceId);
+      } catch (error) {
+        run.failure ??= message(error);
+      }
+    }
+    if (this.closed) return;
+    run.submitting = false;
+    if (run.failure) this.sourceError = { owner: "action", message: run.failure, quick: true };
+    // Only a status sampled after the commands can confirm their outcome.
+    this.statusSequence++;
+    this.statusDirty = true;
+    await this.refreshStatus();
+  }
   async sourceAction(input: LibraryRequest): Promise<LibraryImportSummary | undefined> {
+    if (input.method === "stop" && this.quickRun?.submitting) this.quickRun.stopped = true;
+    const { sources } = this.snapshot();
+    if (!this.quickRun && sources.quickRefreshMessage && !input.method.startsWith("analysis-"))
+      this.patch({ sources: { ...sources, quickRefreshMessage: undefined } });
     try {
       const result = await this.transport.request(input);
       if (input.method === "source-enabled") this.resetNavigation();

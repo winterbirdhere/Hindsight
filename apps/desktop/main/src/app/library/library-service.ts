@@ -1,6 +1,6 @@
 import { mkdir, lstat } from "fs/promises";
 import { join, isAbsolute, resolve } from "path";
-import type { LibrarySourceRegistration, LibraryUpdateMode, LibraryImportSummary } from "../../../../shared/replay-library";
+import type { LibrarySourceRegistration, LibraryUpdateMode, LibraryImportSummary, LibraryStatus } from "../../../../shared/replay-library";
 import { LibraryStore, LibraryLocationCursor, LibraryLocationTicket, LibraryLocationRefresh, LibraryMapTicket, LibraryAnalysisLease } from "./library-store";
 import { LibraryScanCoordinator, SourceScanAdapter, SourceScanOptions } from "./library-scan-coordinator";
 import { ReplayImporter, ImportResult } from "./import-replays";
@@ -85,6 +85,7 @@ export class LibraryService {
   private viewerDemand=false;
   private originSnapshot: LibraryOriginSnapshot;
   private readonly mapErrors = new Map<string, string>();
+  private readonly quickResults = new Map<string, Pick<LibraryStatus["sources"][number], "quickState" | "quickError">>();
   private readonly importAbort = new AbortController();
   private readonly imports = new Set<Promise<unknown>>();
   private readonly importRecovery = { state: "pending" as "pending" | "complete" | "failed" | "stopped", completed: 0, failed: 0, failures: [] as string[], error: undefined as string | undefined };
@@ -208,15 +209,17 @@ export class LibraryService {
         else if (source.kind === "lazer") adapters[source.id] = options => scanLazerSource(native, source.directory,
           withScoreMetadata(options));
         else if (source.kind === "stable") adapters[source.id] = async function* (this: LibraryService, options: SourceScanOptions) {
-          try {
-            await indexStableMaps(this.store, source.id, source.directory, resolve(source.songsRoot as string),
-              { ...options, reuseEquivalentCatalog: options.resourceIntent === "check" });
-            this.origins.refresh();
-            this.mapErrors.delete(source.id);
-          } catch (error) {
-            if (options.signal?.aborted) throw error;
-            // Missing/corrupt map metadata must not hide independently readable saved scores.
-            this.mapErrors.set(source.id, error instanceof Error ? error.message : "Map metadata index failed");
+          if (options.resourceIntent !== "quick") {
+            try {
+              await indexStableMaps(this.store, source.id, source.directory, resolve(source.songsRoot as string),
+                { ...options, reuseEquivalentCatalog: options.resourceIntent === "check" });
+              this.origins.refresh();
+              this.mapErrors.delete(source.id);
+            } catch (error) {
+              if (options.signal?.aborted) throw error;
+              // Missing/corrupt map metadata must not hide independently readable saved scores.
+              this.mapErrors.set(source.id, error instanceof Error ? error.message : "Map metadata index failed");
+            }
           }
           options.onProgress?.({ phase: "checking-replays", completed: 0, unit: "replay-observations" });
           yield* scanStableScores(source.directory, withScoreMetadata(options));
@@ -224,12 +227,12 @@ export class LibraryService {
         else adapters[source.id] = options => scanImportedReplays(this.importLocations(), withScoreMetadata(options));
       }
       const scanStates = new Map<string, string>();
-      this.scans = new LibraryScanCoordinator(this.store, adapters, (status, statusOnly) => {
+      this.scans = new LibraryScanCoordinator(this.store, adapters, (status, statusOnly, intent) => {
         if (statusOnly) { this.publishLibraryChange(true); return; }
         const key = JSON.stringify([status.state, status.error, status.failureReason]);
         if (scanStates.get(status.sourceId) === key) return;
         scanStates.set(status.sourceId, key);
-        if(this.sources.some(s=>s.id===status.sourceId&&s.kind==="lazer")&&["queued","complete","stopped","error"].includes(status.state)){
+        if(intent !== "quick" && this.sources.some(s=>s.id===status.sourceId&&s.kind==="lazer")&&["queued","complete","stopped","error"].includes(status.state)){
           this.cancelNativeMapRequests();if(status.state==="complete")this.scheduleNativeMapRecovery(status.sourceId);
         }
         this.publishLibraryChange();
@@ -247,6 +250,15 @@ export class LibraryService {
       this.updates = new LibraryUpdatePolicy(this.sources.map(source => source.id), this.store.updateMode(), {
         enabled: id => this.store.sourceEnabled(id), held: () => this.rebuilds.busy||this.deletionHeld,
         scan: async (id, resourceIntent) => { await this.scans.scan(id, resourceIntent); return this.scans.status(id).state === "complete"; },
+        quickSettled: (id, success, error) => {
+          const scan = this.scans.status(id);
+          if (success) this.quickResults.set(id, { quickState: "complete" });
+          else if (success === undefined || (error === undefined && scan.state === "stopped"))
+            this.quickResults.set(id, { quickState: "stopped" });
+          else this.quickResults.set(id, { quickState: "error",
+            quickError: (error instanceof Error ? error.message : scan.error ?? "Quick refresh failed").slice(0, 2048) });
+          this.publishLibraryChange(true);
+        },
         stop: id => this.scans.stop(id), saveMode: mode => this.store.setUpdateMode(mode), claimLaunch: id => this.store.claimLaunchScan(id),
         watch: (id, changed, failed) => watchLibrarySource(this.source(id), changed, error => {
           failed(error);
@@ -317,6 +329,10 @@ export class LibraryService {
     this.checkOpen(); const source = this.sources.find(item => item.id === id);
     if (!source) throw new Error("Unknown library source"); return source;
   }
+  private quickAvailable(source: LibraryConfiguredSource, state: string): boolean {
+    return source.kind !== "imported" && this.importRecovery.state === "complete" && ["idle", "complete", "stopped"].includes(state) &&
+      this.updates.canQuickScan(source.id) && this.store.sourceBaselineComplete(source.id);
+  }
   status() {
     this.checkOpen();
     const pending=this.store.queryProjectionPending();
@@ -326,7 +342,8 @@ export class LibraryService {
       sources: this.sources.map(source => {
         const scan = this.scans.status(source.id), update = this.updates.status(source.id);
         const terminal = ["idle", "complete", "error", "stopped"].includes(scan.state);
-        return { ...scan, state: terminal && update.active ? "queued" : terminal && update.stopped ? "stopped" : scan.state, update,
+        return { ...scan, state: terminal && update.active ? "queued" : terminal && this.updates.showStopped(source.id) ? "stopped" : scan.state, update,
+          quickAvailable: this.quickAvailable(source, scan.state), ...this.quickResults.get(source.id),
           kind: source.kind, directory: source.directory, enabled: this.store.sourceEnabled(source.id), mapError: this.mapErrors.get(source.id),
           configuration:source.configuration??"configured",hasIndexHistory:this.store.sourceHasIndexHistory(source.id) };
       }) };
@@ -539,11 +556,18 @@ export class LibraryService {
     this.checkOpen(); return this.store.commitLocationRefresh(ticket, observation, map);
   }
   setUpdateMode(mode: LibraryUpdateMode): void { this.checkOpen(); this.updates.setMode(mode); }
-  scan(id: string): void {
+  scan(id: string, quick = false): void {
     if(this.deletionHeld)throw new Error("Source deletion is active");
     this.checkRecovered();
-    this.source(id); if (!this.store.sourceEnabled(id)) throw new Error("Source is disabled");
-    if (this.rebuilds.busy) throw new Error("Library rebuild is active"); this.origins.refresh(); this.updates.scanNow(id);
+    const source = this.source(id); if (!this.store.sourceEnabled(id)) throw new Error("Source is disabled");
+    if (this.rebuilds.busy) throw new Error("Library rebuild is active");
+    if (quick) {
+      if (source.kind === "imported") throw new Error("Quick refresh does not scan owned imports");
+      if (!this.quickAvailable(source, this.scans.status(id).state))
+        throw new Error("Quick refresh needs a completed source scan. Use Scan now in Sources.");
+    } else this.origins.refresh();
+    this.updates.scanNow(id, quick);
+    if (quick) this.quickResults.set(id, { quickState: "running" });
   }
   stop(id: string): void { if(this.source(id).kind==="lazer")this.cancelNativeMapRequests(); this.updates.stop(id); this.rebuilds.stop(); }
   rebuild(): void {

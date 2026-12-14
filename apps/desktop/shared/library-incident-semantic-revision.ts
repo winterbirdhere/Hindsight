@@ -1,3 +1,3 @@
 /** Generated independent C semantic and query algorithm closures; see tools/library/incident-semantic-identity.json. */
-export const LIBRARY_INCIDENT_SEMANTIC_REVISION = "613a793b7e00d3e22b9208243ff05f203a87697739aaf1c02df43df95e59998c";
-export const LIBRARY_QUERY_ALGORITHM_SOURCE_REVISION = "74a82b5e99dc9c9835fe39d63332accb8066fec21feb14c70322129b1731efd2";
+export const LIBRARY_INCIDENT_SEMANTIC_REVISION = "41ef62db91958f4b6337103abb57076de71940a9809fad6e373553a5f276939f";
+export const LIBRARY_QUERY_ALGORITHM_SOURCE_REVISION = "09e4b2d22b69a5e64674c719c5fd8844c2aef43c9b07d95e03fb905d56e8250f";

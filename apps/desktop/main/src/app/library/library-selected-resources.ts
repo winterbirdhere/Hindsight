@@ -184,7 +184,11 @@ function withNativeMapAssets(map: Resource, native: Pick<LazerSourceScore,"asset
         : readVerifiedLibraryResource(asset.resource.path,expected,cancellation);
     }};
 }
-export async function prepareLibraryMap(replay: PreparedLibraryReplay, candidate?: LibraryOpenMap, signal?: AbortSignal,
+/** Standalone files supply just their decoded map identity. No score or location is synthesized. */
+export type LibraryMapSelection = Pick<PreparedLibraryReplay, "nativeScore" | "nativeMediaLimited"> & {
+  data: Pick<LibraryReplayData, "beatmapMD5">;
+};
+export async function prepareLibraryMap(replay: LibraryMapSelection, candidate?: LibraryOpenMap, signal?: AbortSignal,
   checkpoint: () => Promise<void> = () => setImmediate(), options:{includeAssets?:boolean;native?:MapMediaLookup}={}): Promise<PreparedLibraryMap> {
   await checkpoint(); signal?.throwIfAborted();
   const native = replay.nativeScore, md5=replay.data.beatmapMD5;

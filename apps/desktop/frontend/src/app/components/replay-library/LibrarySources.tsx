@@ -114,6 +114,7 @@ export function libraryIndexStatus(status: LibraryStatus | null): string {
   )
     return "Waiting for viewer";
   if (sources.some(source => source.state === "stopped") || status.rebuild.state === "stopped") return "Scan stopped";
+  if (status.updateMode === "auto" && sources.some(source => source.update.stopped)) return "Automatic checks paused";
   if (status.indexMaintenance && (!status.indexMaintenance.ready || status.indexMaintenance.pending > 0))
     return "Preparing library results";
   if (sources.length && sources.every(source => source.state === "complete")) return "Source check complete";
@@ -291,6 +292,8 @@ export function LibrarySources({
     (s) => s.state === "scanning" || s.state === "queued" || s.state === "waiting-for-viewer",
   );
   const statusText = libraryIndexStatus(status);
+  const automaticPaused = status?.updateMode === "auto" &&
+    status.sources.some(source => source.enabled && source.kind !== "imported" && source.update.stopped);
   const locateSource = status?.sources.some(source => source.enabled && source.state === "error" &&
     !librarySourceNotFound(source) && source.failureReason === "source-missing");
   return (
@@ -378,6 +381,14 @@ export function LibrarySources({
                 <div key={source.sourceId}>
                   {source.enabled && source.state !== "complete" && (source.state !== "error" || librarySourceNotFound(source)) &&
                     <p className="lib-note">{librarySourceProgressText(source)}</p>}
+                  {source.enabled && automaticPaused && source.update.stopped && source.kind !== "imported" &&
+                    <p className="lib-note">Automatic checks are paused for this source.</p>}
+                  {source.enabled && source.quickState === "error" && source.quickError && source.quickError !== source.error && (
+                    <details className="lib-note">
+                      <summary>Last Quick refresh error</summary>
+                      <pre>{source.quickError}</pre>
+                    </details>
+                  )}
                   {librarySourceProblems(source).map((problem) => (
                     <LibraryProblem key={problem.title} title={problem.title} raw={problem.raw}>
                       <p>{problem.detail}</p>
@@ -465,11 +476,19 @@ export function LibrarySources({
           }}
         />
         <p className="lib-note">
-          {status?.updateMode === "auto"
+          {!status
+            ? "Checking update settings…"
+            : automaticPaused
+            ? "Scan now resumes automatic checks. Quick refresh checks once and keeps them paused."
+            : status.updateMode === "auto"
             ? "Add new replays as osu! saves them."
             : status?.updateMode === "launch"
             ? "Check connected sources when Hindsight starts."
-            : "Use Scan now to check connected sources."}
+            : "Use Quick refresh in the Library to find new scores and replay files."}
+        </p>
+        <p className="lib-note">
+          Scan now runs a full scan. Use it for new sources, changed or missing files, and updated beatmaps.
+          After the first scan, Quick refresh checks for new entries from any play date and leaves existing entries alone.
         </p>
       </section>
       <section className="lib-section lib-source-settings">

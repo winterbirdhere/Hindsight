@@ -22,6 +22,7 @@ import { SpinnerFactory } from "../renderers/components/playfield/SpinnerFactory
 import { SliderTextureManager } from "../renderers/components/sliders/SliderTextureManager";
 import { CursorPreparer } from "../renderers/components/playfield/CursorPreparer";
 import { JudgementPreparer } from "../renderers/components/playfield/JudgementPreparer";
+import { FlashlightPreparer } from "../renderers/components/playfield/FlashlightPreparer";
 import { ErrorOutlinePreparer } from "../renderers/components/playfield/ErrorOutlinePreparer";
 import { ErrorOutlineStore } from "../common/error-outline";
 import { AudioEngine } from "../common/audio/AudioEngine";
@@ -102,6 +103,7 @@ export function createRewindAnalysisApp(commonContainer: Container) {
   container.bind(CursorPreparer).toSelf();
   container.bind(JudgementPreparer).toSelf();
   container.bind(ErrorOutlinePreparer).toSelf();
+  container.bind(FlashlightPreparer).toSelf();
 
   container.bind(GameLoop).toSelf();
 

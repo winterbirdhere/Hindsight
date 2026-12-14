@@ -4,6 +4,7 @@ import { BehaviorSubject } from "rxjs";
 interface AnalysisModSettings {
   hidden: boolean;
   flashlight: boolean;
+  hasFlashlight: boolean;
 }
 
 @injectable()
@@ -13,6 +14,7 @@ export class ModSettingsService {
   constructor() {
     this.modSettings$ = new BehaviorSubject<AnalysisModSettings>({
       flashlight: false,
+      hasFlashlight: false,
       hidden: false,
     });
   }
@@ -26,6 +28,11 @@ export class ModSettingsService {
   }
 
   setFlashlight(flashlight: boolean) {
+    this.modSettings$.next({ ...this.modSettings, flashlight, hasFlashlight: flashlight });
+  }
+
+  setFlashlightVisible(flashlight: boolean) {
+    if (!this.modSettings.hasFlashlight) return;
     this.modSettings$.next({ ...this.modSettings, flashlight });
   }
 }

@@ -5,6 +5,7 @@ import { LibraryNativeAdmission,LibraryNativeDrainError } from "../library-nativ
 
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 16 * 1024;
+const MAX_KEYS = 8192;
 const TIMEOUT_MS = 15_000;
 
 export interface LazerResource {
@@ -64,6 +65,7 @@ export interface LazerSourceInspection {
   sampleOnly?: boolean;
   schemaFingerprint?: string;
   scores?: LazerSourceScore[];
+  ids?: string[];
   cursorToken?: string;
   nextOffset?: number;
   total?: number;
@@ -111,7 +113,7 @@ function mapMetadata(value: unknown): boolean {
     ["cachedLengthMs", "cachedBpm", "cachedNoModStars"].every(key => value[key] === null ||
       (typeof value[key] === "number" && Number.isFinite(value[key]) && Number(value[key]) >= 0)));
 }
-type SourceOperation = "inspect" | "scan-page" | "resolve-score" | "resolve-provisional-score" | "resolve-artwork" | "resolve-map";
+type SourceOperation = "inspect" | "scan-page" | "scan-keys" | "resolve-score" | "resolve-provisional-score" | "resolve-artwork" | "resolve-map";
 function safeAssetName(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 512 && !value.includes("\\") &&
     !value.includes(":") && !Array.from(value).some(character => character.charCodeAt(0) < 32) &&
@@ -151,18 +153,27 @@ function isInspection(value: unknown, operation: SourceOperation, offset = 0, to
   scoreId?: string, expectedReplaySha256?: string,artwork?:LibraryArtworkSelection): value is LazerSourceInspection {
   if (!record(value) || value.version !== 1 || typeof value.ok !== "boolean" ||
     !statuses.has(value.status as LazerSourceStatus)) return false;
-  if (!value.ok) return value.status !== "ready" && value.status!=="map-missing" && value.status!=="map-ambiguous";
+  if (!value.ok) return value.status !== "ready" && value.status!=="map-missing" && value.status!=="map-ambiguous" && value.ids === undefined;
   const errors = value.errors ?? [];
   if (!Array.isArray(errors) || errors.length > 32 || errors.some(error => !record(error) ||
       typeof error.id !== "string" || !/^[a-f\d-]{36}$/i.test(error.id) ||
       typeof error.status !== "string" || !statuses.has(error.status as LazerSourceStatus) || error.status === "ready")) return false;
-  if (operation === "scan-page" && (value.sampleOnly !== false ||
-      typeof value.cursorToken !== "string" || !/^[a-f\d]{64}$/.test(value.cursorToken) || (token && value.cursorToken !== token) ||
-      !Number.isSafeInteger(value.nextOffset) || !Number.isSafeInteger(value.total) || Number(value.total) < 0 || Number(value.total) > 1_000_000 ||
-      Number(value.nextOffset) < offset || Number(value.nextOffset) > Number(value.total) ||
-      value.complete !== (value.nextOffset === value.total) || (!value.complete && value.nextOffset === offset) ||
-      !Array.isArray(value.scores) || value.scores.length + errors.length !== Number(value.nextOffset) - offset ||
-      value.scores.length + errors.length > 32)) return false;
+  if (operation === "scan-page" || operation === "scan-keys") {
+    if (value.sampleOnly !== false || !Array.isArray(value.scores) ||
+        typeof value.cursorToken !== "string" || !/^[a-f\d]{64}$/.test(value.cursorToken) || (token && value.cursorToken !== token) ||
+        !Number.isSafeInteger(value.nextOffset) || !Number.isSafeInteger(value.total) || Number(value.total) < 0 || Number(value.total) > 1_000_000 ||
+        Number(value.nextOffset) < offset || Number(value.nextOffset) > Number(value.total) ||
+        value.complete !== (value.nextOffset === value.total) || (!value.complete && value.nextOffset === offset)) return false;
+    const consumed = Number(value.nextOffset) - offset;
+    if (operation === "scan-keys") {
+      return value.status === "ready" && typeof value.schemaFingerprint === "string" && /^[a-f0-9]{64}$/.test(value.schemaFingerprint) &&
+        value.scores.length === 0 && errors.length === 0 && value.resolvedScoreId == null && value.resolvedMap == null &&
+        Array.isArray(value.ids) && value.ids.length <= MAX_KEYS && value.ids.length === consumed &&
+        value.ids.every(id => typeof id === "string" && /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/.test(id)) &&
+        new Set(value.ids).size === value.ids.length;
+    }
+    if (value.ids !== undefined || value.scores.length + errors.length !== consumed || consumed > 32) return false;
+  }
   if ((operation === "resolve-score" || operation === "resolve-provisional-score" || operation === "resolve-artwork") && (value.sampleOnly !== false || value.resolvedScoreId !== scoreId || errors.length !== 0 ||
       typeof value.cursorToken !== "string" || !/^[a-f\d]{64}$/.test(value.cursorToken) ||
       !Array.isArray(value.scores) || value.scores.length !== 1 || !record(value.scores[0]) || value.scores[0].id !== scoreId ||
@@ -226,9 +237,21 @@ export class LazerSource {
   }
 
   page(sourceDirectory: string, cursor?: { token: string; offset: number }, signal?: AbortSignal): Promise<LazerSourceInspection> {
-    if (cursor && (!Number.isSafeInteger(cursor.offset) || cursor.offset < 0 || cursor.offset > 1_000_000 || !/^[a-f\d]{64}$/.test(cursor.token)))
+    return this.requestPage(sourceDirectory, "scan-page", cursor, signal);
+  }
+
+  /** Positions use the same cursor and order as page(), without reading score or resource metadata. */
+  keyPage(sourceDirectory: string, cursor?: { token: string; offset: number }, signal?: AbortSignal): Promise<LazerSourceInspection> {
+    return this.requestPage(sourceDirectory, "scan-keys", cursor, signal);
+  }
+
+  private requestPage(sourceDirectory: string, operation: "scan-page" | "scan-keys",
+    cursor?: { token: string; offset: number }, signal?: AbortSignal): Promise<LazerSourceInspection> {
+    if (cursor && (!Number.isSafeInteger(cursor.offset) || cursor.offset < 0 || cursor.offset > 1_000_000 ||
+        typeof cursor.token !== "string" || !/^[a-f\d]{64}$/.test(cursor.token)))
       return Promise.resolve({ version: 1, ok: false, status: "invalid-cursor" });
-    return this.request(sourceDirectory, "scan-page", { limit: 32, ...(cursor ?? { offset: 0 }) }, signal);
+    return this.request(sourceDirectory, operation,
+      { limit: operation === "scan-keys" ? MAX_KEYS : 32, offset: cursor?.offset ?? 0, token: cursor?.token }, signal);
   }
 
   resolveScore(sourceDirectory: string, scoreId: string, expectedReplaySha256: string, signal?: AbortSignal,
@@ -258,7 +281,7 @@ export class LazerSource {
 
   private request(sourceDirectory: string, operation: SourceOperation,
     parameters: { limit: number; offset?: number; token?: string; scoreId?: string; expectedReplaySha256?: string; includeAssets?: boolean;expectedMapSha256?:string;expectedMapMd5?:string;assetName?:string }, signal?: AbortSignal): Promise<LazerSourceInspection> {
-    const run=(activeSignal?:AbortSignal)=>this.admission?this.admission.run(operation==="scan-page"||operation==="inspect"?"source-page":"source-resolve",
+    const run=(activeSignal?:AbortSignal)=>this.admission?this.admission.run(operation==="scan-page"||operation==="scan-keys"||operation==="inspect"?"source-page":"source-resolve",
       ()=>this.execute(sourceDirectory,operation,parameters,activeSignal),activeSignal):this.execute(sourceDirectory,operation,parameters,activeSignal);
     return this.serialize?this.runSerial<LazerSourceInspection>(run,()=>({version:1,ok:false,status:"source-busy"}),signal):run(signal);
   }

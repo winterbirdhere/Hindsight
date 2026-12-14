@@ -48,7 +48,8 @@ const EMPTY_LOGO = 92;
  * shows, and the rest of the column fades in. Reduced motion: no glide, everything at once.
  */
 export function StageEmpty({ carried }: { carried?: CarriedLogo } = {}) {
-  const { open, disabled, shortcut } = useOpenReplay();
+  const { open, disabled, shortcut, lazerOnly } = useOpenReplay();
+  const library = useLibraryUi();
   const reducedMotion = usePrefersReducedMotion();
   const libraryReady = useLibraryWelcomeReady();
   // Read once: the logo lands when this screen opens, never again on a later render.
@@ -81,39 +82,52 @@ export function StageEmpty({ carried }: { carried?: CarriedLogo } = {}) {
       {from && !landed && (
         <CarriedLogoLanding from={from} target={logoSlot} size={EMPTY_LOGO} onLanded={() => setLanded(true)} />
       )}
-      <Heading
-        title="No replay open"
-        body="Drop an .osr file anywhere in this window, or open one from your Replays folder."
-      />
-      <GlowButton
-        aria-label="Open replay"
-        aria-keyshortcuts={shortcut}
-        disabled={disabled}
-        onClick={() => void open()}
-        onKeyDown={(event) => event.stopPropagation()}
-      >
-        <svg width="16" height="14" viewBox="0 0 14 12" aria-hidden>
-          <rect x="1" y="1" width="5" height="3" rx="0.8" fill={REWIND_COLORS.accentSoft} />
-          <rect
-            x="1"
-            y="3"
-            width="12"
-            height="8"
-            rx="1.2"
-            fill="none"
-            stroke={REWIND_COLORS.accentSoft}
-            strokeWidth="1.4"
+      {disabled && library ? (
+        <>
+          <Heading title="No replay open" body="Choose a play in your Library or import replay files from Sources." />
+          <GlowButton aria-keyshortcuts="Control+L" onClick={() => void library.enterLibrary()}>
+            Open Library
+          </GlowButton>
+        </>
+      ) : (
+        <>
+          <Heading
+            title="No replay open"
+            body={lazerOnly ? "Drop an .osr file anywhere in this window, or choose a file from your computer."
+              : "Drop an .osr file anywhere in this window, or open one from your Replays folder."}
           />
-        </svg>
-        Open replay
-        <Box component="span" sx={{ font: `500 12px ${REWIND_FONTS.mono}`, color: REWIND_COLORS.textSecondary }}>
-          {shortcut}
-        </Box>
-      </GlowButton>
-      <Box component="span" sx={{ fontSize: 12.5, color: REWIND_COLORS.textTertiary, textWrap: "pretty" }}>
-        In osu!, press F2 on a score or fail screen to send the replay here.
-      </Box>
-      {libraryReady && <LibraryReadyLine reducedMotion={reducedMotion} />}
+          <GlowButton
+            aria-label="Open replay"
+            aria-keyshortcuts={shortcut}
+            disabled={disabled}
+            onClick={() => void open()}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            <svg width="16" height="14" viewBox="0 0 14 12" aria-hidden>
+              <rect x="1" y="1" width="5" height="3" rx="0.8" fill={REWIND_COLORS.accentSoft} />
+              <rect
+                x="1"
+                y="3"
+                width="12"
+                height="8"
+                rx="1.2"
+                fill="none"
+                stroke={REWIND_COLORS.accentSoft}
+                strokeWidth="1.4"
+              />
+            </svg>
+            Open replay
+            <Box component="span" sx={{ font: `500 12px ${REWIND_FONTS.mono}`, color: REWIND_COLORS.textSecondary }}>
+              {shortcut}
+            </Box>
+          </GlowButton>
+          <Box component="span" sx={{ fontSize: 12.5, color: REWIND_COLORS.textTertiary, textWrap: "pretty" }}>
+            {lazerOnly ? "Install the matching beatmap in osu!lazer before opening the replay."
+              : "In osu!, press F2 on a score or fail screen to send the replay here."}
+          </Box>
+          {libraryReady && <LibraryReadyLine reducedMotion={reducedMotion} />}
+        </>
+      )}
     </Box>
   );
 }
@@ -267,7 +281,7 @@ export function StageLoading({ state }: { state: ReplayLoadState }) {
 
 /** 7f: the replay could not be loaded. */
 export function StageError({ state }: { state: ReplayLoadState }) {
-  const { open, disabled } = useOpenReplay();
+  const { open, disabled, lazerOnly } = useOpenReplay();
   const failure = state.failure;
   const notFound = failure?.kind === "beatmap-not-found";
   const beatmapUrl =
@@ -275,6 +289,7 @@ export function StageError({ state }: { state: ReplayLoadState }) {
   const title = notFound ? "Beatmap not found" : "Replay couldn't be loaded";
   let body: string | undefined;
   if (failure?.kind === "other") body = failure.message;
+  else if (notFound && lazerOnly) body = "Check that osu!lazer is enabled in Library → Sources and install the matching beatmap in osu!lazer.";
   else if (beatmapUrl) body = "It isn't in your Songs folder.";
   else if (failure?.lookup === "unavailable") body = "It isn't in your Songs folder and Hindsight couldn't check online.";
   else if (failure) body = "It isn't in your Songs folder and couldn't be found online.";

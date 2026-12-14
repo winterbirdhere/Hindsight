@@ -46,7 +46,7 @@ assert.equal(lines.length, 1, 'Exactly one JSON response; no diagnostic stdout.'
 const response = JSON.parse(lines[0]);
 assert.equal(response.id, request.id);
 assert.equal(response.ok, true, response.error);
-assert.equal(response.engineVersion, '2026.730.0-official-pp-v9');
+assert.equal(response.engineVersion, '2026.730.0-official-pp-v10');
 assert.equal(response.timelines.length, 4);
 for (const result of response.timelines) {
   assert.equal(result.error, null);

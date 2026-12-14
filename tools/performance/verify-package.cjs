@@ -21,7 +21,7 @@ const mainAsset = assets.find((asset) => asset.startsWith("main."));
 const renderer = asar.extractFile(archive, "frontend/" + mainAsset).toString();
 for (const marker of ["Replay stats", "performancePointsEnabled"])
   assert(renderer.includes(marker), `packaged renderer contains live PP readout marker ${marker}`);
-assert(renderer.includes("2026.730.0-official-pp-v9"));
+assert(renderer.includes("2026.730.0-official-pp-v10"));
 for (const marker of ["urMultiplier", "successfulOffsets", "waitForSettled", "beginCaptureLayers"])
   assert(renderer.includes(marker), `packaged renderer contains replay/export speed marker ${marker}`);
 for (const marker of ["appendClipExportFrame", "data-range-fields", "Length", "Rendering frames", "Clip saved", "Open clip"])

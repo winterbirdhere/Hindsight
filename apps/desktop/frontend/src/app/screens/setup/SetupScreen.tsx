@@ -8,6 +8,7 @@ import { useAnalysisApp } from "../../providers/TheaterProvider";
 import { REWIND_COLORS, REWIND_FOCUS_RING, REWIND_FONTS } from "../../styles/tokens";
 import { checkOsuFolder, OsuFolderChecks, osuFolderReady } from "../../services/setup/osu-folder-checks";
 import { detectOsuFolder } from "../../services/setup/osu-folder-detect";
+import { inspectLazer, lazerIssue, type LazerCheck } from "../../services/setup/lazer-setup";
 import { readOsuFolderSummary, type OsuFolderSummary } from "../../services/setup/osu-folder-summary";
 import { readSplashLogo } from "../splash/splash-logo-handoff";
 import { SetupBackdrop } from "./SetupBackdrop";
@@ -20,9 +21,17 @@ const CHECK_DELAY_MS = 200;
 const CONTENT_DELAY_MS = 200;
 const CONTENT_STAGGER_MS = 70;
 const FORM_WIDTH = 480;
+const browseButton = {
+  height: 38, p: "0 14px", border: 0, borderRadius: "6px", cursor: "pointer", whiteSpace: "nowrap",
+  bgcolor: REWIND_COLORS.control, boxShadow: REWIND_COLORS.controlEdge, color: REWIND_COLORS.textBright,
+  fontFamily: REWIND_FONTS.ui, fontSize: 13, fontWeight: 500,
+  "&:hover:not(:disabled)": { bgcolor: REWIND_COLORS.controlActive, color: REWIND_COLORS.white },
+  "&:focus-visible": REWIND_FOCUS_RING,
+  "&:disabled": { opacity: 0.5, cursor: "default" },
+} as const;
 /** Let's go: the ring bursts and the form drops away for this long, then the Library takes over the logo. */
 export const SETUP_EXIT_MS = 280;
-/** Let's go opens the main screen; the Library waits there until the player opens it. */
+/** Lazer-only players start in their Library. Both clients support opening a replay file. */
 export const VIEWER_ROUTE = "/app/analyzer";
 
 const prefersReducedMotion = (): boolean =>
@@ -38,8 +47,7 @@ interface SummaryResult {
   summary: OsuFolderSummary;
 }
 
-/** "found": detection filled in the field; "missing": it found nothing; "off": still looking, or the player took over. */
-type Detection = "off" | "found" | "missing";
+type Detection = "checking" | "off" | "missing";
 
 async function userNameOrEmpty(): Promise<string> {
   try {
@@ -72,7 +80,12 @@ export function SetupScreen() {
   const [path, setPath] = useState("");
   const [result, setResult] = useState<CheckResult | null>(null);
   const [summary, setSummary] = useState<SummaryResult | null>(null);
-  const [detection, setDetection] = useState<Detection>("off");
+  const [detection, setDetection] = useState<Detection>("checking");
+  const [retry, setRetry] = useState(0);
+  const [lazer, setLazer] = useState<LazerCheck>();
+  const [picking, setPicking] = useState(false);
+  const [pickError, setPickError] = useState("");
+  const [saveError, setSaveError] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
   const [reducedMotion] = useState(prefersReducedMotion);
   const [leaving, setLeaving] = useState(false);
@@ -139,7 +152,33 @@ export function SetupScreen() {
     };
   }, []);
 
-  // Look for osu! in the background; the screen never waits for it.
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(async () => {
+      if (cancelled) return;
+      const result = await inspectLazer();
+      if (!cancelled) setLazer(result);
+    });
+    return () => { cancelled = true; };
+  }, [retry]);
+
+  const browseLazer = async () => {
+    if (picking || leavingNow.current) return;
+    setPicking(true);
+    setPickError("");
+    try {
+      // The Library picker verifies the database before saving and switching the active source.
+      const directory = await frontendAPI.library.request({ method: "locate-lazer" });
+      if (mounted.current && typeof directory === "string" && directory) setLazer({ status: "ready", directory });
+    } catch (error) {
+      const reason = error instanceof Error && /Native lazer source: ([a-z-]+)/.exec(error.message);
+      if (mounted.current) setPickError(lazerIssue(reason ? reason[1] : "unavailable"));
+    } finally {
+      if (mounted.current) setPicking(false);
+    }
+  };
+
+  // Look for stable independently. Neither installation is required when the other is ready.
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -154,7 +193,7 @@ export function SetupScreen() {
       const request = ++newest.current;
       setPath(found.folder);
       setResult({ path: found.folder, checks: found.checks });
-      setDetection("found");
+      setDetection("off");
       await loadSummary(request, found.folder, found.checks, user);
     })();
     return () => {
@@ -171,29 +210,35 @@ export function SetupScreen() {
   const trimmedPath = path.trim();
   const current = result !== null && result.path === trimmedPath ? result.checks : null;
   const currentSummary = summary !== null && summary.path === trimmedPath ? summary.summary : undefined;
-  const ready = current !== null && osuFolderReady(current);
-  const invalid = current !== null && !ready;
-  const playerName = ready ? currentSummary?.playerName?.trim() : undefined;
+  const stableReady = current !== null && osuFolderReady(current);
+  const checkingPath = !!trimmedPath && !current;
+  const ready = !picking && !checkingPath && (stableReady || !!lazer?.directory);
+  const invalid = current !== null && !stableReady;
+  const playerName = stableReady ? currentSummary?.playerName?.trim() : undefined;
 
   const confirm = useCallback(() => {
     if (!ready || leavingNow.current) return;
     leavingNow.current = true;
-    analyzer.osuFolderService.setOsuFolder(trimmedPath);
+    try {
+      if (stableReady) analyzer.osuFolderService.setOsuFolder(trimmedPath);
+      else analyzer.osuFolderService.setLazerOnly();
+    } catch {
+      leavingNow.current = false;
+      setSaveError("Couldn’t save setup. Check available storage and try again.");
+      return;
+    }
+    const route = stableReady ? VIEWER_ROUTE : "/app/library";
     if (reducedMotion) {
-      navigate(VIEWER_ROUTE);
+      navigate(route);
       return;
     }
     setLeaving(true);
-    exitTimer.current = setTimeout(() => navigate(VIEWER_ROUTE), SETUP_EXIT_MS);
-  }, [analyzer.osuFolderService, navigate, trimmedPath, ready, reducedMotion]);
+    exitTimer.current = setTimeout(() => navigate(route), SETUP_EXIT_MS);
+  }, [analyzer.osuFolderService, navigate, trimmedPath, stableReady, ready, reducedMotion]);
 
   const contentStart = handoff ? GLIDE_MS : CONTENT_DELAY_MS;
-  const statusLine =
-    detection === "found"
-      ? "Found your osu! folder."
-      : detection === "missing"
-        ? "Couldn't find osu! automatically. Choose its folder."
-        : "";
+  const statusLine = stableReady ? "Ready" : detection === "missing" ? "Not found" :
+    checkingPath || detection === "checking" ? "Checking…" : "";
 
   return (
     <Box
@@ -227,7 +272,7 @@ export function SetupScreen() {
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          p: "70px 24px 40px",
+          p: "clamp(16px, calc(50vh - 340px), 70px) 24px 28px",
         }}
       >
         <SetupWelcomeLogo handoff={handoff} leaving={leaving} />
@@ -256,25 +301,25 @@ export function SetupScreen() {
             ...contentIn(contentStart + CONTENT_STAGGER_MS, leaving),
           }}
         >
-          {ready ? "Your replays, played back and explained." : "Let's find your osu! folder first."}
+          {stableReady && lazer?.directory ? "Both installations are ready." : stableReady
+            ? "Your replays, played back and explained." : lazer?.directory
+              ? "osu!lazer is ready. Let’s open your Library." : "Choose osu!stable, osu!lazer, or both."}
         </Box>
 
         <Box sx={{ width: "100%", maxWidth: FORM_WIDTH, ...contentIn(contentStart + 2 * CONTENT_STAGGER_MS, leaving) }}>
-          {/* The line's space is always kept so the form doesn't jump when detection answers. */}
-          <Box
-            aria-live="polite"
-            sx={{ m: "0 0 10px", minHeight: "18px", fontSize: 13, color: REWIND_COLORS.textTertiary }}
-          >
-            {statusLine}
+          <Box sx={{ display: "flex", justifyContent: "space-between", mb: "8px" }}>
+            <Box component="label" htmlFor="stable-folder" sx={{ fontWeight: 500 }}>osu!stable</Box>
+            <Box aria-live="polite" sx={{ color: stableReady ? REWIND_COLORS.accentSoft : REWIND_COLORS.textTertiary }}>{statusLine}</Box>
           </Box>
 
           <Box sx={{ display: "flex", alignItems: "center", gap: "8px" }}>
             <Box
               component="input"
               type="text"
-              aria-label="osu! folder"
+              id="stable-folder"
+              disabled={leaving || picking}
               aria-invalid={invalid ? "true" : undefined}
-              placeholder="Choose your osu! folder"
+              placeholder="Choose the stable installation folder"
               spellCheck={false}
               autoComplete="off"
               value={path}
@@ -306,23 +351,10 @@ export function SetupScreen() {
             <Box
               component="button"
               type="button"
+              aria-label="Browse for osu!stable"
+              disabled={leaving || picking}
               onClick={browse}
-              sx={{
-                height: 38,
-                p: "0 14px",
-                border: 0,
-                borderRadius: "6px",
-                cursor: "pointer",
-                whiteSpace: "nowrap",
-                bgcolor: REWIND_COLORS.control,
-                boxShadow: REWIND_COLORS.controlEdge,
-                color: REWIND_COLORS.textBright,
-                fontFamily: REWIND_FONTS.ui,
-                fontSize: 13,
-                fontWeight: 500,
-                "&:hover": { bgcolor: REWIND_COLORS.controlActive, color: REWIND_COLORS.white },
-                "&:focus-visible": REWIND_FOCUS_RING,
-              }}
+              sx={browseButton}
             >
               Browse…
             </Box>
@@ -330,6 +362,38 @@ export function SetupScreen() {
 
           {/* Always mounted so assistive technology announces the rows when they appear. */}
           <Box role="status">{current !== null && <SetupResultRows checks={current} summary={currentSummary} />}</Box>
+
+          <Box sx={{ display: "flex", justifyContent: "space-between", mt: "20px", mb: "8px" }}>
+            <Box component="span" id="lazer-folder" sx={{ fontWeight: 500 }}>osu!lazer</Box>
+            <Box aria-live="polite" sx={{ color: lazer?.directory ? REWIND_COLORS.accentSoft : REWIND_COLORS.textTertiary }}>
+              {picking || !lazer ? "Checking…" : lazer.directory ? "Ready" : lazer.status === "source-missing" ? "Not found" : "Unavailable"}
+            </Box>
+          </Box>
+          <Box sx={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <Box aria-labelledby="lazer-folder" role="group" title={lazer?.directory} sx={{
+              flex: 1, minWidth: 0, p: "0 12px", lineHeight: "38px", borderRadius: "6px",
+              bgcolor: REWIND_COLORS.inset, boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.14)",
+              color: lazer?.directory ? REWIND_COLORS.textPrimary : REWIND_COLORS.textDim,
+              overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis", userSelect: "text", fontSize: 13.5,
+            }}>
+              {lazer?.directory ?? "Choose the lazer data folder"}
+            </Box>
+            <Box component="button" type="button" aria-label="Browse for osu!lazer" disabled={picking || leaving || !lazer}
+              onClick={() => void browseLazer()} sx={browseButton}>
+              Browse…
+            </Box>
+          </Box>
+          {(pickError || (lazer && !lazer.directory && lazer.status !== "source-missing")) && (
+            <Box role="alert" sx={{ mt: "8px", color: REWIND_COLORS.textSecondary }}>
+              {pickError || lazerIssue(lazer?.status ?? "")}{" "}
+              {!lazer?.directory && <Box component="button" type="button" disabled={picking || !lazer}
+                onClick={() => { setLazer(undefined); setPickError(""); setRetry(value => value + 1); }}
+                sx={{ p: 0, border: 0, background: "none", color: REWIND_COLORS.accentSoft, font: "inherit", cursor: "pointer", "&:focus-visible": REWIND_FOCUS_RING }}>
+                Try again
+              </Box>}
+            </Box>
+          )}
+          {saveError && <Box role="alert" sx={{ mt: "8px", color: REWIND_COLORS.judgementMiss }}>{saveError}</Box>}
 
           <Box sx={{ display: "flex", alignItems: "center", gap: "12px", mt: "24px" }}>
             <Box

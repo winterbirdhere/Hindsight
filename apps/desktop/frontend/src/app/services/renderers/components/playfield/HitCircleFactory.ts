@@ -85,7 +85,15 @@ export class HitCircleFactory {
       idleFadeOut = classic.fadeHitCircleEarly ? [ok, meh] : [meh, meh + 100];
     }
     area.prepare({
-      ...createHitCircleAreaSettings({ hitCircle, gameTime: time, modHidden, skin, hitResult }),
+      ...createHitCircleAreaSettings({
+        hitCircle,
+        gameTime: time,
+        skin,
+        hitResult,
+        modHidden: modHidden && !beatmap?.lazerModSettings.onlyFadeApproachCircles,
+      }),
+      fadeInDuration:
+        modHidden && beatmap?.lazerModSettings.onlyFadeApproachCircles ? 0.4 * hitCircle.approachDuration : 400,
       idleFadeOut,
     });
 

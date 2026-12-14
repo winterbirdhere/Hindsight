@@ -179,9 +179,10 @@ function Mods({ value, onChange }: { value: ModFilter | null; onChange: Change }
 function Count({ count, id }: { count?: number; id?: string }) {
   if (count === undefined)
     return (
-      <span id={id} className="lib-sr">
-        Count unavailable
-      </span>
+      <>
+        <span id={id} className="lib-sr">Count unavailable</span>
+        <span aria-hidden="true" className="lib-filter-choice-count-placeholder">&nbsp;</span>
+      </>
     );
   return (
     <span className="lib-filter-choice-count" id={id}>
@@ -308,12 +309,20 @@ function SingleChoice({
         className="lib-filter-details-link"
         onClick={() => setDetails((open) => !open)}
       >
-        {details ? "Hide details" : field === "result" ? "How FC and PFC are decided" : "What these mean"}
+        {details ? "Hide details" : field === "result" ? "How results are decided" : "What these mean"}
       </button>
       <div id={`${id}-rules`} className="lib-filter-choice-details" hidden={!details}>
-        {field === "result"
-          ? "A PFC reaches the map’s maximum combo with zero misses. Below maximum combo, a qualifying score record or replay analysis must confirm zero misses, slider breaks and missed slider ticks. Missed slider ends are allowed. Unresolved outcomes appear under Unknown."
-          : "Offline records explicitly report no online score ID. Unknown means the saved evidence is missing or conflicting."}
+        {field === "result" ? <>
+          <p><strong>Passed</strong> includes recorded passes, confirmed full combos and passes inferred from replay analysis
+            through the end of the map.</p>
+          <p><strong>Failed</strong> includes recorded failures and saved lazer scores with rank F.
+            Hindsight can also infer a failure when a stable replay ends at zero life without No Fail.</p>
+          <p><strong>Unknown</strong> means evidence is missing or conflicting. Choose “Analysis failed” under Analysis state
+            to find calculation problems.</p>
+          <p>A <strong>PFC</strong> reaches maximum combo with zero misses. Below maximum combo, an <strong>FC</strong> requires
+            a score record or replay analysis confirming zero misses, slider breaks and missed slider ticks.
+            Missed slider ends are allowed.</p>
+        </> : "Offline records explicitly report no online score ID. Unknown means the saved evidence is missing or conflicting."}
       </div>
     </>
   );
@@ -416,8 +425,8 @@ function MultipleChoices(
           );
         })}
       {props.more && (
-        <button type="button" className="lib-filter-more" disabled={props.loading} onClick={props.onMore}>
-          {props.loading ? "Reading options…" : "More options"}
+        <button type="button" className="lib-filter-more" aria-disabled={props.loading} onClick={() => { if (!props.loading) props.onMore(); }}>
+          More options
         </button>
       )}
     </>

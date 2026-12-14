@@ -85,11 +85,19 @@ public sealed class LibrarySourceReader
   }
 
   public static LibrarySourceResponse ReadPage(LibrarySourceRequest request, CancellationToken cancellation = default)
+    => ReadPageCore(request, false, cancellation);
+
+  /// <summary>Identities only, indexed against exactly the same source epoch and offsets as metadata pages.</summary>
+  public static LibrarySourceResponse ReadKeyPage(LibrarySourceRequest request, CancellationToken cancellation = default)
+    => ReadPageCore(request, true, cancellation);
+
+  private static LibrarySourceResponse ReadPageCore(LibrarySourceRequest request, bool keysOnly, CancellationToken cancellation)
   {
     try
     {
       cancellation.ThrowIfCancellationRequested();
-      if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(request.SourceDirectory) || request.Limit is < 1 or > 32 ||
+      int maximum = keysOnly ? LibrarySourceProtocol.MaximumKeys : 32;
+      if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(request.SourceDirectory) || request.Limit < 1 || request.Limit > maximum ||
           request.Offset < 0 || (request.Offset > 0 && request.Token == null) || (request.Token != null && !shaPattern.IsMatch(request.Token)))
         throw new LibrarySourceException("invalid-cursor");
       string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.SourceDirectory));
@@ -114,12 +122,25 @@ public sealed class LibrarySourceReader
         CursorToken = token, Total = total, NextOffset = request.Offset };
       int outputBytes = 2048; // Reserve framing space; bound before retaining/advancing each record.
       int end = request.Offset + Math.Min(request.Limit, total - request.Offset);
+      if (keysOnly)
+      {
+        // A canonical GUID uses 36 ASCII bytes plus two JSON quotes and at most one comma.
+        if (end - request.Offset > (LibrarySourceProtocol.MaximumResponseBytes - outputBytes) / 39)
+          throw new LibrarySourceException("resource-limit");
+        result.Ids = new List<string>(end - request.Offset);
+      }
       for (int index = request.Offset; index < end; index++)
       {
         cancellation.ThrowIfCancellationRequested();
+        var sourceScore = scores[index];
+        if (result.Ids != null)
+        {
+          result.Ids.Add(sourceScore.DynamicApi.Get<Guid>("ID").ToString("D"));
+          result.NextOffset = index + 1;
+          continue;
+        }
         LibrarySourceScore? score = null;
         LibrarySourceRowError? error = null;
-        var sourceScore = scores[index];
         try { score = reader.ReadScore(sourceScore, verifyBlobs: false); }
         catch (LibrarySourceException failure) { error = new(sourceScore.DynamicApi.Get<Guid>("ID").ToString(), failure.Status); }
         catch (JsonException) { error = new(sourceScore.DynamicApi.Get<Guid>("ID").ToString(), "invalid-source"); }

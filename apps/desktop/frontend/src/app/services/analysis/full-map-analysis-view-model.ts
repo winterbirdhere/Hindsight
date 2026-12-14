@@ -155,6 +155,20 @@ export function buildFullMapReplayMods(
         details: `${rate} speed · Pitch ${settings.adjustPitch ? "changes with speed" : "preserved"}`,
       };
     }
+    if (mod.acronym === "HD" && settings.onlyFadeApproachCircles)
+      return { ...mod, details: "Only approach circles fade" };
+    if (mod.acronym === "FL" && settings.flashlight) {
+      const { followDelay, sizeMultiplier, comboBasedSize } = settings.flashlight;
+      return { ...mod, details: [`${followDelay} ms follow delay`, `${sizeMultiplier}× size`,
+        comboBasedSize ? "Shrinks with combo" : "Fixed size"].join(" · ") };
+    }
+    if (mod.acronym === "EZ" && settings.retries !== undefined)
+      return { ...mod, details: `${settings.retries} ${settings.retries === 1 ? "retry" : "retries"}` };
+    if ((mod.acronym === "SD" || mod.acronym === "PF") && settings.restart !== undefined) {
+      const details = [settings.restart ? "Restart on failure" : "Stop on failure"];
+      if (mod.acronym === "SD") details.push(settings.failOnSliderTail ? "Fail on a missed slider tail" : "Allow missed slider tails");
+      return { ...mod, details: details.join(" · ") };
+    }
     if (mod.acronym === "DA" && settings.difficultyAdjust) {
       const difficulty = settings.difficultyAdjust;
       const fields = [

@@ -4,6 +4,7 @@ import { injectable } from "inversify";
 import { HitObjectsContainer, HitObjectsContainerFactory } from "./HitObjectsContainerFactory";
 import { CursorPreparer } from "./CursorPreparer";
 import { JudgementPreparer } from "./JudgementPreparer";
+import { FlashlightPreparer } from "./FlashlightPreparer";
 import { ErrorOutlinePreparer } from "./ErrorOutlinePreparer";
 import { PlayfieldBorder } from "@rewind/osu-pixi/classic-components";
 import type { ClipExportOptions } from "../../../manager/clip-export-types";
@@ -17,6 +18,7 @@ export class Playfield {
     private cursorPreparer: CursorPreparer,
     private judgementPreparer: JudgementPreparer,
     private errorOutlinePreparer: ErrorOutlinePreparer,
+    private readonly flashlight: FlashlightPreparer,
   ) {
     this.container = new PIXI.Container();
     this.container.addChild(
@@ -24,6 +26,7 @@ export class Playfield {
       this.hitObjectsContainer.spinnerProxies,
       this.hitObjectsContainer.hitObjectContainer,
       this.hitObjectsContainer.approachCircleContainer,
+      this.flashlight.container,
       // The ring around an error's object: above the objects, below its own miss ✕.
       this.errorOutlinePreparer.container,
       // Keep classic hit results above active objects so a newly resolved MISS
@@ -35,9 +38,14 @@ export class Playfield {
     );
   }
 
+  setFlashlightBounds(left: number, top: number, width: number, height: number) {
+    this.flashlight.setBounds(left, top, width, height);
+  }
+
   updatePlayfield() {
     // playfieldBorder is push-based, therefore no .update()
     this.hitObjectsContainer.updateHitObjects();
+    this.flashlight.update();
     this.errorOutlinePreparer.update();
     this.cursorPreparer.updateCursors();
     this.judgementPreparer.updateJudgements();
@@ -59,6 +67,7 @@ export class PlayfieldFactory {
     private cursorPreparer: CursorPreparer,
     private judgementPreparer: JudgementPreparer,
     private errorOutlinePreparer: ErrorOutlinePreparer,
+    private readonly flashlight: FlashlightPreparer,
   ) {}
 
   createPlayfield() {
@@ -68,6 +77,7 @@ export class PlayfieldFactory {
       this.cursorPreparer,
       this.judgementPreparer,
       this.errorOutlinePreparer,
+      this.flashlight,
     );
   }
 }

@@ -1,7 +1,7 @@
 import type { ReplayPerformanceInput, PerformanceMode } from "./types";
 
 /** Bump with the official engine or timeline semantics; cache entries never cross versions. */
-export const PERFORMANCE_ENGINE_VERSION = "2026.730.0-official-pp-v9";
+export const PERFORMANCE_ENGINE_VERSION = "2026.730.0-official-pp-v10";
 export const PERFORMANCE_CALCULATE_CHANNEL = "calculatePerformanceTimeline";
 export const PERFORMANCE_CANCEL_CHANNEL = "cancelPerformanceTimeline";
 

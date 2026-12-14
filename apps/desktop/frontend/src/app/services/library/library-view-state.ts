@@ -56,7 +56,13 @@ export interface LibraryViewStateOptions {
   openReplay: (id: string, options: { fullMap?: boolean }) => Promise<void>;
   viewerVisibility?: (visible: boolean) => void;
 }
-type PendingAppend = { intent: string; direction: "before" | "after"; waiting: boolean; retryInvalidated: boolean };
+type PendingAppend = {
+  intent: string;
+  direction: "before" | "after";
+  waiting: boolean;
+  retryInvalidated: boolean;
+  invalidatedRevision?: string;
+};
 function selectedReturnWindow(state: LibraryViewSnapshot, id: string | null) {
   if (!id || state.route !== "library" || id !== state.selectedId) return undefined;
   const index = state.page?.items.findIndex(item => item.id === id) ?? -1;
@@ -437,15 +443,25 @@ export class LibraryViewState {
     const sequence = ++this.querySequence;
     this.patch({ loading: true, error: null });
     try {
-      if (command.direction === "before") {
-        const anchor = previous.page?.items[0]?.id;
+      const earlier = command.direction === "before";
+      // Under live reranking the replacement cursor can already have expired
+      // by the time we use it. Spend the single retry on one indexed window
+      // containing both the last retained row and its successors.
+      const reranked = command.invalidatedRevision !== undefined && previous.page?.revision !== undefined &&
+        command.invalidatedRevision !== previous.page.revision;
+      if (earlier || reranked) {
+        const rows = previous.page?.items ?? [];
+        const anchor = rows[earlier ? 0 : rows.length - 1]?.id;
         if (!anchor) return false;
-        const result = await this.client.window({ ...previous.query, limit: 128 }, anchor, { before: 64 });
+        const before = earlier ? 64 : Math.min(63, rows.length - 1);
+        const result = await this.client.window({ ...previous.query, limit: 128 }, anchor, { before });
         if (!this.live(sequence) || !this.appendCurrent(command) || !result) return false;
-        if (result.state === "not-found") throw new Error("The earlier replay window changed. Try loading it again.");
+        if (result.state === "not-found") throw new Error("The replay window changed. Try loading it again.");
         const overlap = result.page.items.findIndex(item => item.id === anchor);
-        if (overlap < 0 || result.pageStart > 0 && overlap === 0)
-          throw new Error("Earlier replays could not be loaded. Try again.");
+        const blocked = earlier ? result.pageStart > 0 && overlap === 0 :
+          result.page.next && overlap === result.page.items.length - 1;
+        if (overlap < 0 || blocked)
+          throw new Error(earlier ? "Earlier replays could not be loaded. Try again." : "More replays could not be loaded. Try again.");
         this.patch({ page: result.page, pageStart: result.pageStart, loading: false, updating: false, paginationError: null });
         return false;
       }
@@ -471,6 +487,7 @@ export class LibraryViewState {
         // Refresh the bounded window, then honour this one pending edge request.
         // A second invalidation remains visible rather than spinning on a busy index.
         command.retryInvalidated = false;
+        command.invalidatedRevision = previous.page?.revision;
         await this.refreshWindow();
         const current = this.snapshot();
         if (!this.appendCurrent(command)) return false;

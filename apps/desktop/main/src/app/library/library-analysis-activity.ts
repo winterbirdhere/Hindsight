@@ -12,10 +12,31 @@ import { legacyMapFailure } from "./library-preparation-store";
 const MAP_SOURCE_FIRST_CHECK = `SELECT 1 FROM sources s WHERE s.enabled=1 AND s.configured=1 AND (s.kind='lazer' AND s.baseline_complete=0
   OR s.kind='stable' AND (s.baseline_complete=0 OR NOT EXISTS(SELECT 1 FROM map_scans g WHERE g.source_id=s.id AND g.current_generation IS NOT NULL))) LIMIT 1`;
 
+/** Registers a per-replay refresh whose statements are compiled once. Nested statements
+ * run inside the calling trigger's statement and transaction; they write only TEMP rows. */
+function refreshFunction(db: DatabaseSync, name: string, sql: string[]): void {
+  const statements = sql.map(text => db.prepare(text));
+  db.function(name, { useBigIntArguments: true }, id => {
+    for (const statement of statements) statement.run(id);
+    return null;
+  });
+}
+/** A row trigger's calls: the old key when an update moves the row, then the current key. */
+function calls(name: string, event: string, key: string): string {
+  if (event === "DELETE") return `SELECT ${name}(OLD.${key});`;
+  return (event === "UPDATE" ? `SELECT ${name}(OLD.${key}) WHERE OLD.${key}<>NEW.${key}; ` : "") + `SELECT ${name}(NEW.${key});`;
+}
+
 /** Connection-local, transactionally maintained summaries. No persistent schema or
  * work admission changes. Initialization reads existing intents once; status reads
  * only fixed-cardinality summaries, plus the small sources table while a map
- * failure is counted. Mutation refreshes use replay PK indexes. */
+ * failure is counted. Mutation refreshes use replay PK indexes.
+ *
+ * Triggers on stored tables make one function call per changed row; the function runs
+ * the replay's refresh through statements compiled once here. A trigger body is compiled
+ * into every statement that writes its table, so inline refresh SQL made each such write
+ * also compile the status queries. The calls run inside the writing statement, so a
+ * failed statement or rolled-back transaction also undoes the refresh. */
 export class LibraryAnalysisActivityStore {
   constructor(private readonly db: DatabaseSync) {
     db.function("library_activity_map_failure", { deterministic: true },
@@ -80,18 +101,16 @@ export class LibraryAnalysisActivityStore {
       }
     }
     db.exec("INSERT INTO analysis_activity_work SELECT * FROM analysis_activity_intents");
-    const refresh = (id: string, condition = "1") => `DELETE FROM analysis_activity_work WHERE replay_id=${id} AND ${condition};
-      INSERT INTO analysis_activity_work SELECT * FROM analysis_activity_intents WHERE replay_id=${id} AND ${condition};`;
+    refreshFunction(db, "library_activity_refresh", ["DELETE FROM analysis_activity_work WHERE replay_id=?",
+      "INSERT INTO analysis_activity_work SELECT * FROM analysis_activity_intents WHERE replay_id=?"]);
     for (const table of ["analysis_requests", "metric_jobs", "metric_targets", "metric_results", "locations"]) {
       for (const event of ["INSERT", "DELETE", "UPDATE"]) {
-        const refs = event === "DELETE" ? ["OLD"] : ["NEW"];
         db.exec(`CREATE TEMP TRIGGER activity_${table}_${event} AFTER ${event} ON main.${table} BEGIN
-          ${event === "UPDATE" ? refresh("OLD.replay_id", "OLD.replay_id<>NEW.replay_id") : ""}
-          ${refs.map(ref => refresh(`${ref}.replay_id`)).join("\n")} END;`);
+          ${calls("library_activity_refresh", event, "replay_id")} END;`);
       }
     }
     db.exec(`CREATE TEMP TRIGGER activity_replay_update AFTER UPDATE OF merged_into,metadata ON main.replays BEGIN
-      ${refresh("NEW.id")} END;
+      SELECT library_activity_refresh(NEW.id); END;
       CREATE TEMP TRIGGER activity_source_update AFTER UPDATE OF enabled,configured ON main.sources
         WHEN OLD.enabled<>NEW.enabled OR OLD.configured<>NEW.configured BEGIN
         DELETE FROM analysis_activity_work WHERE replay_id IN (SELECT replay_id FROM main.locations WHERE source_id=NEW.id);
@@ -128,22 +147,20 @@ export class LibraryAnalysisActivityStore {
         WHERE r.merged_into IS NULL AND NOT EXISTS(SELECT 1 FROM main.deleted_replays x WHERE x.replay_id=r.id)
           AND NOT ${libraryKnownNonstandardSql("r.id", "r.metadata")};
       INSERT INTO analysis_progress_replays SELECT * FROM analysis_progress_population;`);
-    const refreshProgress = (id:string,condition="1") => `DELETE FROM analysis_progress_replays WHERE id=${id} AND ${condition};
-      INSERT INTO analysis_progress_replays SELECT * FROM analysis_progress_population WHERE id=${id} AND ${condition};`;
+    refreshFunction(db, "library_progress_refresh", ["DELETE FROM analysis_progress_replays WHERE id=?",
+      "INSERT INTO analysis_progress_replays SELECT * FROM analysis_progress_population WHERE id=?"]);
+    refreshFunction(db, "library_progress_owner_refresh", [`UPDATE analysis_progress_replays SET completed=(SELECT completed
+      FROM analysis_progress_population p WHERE p.id=analysis_progress_replays.id) WHERE owner_id=?`]);
     for(const [table,key] of [["replays","id"],["locations","replay_id"],["deleted_replays","replay_id"],["content_identity_metric_owners","replay_id"]]){
       for(const event of ["INSERT","DELETE","UPDATE"]){
-        const ref=event==="DELETE"?"OLD":"NEW";
         db.exec(`CREATE TEMP TRIGGER progress_${table}_${event} AFTER ${event} ON main.${table} BEGIN
-          ${event==="UPDATE"?refreshProgress(`OLD.${key}`,`OLD.${key}<>NEW.${key}`):""}
-          ${refreshProgress(`${ref}.${key}`)} END;`);
+          ${calls("library_progress_refresh",event,key)} END;`);
       }
     }
     for(const table of ["metric_targets","metric_results"]){
       for(const event of ["INSERT","DELETE","UPDATE"]){
-        const refs=event==="UPDATE"?["OLD","NEW"]:[event==="DELETE"?"OLD":"NEW"];
         db.exec(`CREATE TEMP TRIGGER progress_${table}_${event} AFTER ${event} ON main.${table} BEGIN
-          ${refs.map(ref=>`UPDATE analysis_progress_replays SET completed=(SELECT completed FROM analysis_progress_population p
-            WHERE p.id=analysis_progress_replays.id) WHERE owner_id=${ref}.replay_id${event==="UPDATE"&&ref==="OLD"?" AND OLD.replay_id<>NEW.replay_id":""};`).join("\n")} END;`);
+          ${calls("library_progress_owner_refresh",event,"replay_id")} END;`);
       }
     }
   }

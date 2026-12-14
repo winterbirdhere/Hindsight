@@ -50,6 +50,9 @@ export interface LibraryQueryItem {
   id: string; title: string | null; artist: string | null; difficulty: string | null;
   mapper: string | null; player: string | null; mods: string[] | null; grade: string | null;
   status: string | null; completion: string | null; recordingClient: LibraryRecordingClient; fullCombo: boolean | null; perfectCombo: boolean | null;
+  /** Result filter membership and its basis. completion remains the explicit recorded outcome. */
+  result?: "passed" | "failed" | null;
+  resultEvidence?: "recorded" | "score" | "health" | "analysis" | "combo" | null;
   /** A fully qualified current analysis FC. Result includes it under Passed and FC while completion retains recorded provenance. */
   reconstructedFullCombo?: boolean;
   /** Present on current Library responses. These fields also drive Result membership. */

@@ -31,7 +31,7 @@ function libraryCalculationProgress(status: LibraryStatus | null) {
     maintenance?.ready !== false && !(maintenance?.pending) && (!maintenance || maintenance.state === "idle") &&
     ["idle", "complete"].includes(status.rebuild.state) &&
     !sources.some(source => ["scanning", "queued", "waiting-for-viewer", "stopped"].includes(source.state) ||
-      source.update.active || source.update.pending || source.update.stopped);
+      source.update.active || (status.updateMode === "auto" && (source.update.pending || source.update.stopped)));
   const count = `${progress.completed.toLocaleString()} of ${progress.total.toLocaleString()} ${progress.total === 1 ? "replay" : "replays"}`;
   return { ...progress, ready, count, detail: `${ready ? "Results" : "Results so far"}: ${count}` };
 }
@@ -68,6 +68,7 @@ export function libraryActivityModel(sources: LibraryViewSources, loading = fals
   if (index === "Library check queued") return result(index, "Waiting to check connected sources", "paused");
   if (index === "Waiting for viewer") return result("Waiting for the viewer", "Source checks resume after playback", "paused");
   if (index === "Scan stopped") return result(index, "Resume in Sources", "paused");
+  if (index === "Automatic checks paused") return result(index, "Resume with Scan now in Sources", "paused");
   if (index === "Preparing library results") return result(index, "Opening indexed replays", "active");
   if (sources.error) return result("A library action needs attention", "Open Sources for details", "broken", true);
   if (completed && status.importRecovery.state === "complete") return result("Sources checked", listedCount === undefined ? "Connected source checks finished" : `${listedCount.toLocaleString()} ${listedCount === 1 ? "replay" : "replays"} listed`, "complete");
@@ -109,7 +110,8 @@ export function libraryActivityModel(sources: LibraryViewSources, loading = fals
   if (activity?.failed) return calculationResult(ready ? "Library ready" : "Some calculations failed", "Some metric values remain unavailable", ready ? "ready" : "warning", !ready);
   if (activity?.mode === "demand") return calculationResult(ready ? "Library ready" : "Analysis on demand", "Calculations run when requested", "idle");
   // This describes the source index, not a promise that every optional metric exists.
-  const checked = records.length > 0 && records.every(source => source.state === "complete");
+  const checked = records.length > 0 && records.every(source => source.state === "complete" &&
+    !source.update.pending && !source.update.stopped);
   if (progress) {
     if (!progress.ready) return calculationResult("Updating calculation results", "", "active");
     const covered = progress.total > 0 && progress.completed === progress.total;
@@ -290,6 +292,8 @@ export function LibraryActivity({ sources, loading, listedCount, announce = true
             ? "Import recovery didn't finish. These counts are provisional."
             : status?.importRecovery.state === "stopped"
             ? "Import recovery stopped. These counts are provisional."
+            : records.some(source => source.update.stopped)
+            ? "Source checks are paused. These counts are provisional."
             : "The library and its calculation results are still being updated. This count can change."}</p>}
         </>}
         <LibraryAnalysisStatus sources={sources} announce={false} onShowFailures={onShowFailures && (() => {

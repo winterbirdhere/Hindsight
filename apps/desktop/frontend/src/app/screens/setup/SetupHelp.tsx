@@ -1,7 +1,7 @@
 import { Box } from "@mui/material";
 import { REWIND_COLORS, REWIND_FONTS } from "../../styles/tokens";
 
-/** Offline guidance for the Stable installation layout that setup currently accepts. */
+/** Offline guidance for the two independent installation layouts. */
 export function SetupHelp() {
   return (
     <Box
@@ -24,7 +24,14 @@ export function SetupHelp() {
       }}
     >
       <h2 id="setup-help-title">Find your osu! folder</h2>
-      <h3>Usual Windows location</h3>
+      <p>You only need one installation. If you have both, Hindsight can use both.</p>
+      <h3>osu!lazer</h3>
+      <p>
+        Choose the data folder containing <code>client.realm</code>. On Windows it’s usually{" "}
+        <code>{"%APPDATA%\\osu"}</code>. If you moved your data, choose its new location.
+        Close osu!lazer if the database is busy, then try again.
+      </p>
+      <h3>osu!stable</h3>
       <Box component="code" sx={{ display: "block", p: "8px 12px", borderRadius: "6px", bgcolor: REWIND_COLORS.inset }}>
         {"%LOCALAPPDATA%\\osu!"}
       </Box>
@@ -47,10 +54,6 @@ export function SetupHelp() {
       <p>
         Hindsight also checks for your beatmaps. A custom Songs location is read from your osu! settings; a Replays
         folder is optional.
-      </p>
-      <p>
-        This setup currently needs an <strong>osu!stable installation</strong>. osu!lazer’s data folder uses a different
-        layout and cannot be selected here.
       </p>
     </Box>
   );

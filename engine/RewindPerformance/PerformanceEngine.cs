@@ -19,7 +19,7 @@ namespace RewindPerformance;
 
 public sealed class PerformanceEngine
 {
-  public const string Version = "2026.730.0-official-pp-v9";
+  public const string Version = "2026.730.0-official-pp-v10";
   private readonly OsuRuleset ruleset = new();
   private readonly OsuScoreProcessor scoreProcessor = new();
   private string? loadedText;

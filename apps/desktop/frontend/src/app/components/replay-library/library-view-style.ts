@@ -46,6 +46,13 @@ export const libraryViewSx = {
   "& ::-webkit-scrollbar-thumb": { background: c.controlHover, borderRadius: "5px" },
   "& .lib-row": { display: "flex", alignItems: "center", gap: "8px", minWidth: 0 },
   "& .lib-spacer": { flex: 1, minWidth: 0 },
+  "& .lib-refresh-status": {
+    textAlign: "right", whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden",
+    fontSize: 12, color: c.textSecondary,
+  },
+  "& .lib-refresh": { flexShrink: 0 },
+  '& .lib-refresh[aria-disabled="true"]': { color: c.textDim, cursor: "default", background: "transparent" },
+  '& .lib-refresh[aria-busy="true"]': { color: c.accent },
   "& .lib-muted": { color: c.textTertiary },
   "& .lib-mono": { fontFamily: f.mono, fontVariantNumeric: "tabular-nums", fontSize: 12 },
   "& .lib-combo": { whiteSpace: "nowrap", color: c.textSecondary },

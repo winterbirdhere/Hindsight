@@ -54,7 +54,9 @@ export class SkinLoader {
   // TODO: AppResourcesPath and get the included Rewind Skins
 
   async loadSkinList() {
-    return SkinFolderReader.listSkinsInFolder(join(this.osuFolderService.getOsuFolder(), "Skins"), {
+    const folder = this.osuFolderService.getOsuFolder();
+    if (!folder) return [];
+    return SkinFolderReader.listSkinsInFolder(join(folder, "Skins"), {
       skinIniRequired: false,
     });
   }
@@ -64,6 +66,7 @@ export class SkinLoader {
       case "rewind":
         return this.rewindSkinsFolder;
       case "osu":
+        if (!this.osuFolderService.getOsuFolder()) throw new Error("No osu!stable skin folder is configured");
         return join(this.osuFolderService.getOsuFolder(), "Skins");
     }
     return "";

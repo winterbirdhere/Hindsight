@@ -16,6 +16,8 @@ export interface ReplayFolderScanOptions {
   /** Only used with a main-owned native broker that independently confirms helper drainage. */
   waitForNative?:<T>(work:Promise<T>)=>Promise<T>;
   cached?: (sourceKey: string) => Promise<FileSourceObservation | undefined>;
+  /** Add-only discovery uses indexed source keys before opening a replay file. */
+  skipKnown?: (sourceKey: string) => boolean;
   /** Status only; does not own enumeration, publication or cancellation. */
   onProgress?: (progress: LibrarySourceScanProgress) => void;
 }
@@ -58,6 +60,7 @@ export async function* scanReplayFolder(directory: string, options: ReplayFolder
       if (extname(entry.name).toLowerCase() !== ".osr") continue;
       // Windows source keys are case-insensitive; the actual path spelling is retained for opening.
       const sourceKey = key.toLowerCase();
+      if (options.skipKnown?.(sourceKey)) continue;
       try {
         const info = await lstat(locator, { bigint: true });
         if (!info.isFile() || info.isSymbolicLink()) throw new Error("Replay must be a regular file");

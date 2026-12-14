@@ -14,11 +14,13 @@ export const libraryOpenButtonSx = {
 } as const;
 
 export const libraryRefinementSx = {
-  "& .lib-title-row": { display: "flex", alignItems: "center", gap: "20px", minHeight: 40 },
-  "& .lib-title-group": { display: "flex", alignItems: "baseline", gap: "12px", minWidth: 0, flex: "1 1 180px" },
+  // The sidebar and replay panel can leave less room than the viewport suggests.
+  // Wrap the activity block as a unit before it displaces the title or live count.
+  "& .lib-title-row": { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 20px", minHeight: 40 },
+  "& .lib-title-group": { display: "flex", alignItems: "baseline", gap: "12px", minWidth: 0, flex: "1 1 300px" },
   "& .lib-title-group .lib-title": { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   "& .lib-title-count": { whiteSpace: "nowrap", flexShrink: 0, fontSize: 12 },
-  "& .lib-activity": { position: "relative", display: "flex", alignItems: "center", gap: "12px", flex: "0 1 520px", width: 520, minWidth: 0, height: 40, marginLeft: "auto" },
+  "& .lib-activity": { position: "relative", display: "flex", alignItems: "center", gap: "12px", flex: "0 1 520px", width: 520, minWidth: 0, height: 40 },
   "& .lib-activity-copy": { flex: "1 1 auto", minWidth: 0 },
   "& .lib-activity-title": { fontWeight: 500, fontSize: 13, lineHeight: "16px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   "& .lib-activity-detail": { fontFamily: f.mono, fontSize: 11.5, lineHeight: "14px", marginTop: "3px", fontVariantNumeric: "tabular-nums", color: c.textTertiary, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },

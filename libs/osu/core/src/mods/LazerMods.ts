@@ -23,6 +23,11 @@ export interface ResolvedLazerModSettings {
   adjustPitch?: boolean;
   difficultyAdjust?: LazerDifficultyAdjust;
   classic?: LazerClassicSettings;
+  onlyFadeApproachCircles?: boolean;
+  flashlight?: { followDelay: number; sizeMultiplier: number; comboBasedSize: boolean };
+  retries?: number;
+  restart?: boolean;
+  failOnSliderTail?: boolean;
 }
 
 function finiteSetting(value: unknown, min: number, max: number): number | undefined {
@@ -63,6 +68,28 @@ export function resolveLazerModSettings(lazerMods: readonly LazerMod[] = []): Re
       if (value !== undefined) resolved.difficultyAdjust[fields[key]] = value;
     }
   }
+
+  const hidden = lazerMods.find((mod) => mod.acronym === "HD");
+  if (hidden) resolved.onlyFadeApproachCircles = booleanSetting(hidden.settings?.only_fade_approach_circles, false);
+  const light = lazerMods.find((mod) => mod.acronym === "FL");
+  if (light) {
+    // BindableNumber rounds exact half steps to the even multiple.
+    const steps = (n: number) => (n % 2 === 0.5 ? Math.floor(n) : Math.round(n));
+    resolved.flashlight = {
+      followDelay: steps((finiteSetting(light.settings?.follow_delay, 120, 1200) ?? 120) / 120) * 120,
+      sizeMultiplier: steps((finiteSetting(light.settings?.size_multiplier, 0.5, 2) ?? 1) * 10) / 10,
+      comboBasedSize: booleanSetting(light.settings?.combo_based_size, true),
+    };
+  }
+  const easy = lazerMods.find((mod) => mod.acronym === "EZ");
+  if (easy) {
+    const retries = finiteSetting(easy.settings?.retries, 0, 10);
+    resolved.retries = retries !== undefined && Number.isInteger(retries) ? retries : 2;
+  }
+  const perfect = lazerMods.find((mod) => mod.acronym === "PF");
+  const suddenDeath = lazerMods.find((mod) => mod.acronym === "SD");
+  if (perfect || suddenDeath) resolved.restart = booleanSetting((perfect ?? suddenDeath)?.settings?.restart, !!perfect);
+  if (suddenDeath) resolved.failOnSliderTail = booleanSetting(suddenDeath.settings?.fail_on_slider_tail, false);
 
   const classic = lazerMods.find((mod) => mod.acronym === "CL");
   if (classic) {

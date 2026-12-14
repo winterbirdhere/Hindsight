@@ -50,7 +50,8 @@ export class SliderFactory {
   }
 
   private get modHidden() {
-    return this.modSettingsService.modSettings.hidden;
+    return this.modSettingsService.modSettings.hidden &&
+      !this.gameSimulator.getPrimaryBeatmap()?.lazerModSettings.onlyFadeApproachCircles;
   }
 
   private prepareSliderBody(slider: Slider) {

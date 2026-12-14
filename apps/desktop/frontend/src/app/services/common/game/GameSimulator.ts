@@ -70,6 +70,7 @@ import type { CurrentReplayCaptureContext, CurrentReplayProjectedNumericalSnapsh
 import { LIBRARY_NUMERIC_PROJECTION_VERSION } from "../../../../../../shared/library-analysis";
 import {
   buildReplayPerformanceInput,
+  performanceJudgements,
   ReplayPerformanceInput,
 } from "../../analysis/performance/replay-performance-input";
 export { scoringReplayFrames, scoringReplayFramesAsync } from "./ReplayScoringFrames";
@@ -1274,6 +1275,13 @@ export class GameSimulator {
 
   getPrimaryReplay() {
     return this.primaryReplay;
+  }
+
+  /** Ordered combo changes for seekable visual effects, including nested slider judgements. */
+  getComboJudgements() {
+    const mode = this.getRulesetFocus();
+    const state = mode === "lazer" ? this.lazerLastState : this.lastState;
+    return state && this.primaryBeatmap ? performanceJudgements(this.primaryBeatmap, state, mode) : [];
   }
 
   /** Immutable cumulative inputs built once when the primary replay is loaded. */

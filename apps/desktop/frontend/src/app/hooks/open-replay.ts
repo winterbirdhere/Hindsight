@@ -4,8 +4,9 @@ import { releaseActiveActivationFocus } from "../utils/focus";
 
 export interface OpenReplayAction {
   open: () => Promise<void>;
-  /** True while no osu! folder is set. */
+  /** True until an installation has been confirmed. */
   disabled: boolean;
+  lazerOnly: boolean;
   /** The shortcut shown in replay buttons and their accessibility labels. */
   shortcut: string;
 }
@@ -28,5 +29,6 @@ export function useOpenReplayAction(): Pick<OpenReplayAction, "open" | "shortcut
 export function useOpenReplay(): OpenReplayAction {
   const { osuFolderService } = useAnalysisApp();
   const action = useOpenReplayAction();
-  return { ...action, disabled: !osuFolderService.getOsuFolder() };
+  const lazerOnly = osuFolderService.lazerOnly === true;
+  return { ...action, lazerOnly, disabled: !lazerOnly && !osuFolderService.getOsuFolder() };
 }

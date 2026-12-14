@@ -116,6 +116,11 @@ export function createRewindTheater({ rewindSkinsFolder, appPlatform, appVersion
   analyzer.scenarioManager.setLibraryReplaySource({
     acquireForeground: () => library.acquireForeground(),
     open: async (id, signal) => { await library.whenReady(signal); signal.throwIfAborted(); return libraryResources.open(id, signal); },
+    openLazerMap: async (md5, signal) => {
+      await library.whenReady(signal);
+      signal.throwIfAborted();
+      return libraryResources.openLazerMap(md5, signal);
+    },
   });
   const common = container.get(CommonManagers);
   if (lifecycle.enabled) lifecycle.record("theater-ready", container, {

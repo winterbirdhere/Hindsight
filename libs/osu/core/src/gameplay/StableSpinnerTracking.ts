@@ -122,7 +122,9 @@ export function advanceStableSpinnerBody(
       targetVelocity > velocity
         ? Math.min(targetVelocity - velocity, step)
         : Math.max(targetVelocity - velocity, -step);
-    velocity = Math.max(-0.05, Math.min(velocity, 0.05));
+    // Stable overrides the smoothed velocity before integrating rotation.
+    // SO is clockwise at 0.03 radians per map ms, even without a held key.
+    velocity = previous.stableSpunOut ? 0.03 : Math.max(-0.05, Math.min(velocity, 0.05));
     const rotation = Math.fround(velocity * elapsed);
     halfTurns = Math.fround(halfTurns + Math.min(1, Math.abs(Math.fround(rotation / Math.PI))));
     signedRotation = Math.fround(signedRotation + Math.fround((rotation * 180) / Math.PI));
@@ -152,7 +154,7 @@ export function advanceStableSpinnerToTime(
   let state = previous;
   const through = Math.min(Math.floor(time), Math.ceil(spinner.endTime) - 1);
   for (let tick = Math.floor(Math.max(bodyTime, spinner.startTime)) + 1; tick <= through; tick++) {
-    if (!(state.stableTargetVelocity || state.stableAngularVelocity)) {
+    if (!(state.stableSpunOut || state.stableTargetVelocity || state.stableAngularVelocity)) {
       state = { ...state, stableLastBodyTime: through };
       bodyTime = through;
       break;

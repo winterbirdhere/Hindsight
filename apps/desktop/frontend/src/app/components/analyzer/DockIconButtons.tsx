@@ -65,7 +65,11 @@ export function useDockLabelsHidden(): boolean {
 
 /** The label of a dock text button: hidden below the `md` breakpoint, where only the icon (and its title) remains. */
 export function DockButtonLabel({ children }: { children: ReactNode }) {
-  return <Box component="span" sx={{ display: { xs: "none", md: "inline" } }}>{children}</Box>;
+  return (
+    <Box component="span" sx={{ display: { xs: "none", md: "inline" } }}>
+      {children}
+    </Box>
+  );
 }
 
 /** The open mode's button (Settings): a quiet filled state, never a box around a box. */
@@ -113,35 +117,63 @@ export function AudioButton() {
 }
 
 export function HiddenButton() {
-  const { setHidden, hidden } = useModControls();
+  const { setHidden, hidden, hasFlashlight, flashlight, setFlashlight } = useModControls();
   const handleClick = useCallback(() => setHidden(!hidden), [hidden, setHidden]);
 
   return (
-    <Tooltip title={hidden ? "Hidden on (F)" : "Hidden off (F)"}>
-      <IconButton
-        size="small"
-        aria-label="Toggle Hidden visualization"
-        aria-pressed={hidden}
-        onMouseDown={preventPointerFocus}
-        onClick={handleClick}
-        // The mod icon is wider than it is tall: a wider button (same 28 px row height) keeps it uncropped.
-        sx={{ ...dockIconButton, width: 36 }}
-      >
-        <Box
-          component="img"
-          src={FULL_MAP_MOD_ICONS.HIDDEN}
-          alt=""
-          aria-hidden="true"
-          sx={{
-            width: 30,
-            height: "auto",
-            display: "block",
-            opacity: hidden ? 1 : 0.7,
-            filter: hidden ? "none" : "grayscale(0.6) brightness(0.95)",
-          }}
-        />
-      </IconButton>
-    </Tooltip>
+    <>
+      {hasFlashlight && (
+        <Tooltip title={flashlight ? "Flashlight on" : "Flashlight off"}>
+          <IconButton
+            size="small"
+            aria-label="Toggle Flashlight visualization"
+            aria-pressed={flashlight}
+            onMouseDown={preventPointerFocus}
+            onClick={() => setFlashlight(!flashlight)}
+            sx={{ ...dockIconButton, width: 36 }}
+          >
+            <Box
+              component="img"
+              src={FULL_MAP_MOD_ICONS.FLASH_LIGHT}
+              alt=""
+              aria-hidden="true"
+              sx={{
+                width: 30,
+                height: "auto",
+                display: "block",
+                opacity: flashlight ? 1 : 0.7,
+                filter: flashlight ? "none" : "grayscale(0.6) brightness(0.95)",
+              }}
+            />
+          </IconButton>
+        </Tooltip>
+      )}
+      <Tooltip title={hidden ? "Hidden on (F)" : "Hidden off (F)"}>
+        <IconButton
+          size="small"
+          aria-label="Toggle Hidden visualization"
+          aria-pressed={hidden}
+          onMouseDown={preventPointerFocus}
+          onClick={handleClick}
+          // The mod icon is wider than it is tall: a wider button (same 28 px row height) keeps it uncropped.
+          sx={{ ...dockIconButton, width: 36 }}
+        >
+          <Box
+            component="img"
+            src={FULL_MAP_MOD_ICONS.HIDDEN}
+            alt=""
+            aria-hidden="true"
+            sx={{
+              width: 30,
+              height: "auto",
+              display: "block",
+              opacity: hidden ? 1 : 0.7,
+              filter: hidden ? "none" : "grayscale(0.6) brightness(0.95)",
+            }}
+          />
+        </IconButton>
+      </Tooltip>
+    </>
   );
 }
 

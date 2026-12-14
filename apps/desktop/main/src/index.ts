@@ -25,6 +25,7 @@ function isDevelopmentMode() {
 }
 
 let currentOsuFolder: string | null = null;
+let lazerOnly = false;
 
 const rendererAppDevPort = 4200;
 
@@ -112,8 +113,9 @@ function createFrontendWindow() {
   installNavigationGuards(frontend.webContents, frontendURL, (url) => shell.openExternal(url));
   registerAppShortcuts(frontend);
 
-  ipcMain.on("osuFolderChanged", (_event, folder: string) => {
+  ipcMain.on("osuFolderChanged", (_event, folder: string, confirmedLazer?: boolean) => {
     currentOsuFolder = folder || null;
+    lazerOnly = !currentOsuFolder && confirmedLazer === true;
   });
 
   // In DEV mode we want to utilize hot reloading, therefore we are going to connect to the development server.
@@ -189,9 +191,9 @@ function handleActivate() {
 
 async function openReplay() {
   const frontend = windows.frontend;
-  if (!currentOsuFolder) return;
+  if (!currentOsuFolder && !lazerOnly) return;
   const { canceled, filePaths } = await dialog.showOpenDialog({
-    defaultPath: join(currentOsuFolder, "Replays"),
+    ...(currentOsuFolder ? { defaultPath: join(currentOsuFolder, "Replays") } : {}),
     properties: ["openFile"],
     filters: [
       { name: "osu! Replay", extensions: ["osr"] },

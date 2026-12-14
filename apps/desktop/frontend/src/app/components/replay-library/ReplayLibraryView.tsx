@@ -54,6 +54,7 @@ export function libraryCurrentBand(rows: LibraryLayoutRow[], scroll: number, res
 // The query groups by earned PP. Some of the missing group still have timeline peaks.
 const displayBand = (label: string) => label === "No PP data" ? "No earned PP" : label;
 export function libraryBandRailLabel(label: string) {
+  if (label.startsWith("Failed · ")) return "Failed";
   return displayBand(label.replace(/\s+(?:pp|bpm|ms|UR|stars)$/i, "").replace(/★$/, ""));
 }
 
@@ -296,7 +297,8 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   const pagingQueryKey = JSON.stringify(query);
   const pagingBoundary = JSON.stringify([pagingQueryKey, pageStart, page.items[0]?.id, page.items.at(-1)?.id, page.next]);
   const resultsUnavailable = props.resultsUnavailable ?? (!page.items.length && !props.sources.status && !!props.sources.error && !props.loading && !props.updating);
-  const pendingList = view === "list" && props.loading && !props.initialLoading;
+  const pendingPage = props.pendingPage ?? (!!props.initialLoading || (view === "list" && !!props.loading && !hasRows));
+  const pendingList = view === "list" && pendingPage && !props.initialLoading;
   const pendingSubmission = page.revision === undefined && !page.items.length && !resultsUnavailable && (props.loading || props.updating) &&
     query.filters?.some(active => active.field === "submission");
   const onScrollTopChange = props.onScrollTopChange;
@@ -306,13 +308,14 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   const saveId = save?.id ?? selected?.item.id ?? null;
   const sideVisible = dockedSidebar ? sidebarShown : overlay;
   const unknownPPBand = props.bands?.find((band) => band.label === "No PP data");
+  const failedCount = props.bands?.find((band) => band.key === "failed")?.count ?? 0;
   const ppHint =
     (query.sort ?? "pp") === "pp" &&
     !props.bandsNext &&
     props.bands?.reduce((sum, band) => sum + band.count, 0) === page.total &&
     unknownPPBand &&
     unknownPPBand.count > page.total / 2
-      ? { key: unknownPPBand.key, known: page.total - unknownPPBand.count }
+      ? { key: unknownPPBand.key, known: page.total - unknownPPBand.count - failedCount }
       : undefined;
   const hintBandKey = ppHint?.key;
   const rows = useMemo(
@@ -489,7 +492,8 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
       !main.current
     )
       return;
-    const prepend = oldFirst !== newFirst && rows.some(row => row.items.some(entry => entry.item.id === oldFirst));
+    const prepend = pageStart < previous.pageStart && oldFirst !== newFirst &&
+      rows.some(row => row.items.some(entry => entry.item.id === oldFirst));
     const anchored = Math.max(0, libraryReanchorScroll(previous.rows, rows, main.current.scrollTop - resultOffset, prepend) + resultOffset);
     main.current.scrollTop = anchored;
     setScroll(anchored);
@@ -627,6 +631,14 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
     )
     .join(" ");
   const sourceWork = [props.sources.status?.rebuild.state, ...connectedSources.map((source) => source.state)];
+  const scanActive = sourceWork.some(state => state === "scanning" || state === "queued" || state === "waiting-for-viewer");
+  const refreshing = !!props.sources.quickRefreshPending;
+  const quickSources = connectedSources.filter(source => source.kind !== "imported" && source.quickAvailable);
+  const canRefresh = !refreshing && !scanActive && quickSources.length > 0;
+  const refreshHint = refreshing || scanActive ? "A scan is in progress. Open Sources for progress or to stop it."
+    : !props.sources.status ? "Checking available sources…"
+    : !quickSources.length ? "Open Sources and complete Scan now before using Quick refresh."
+    : `Look for new scores and replay files in ${quickSources.map(source => SOURCE_LABELS[source.kind]).join(", ")}. Use Scan now in Sources for changed or removed files.`;
   // Pages are held back while the index updates (for example after osu! stable's map list arrives).
   // Its pending count is index work, not replays, so it is not shown here.
   const indexUpdating = props.updating && props.sources.status?.indexMaintenance?.ready === false;
@@ -732,7 +744,17 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
           <RewindLogo size={24} />
           <strong style={{ fontSize: 15, letterSpacing: "-.02em" }}>Hindsight</strong>
         </div>
-        <span className="lib-spacer" />
+        <span className="lib-spacer lib-refresh-status" role="status" title={props.sources.quickRefreshMessage}>
+          {props.sources.quickRefreshMessage}
+        </span>
+        {props.onQuickRefresh && (
+          <button type="button" className="lib-button lib-refresh" aria-label="Quick refresh" title={refreshHint}
+            aria-disabled={!canRefresh} aria-busy={refreshing}
+            onClick={() => { if (canRefresh) void props.onQuickRefresh?.(); }}>
+            <LibraryIcon name="refresh" />
+            <span className="lib-hide-small">Quick refresh</span>
+          </button>
+        )}
         <button type="button" ref={sourcesButton} className="lib-button" onClick={openSources}>
           <LibraryIcon name="folder" />
           Sources
@@ -860,7 +882,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
               <div className="lib-title-group">
               <h1 className="lib-title">{scopeName}</h1>
               <span className="lib-mono lib-muted lib-title-count">
-                {resultsUnavailable ? "Count unavailable" : pendingSubmission ? "Checking scores…" : props.initialLoading ? "Reading replays…" : `${page.total.toLocaleString()} ${page.total === 1 ? "replay" : "replays"}`}
+                {resultsUnavailable ? "Count unavailable" : pendingSubmission ? "Checking scores…" : pendingPage ? "Reading replays…" : `${page.total.toLocaleString()} ${page.total === 1 ? "replay" : "replays"}`}
               </span>
               </div>
               <LibraryActivity sources={props.sources} loading={props.initialLoading} listedCount={props.scopeCounts?.all}
@@ -1022,15 +1044,13 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
               </div>
             </div>
             <div className="lib-quick">
-              <span className="lib-label" style={{ fontSize: 10 }}>
-                Source
-              </span>
               <div
                 className="lib-row"
                 role="group"
                 aria-label="Quick source filter"
                 style={{ gap: 0, flexWrap: "wrap" }}
               >
+                <span className="lib-label" style={{ fontSize: 10, marginRight: 14 }}>Source</span>
                 {(
                   [
                     ["all", "All"],
@@ -1053,7 +1073,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                       onClick={() => quickFacet("source", kind === "all" ? null : kind)}
                     >
                       {label}
-                      <span className="lib-mono lib-muted" style={{ fontSize: 10 }}>
+                      <span className="lib-mono lib-muted" style={{ fontSize: 10, minWidth: "5ch", textAlign: "right" }}>
                         {kind === "all"
                           ? props.scopeCounts?.all?.toLocaleString()
                           : props.sourceCounts?.[kind]?.toLocaleString()}
@@ -1062,10 +1082,8 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                   );
                 })}
               </div>
-              <span className="lib-label" style={{ fontSize: 10 }}>
-                Grade
-              </span>
               <div className="lib-row" role="group" aria-label="Quick grade filter" style={{ gap: 2 }}>
+                <span className="lib-label" style={{ fontSize: 10, marginRight: 12 }}>Grade</span>
                 {LIBRARY_QUICK_GRADES.map((grade) => {
                   const active = query.filters?.find((f) => f.field === "grade");
                   const chosen = !active || ("values" in active && active.values.includes(grade));
@@ -1208,18 +1226,19 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                 <details><summary>Details</summary><pre>{props.openError.message}</pre></details>
               </div>
             )}
-            {props.loading && (
+            {pendingPage && (
               <p role="status" className="lib-sr">
                 Reading indexed replays…
               </p>
             )}
-            {!props.loading && props.updating && (
+            {!pendingPage && props.updating && !hasRows && (
               <p role="status" className="lib-sr">
                 Updating indexed results…
               </p>
             )}
             {pendingSubmission && !pendingList && <p className="lib-note">Preparing score submission results…</p>}
-            {!page.items.length && !pendingList && !pendingSubmission && (
+            {!page.items.length && !pendingList && !pendingSubmission &&
+              (!pendingPage || (props.initialLoading && !scoped && !query.search && !query.filters?.length)) && (
               <div className="lib-empty">
                 <h2>
                   {resultsUnavailable ? emptyLibraryMessage?.title : page.total
@@ -1315,7 +1334,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                 className="lib-results"
                 role={view === "grid" ? "listbox" : undefined}
                 aria-label={view === "grid" ? "Replays" : undefined}
-                aria-busy={props.loading}
+                aria-busy={pendingPage}
                 style={{ position: "relative" }}
               >
                 <div
@@ -1429,7 +1448,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
               )}
               {/* Page and band reads settle independently. Keep the list's scrollport
                   width stable after the page arrives, until its rail can be shown. */}
-              {view === "list" && (page.items.length > 0 || pendingList) && !props.bands?.length && (
+              {(hasRows || pendingList) && !props.bands?.length && (
                 <div className="lib-rail" aria-hidden="true" style={{ visibility: "hidden" }} />
               )}
             </div>
@@ -1442,6 +1461,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
             collections={collections}
             resources={props.resources}
             sameMap={props.sameMap}
+            sameMapError={props.sameMapError}
             memberships={props.memberships}
             onLoadMoreMemberships={props.onLoadMoreMemberships}
             onOpen={props.onOpen}

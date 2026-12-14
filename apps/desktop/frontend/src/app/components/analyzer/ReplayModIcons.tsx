@@ -30,6 +30,7 @@ export function ReplayModIcons({ mods, height = BADGE_HEIGHT }: { mods: readonly
             component="img"
             src={mod.mod === "LAZER_RULES" ? LAZER_RULES_BADGE_ICON : FULL_MAP_MOD_ICONS[mod.mod]}
             alt={`${mod.name} (${mod.acronym})`}
+            aria-description={mod.mod === "LAZER_RULES" ? undefined : mod.details}
             draggable={false}
             sx={{
               display: "block",

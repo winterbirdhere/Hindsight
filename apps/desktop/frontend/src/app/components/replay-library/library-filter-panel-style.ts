@@ -99,12 +99,24 @@ export const libraryFilterPanelSx = {
   "& .lib-filter-tabs": { marginBottom: "14px" },
   "& .lib-filter-date-choices": { display: "flex", flexDirection: "column", gap: "12px" },
   "& .lib-filter-date-choices .lib-filter-tabs": { marginBottom: 0 },
-  "& .lib-filter-date-recent": { columnGap: "18px" },
+  // Size date targets by the panel, independent of optional count text.
+  "& .lib-filter-date-recent": {
+    display: "grid", gridTemplateColumns: "minmax(0,.78fr) minmax(0,1.06fr) minmax(0,1.16fr)", columnGap: "8px",
+  },
+  "& .lib-filter-date-choices .lib-filter-tab": { minHeight: 26, flexWrap: "wrap", rowGap: 0, whiteSpace: "normal" },
   "& .lib-filter-tabs.lib-filter-date-years": { display: "grid", gridTemplateColumns: "40px minmax(0,1fr)", gap: 0 },
   "& .lib-filter-date-years > :first-child": { fontSize: 12, color: c.textQuaternary },
-  "& .lib-filter-year-list": { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "6px 16px" },
+  "& .lib-filter-year-list": {
+    // Reserve three rows from the first frame so the range inputs don't
+    // move while years arrive. Larger calendars expand in the panel scroller.
+    display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(86px, 100%), 1fr))",
+    gridTemplateRows: "repeat(3, minmax(26px, auto))", alignItems: "baseline", gap: "6px 10px",
+  },
+  "& .lib-filter-year-empty": { gridColumn: "1 / -1", minHeight: 26, fontSize: 12, color: c.textDim },
   "& .lib-filter-year-list .lib-filter-tab": { fontFamily: f.mono, fontSize: 12.5 },
-  "& .lib-filter-date-choices .lib-filter-choice-count": { fontWeight: 400, color: c.textQuaternary },
+  "& .lib-filter-date-choices .lib-filter-choice-count": {
+    fontWeight: 400, color: c.textDim, whiteSpace: "normal", overflowWrap: "anywhere",
+  },
   "& .lib-filter-value-row:has(.lib-filter-date-input)": { marginTop: "16px" },
   "& .lib-filter-tab, & .lib-filter-mod-match label, & .lib-filter-preset, & .lib-filter-mod-summary button": {
     position: "relative", display: "inline-flex", alignItems: "baseline", gap: "5px", padding: "2px 0 5px",
@@ -154,7 +166,12 @@ export const libraryFilterPanelSx = {
   "& .lib-filter-choice-label": { flex: 1, minWidth: 0, overflowWrap: "anywhere", fontSize: 13, color: c.textSecondary },
   "& .lib-filter-choice-row[data-checked=true] .lib-filter-choice-label": { color: c.textPrimary },
   "& .lib-filter-choice-label .lib-note": { fontSize: "inherit", color: c.textDim },
-  "& .lib-filter-choice-count": { marginLeft: "auto", font: `400 11.5px/1.4 ${f.mono}`, color: c.textDim, whiteSpace: "nowrap" },
+  "& .lib-filter-choice-count, & .lib-filter-choice-count-placeholder": {
+    marginLeft: "auto", font: `400 11.5px/1.4 ${f.mono}`, fontVariantNumeric: "tabular-nums", color: c.textDim, whiteSpace: "nowrap",
+  },
+  "& .lib-filter-choice-row > :is(.lib-filter-choice-count, .lib-filter-choice-count-placeholder)": {
+    minWidth: "9ch", flexShrink: 0, textAlign: "right",
+  },
   "& .lib-filter-tab .lib-filter-choice-count": { margin: 0, fontSize: 10.5 },
   "& .lib-filter-date-recent .lib-filter-choice-count": { fontSize: 11 },
   "& .lib-filter-details-link, & .lib-filter-more, & .lib-filter-me > button": {
@@ -184,7 +201,7 @@ export const libraryFilterPanelSx = {
     display: "flex", flexDirection: "column", alignItems: "center", gap: "3px", padding: "6px 0 8px",
     "&[aria-pressed=true]": { boxShadow: "inset 0 -2px 0 var(--grade-color)" },
     "& .lib-filter-grade-letter": { fontSize: 18, fontWeight: 600, lineHeight: 1, color: "var(--grade-color)" },
-    "& .lib-filter-choice-count": { margin: 0, fontSize: 10.5 },
+    "& .lib-filter-choice-count, & .lib-filter-choice-count-placeholder": { margin: 0, fontSize: 10.5 },
   },
   "& .lib-filter-grades[data-empty=false] .lib-filter-grade[aria-pressed=false]": { opacity: 0.42 },
   "& .lib-filter-mod-summary": { display: "flex", alignItems: "baseline", gap: "10px", minHeight: 20, marginBottom: "12px" },

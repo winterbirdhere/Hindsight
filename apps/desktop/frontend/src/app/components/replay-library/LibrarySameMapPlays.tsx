@@ -2,7 +2,7 @@ import { Box } from "@mui/material";
 import { useId, useState } from "react";
 import type { LibraryQueryItem } from "../../../../../shared/library-query";
 import { REWIND_COLORS as c, REWIND_FONTS as f } from "../../styles/tokens";
-import { libraryGradeColor, libraryNumber, libraryPrimaryPp, libraryRelativeDate } from "./library-score-format";
+import { libraryGrade, libraryGradeColor, libraryNumber, libraryPrimaryPp, libraryRelativeDate } from "./library-score-format";
 import { LibraryButton } from "./library-view-controls";
 import type { ReplayLibraryViewProps } from "./library-view-types";
 
@@ -27,12 +27,13 @@ const comparisonStyle = {
   "& [aria-current=true] :is([data-field=date],[data-field=pp])": { color: c.textPrimary },
 } as const;
 
-type Props = Pick<ReplayLibraryViewProps, "sameMap" | "onSelect" | "onShowAllPlays" | "onLoadMorePlays"> & {
+type Props = Pick<ReplayLibraryViewProps, "sameMap" | "sameMapError" | "onSelect" | "onShowAllPlays" | "onLoadMorePlays"> & {
   selected: LibraryQueryItem;
 };
 
 function ComparisonRow({ play, current, onSelect }: { play: LibraryQueryItem; current: boolean; onSelect: Props["onSelect"] }) {
   const { acc, date, miss } = play.values;
+  const grade = libraryGrade(play);
   const { value: pp, peak } = libraryPrimaryPp(play);
   const showPeak = peak && pp !== null;
   const accuracy = acc === null ? "—" : `${libraryNumber(acc, 2)}%`;
@@ -40,13 +41,13 @@ function ComparisonRow({ play, current, onSelect }: { play: LibraryQueryItem; cu
   const when = current ? "this play" : libraryRelativeDate(date);
   const player = play.player ?? "Unknown player";
   const label = [current ? "This play" : when === "—" ? "Date unavailable" : when, player,
-    `Grade ${play.grade ?? "unavailable"}`, `Accuracy ${acc === null ? "unavailable" : accuracy}`,
+    `Grade ${grade ?? "unavailable"}`, `Accuracy ${acc === null ? "unavailable" : accuracy}`,
     miss === null ? "Misses unavailable" : `${libraryNumber(miss)} ${miss === 1 ? "miss" : "misses"}`,
     `${showPeak ? "Peak PP" : "PP"} ${pp === null ? "unavailable" : libraryNumber(pp)}`].join(", ");
   return <button type="button" className="lib-same-map-row" aria-current={current ? true : undefined}
     aria-label={label} title={`${player} · ${fullDate}`} onClick={() => onSelect(play.id)}>
-    <span data-field="grade" style={{ color: libraryGradeColor(play) }} title={`Grade ${play.grade ?? "unavailable"}`}>
-      {play.grade?.replace(/H$/, "") ?? "—"}
+    <span data-field="grade" style={{ color: libraryGradeColor(play) }} title={`Grade ${grade ?? "unavailable"}`}>
+      {grade?.replace(/H$/, "") ?? "—"}
     </span>
     <span data-field="date">{when}</span>
     <span data-field="acc" title="Accuracy">{accuracy}</span>
@@ -59,7 +60,7 @@ function ComparisonRow({ play, current, onSelect }: { play: LibraryQueryItem; cu
   </button>;
 }
 
-export function LibrarySameMapPlays({ selected, sameMap, onSelect, onShowAllPlays, onLoadMorePlays }: Props) {
+export function LibrarySameMapPlays({ selected, sameMap, sameMapError, onSelect, onShowAllPlays, onLoadMorePlays }: Props) {
   const [expanded, setExpanded] = useState(false);
   const headingId = useId(), rowsId = useId();
   const others = sameMap?.items.filter(play => play.id !== selected.id) ?? [];
@@ -71,7 +72,8 @@ export function LibrarySameMapPlays({ selected, sameMap, onSelect, onShowAllPlay
         {expanded ? "Show fewer" : `Show all ${sameMap.total.toLocaleString()} plays`}
       </LibraryButton>}
     </div>
-    {!sameMap ? <p className="lib-note">Loading other plays…</p> : sameMap.total === 0
+    {sameMapError && <p role="status" className="lib-note">Couldn’t load other plays. {sameMapError}</p>}
+    {!sameMap ? !sameMapError && <p className="lib-note">Loading other plays…</p> : sameMap.total === 0
       ? <p className="lib-note">No indexed plays to compare.</p>
       : <div id={rowsId} className="lib-same-map-rows">
           <ComparisonRow play={selected} current onSelect={onSelect} />

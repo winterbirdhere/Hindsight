@@ -77,6 +77,8 @@ export type SpinnerState = {
   completionTime?: number;
   /** Stable's velocity/half-turn model; all fields travel with seek snapshots. */
   stableLastSampleTime?: number;
+  /** Stable automatic rotation, retained when projecting a seek snapshot. */
+  stableSpunOut?: true;
   stableLastBodyTime?: number;
   stableLastSampleAngle?: number;
   stableAverageSampleDuration?: number;

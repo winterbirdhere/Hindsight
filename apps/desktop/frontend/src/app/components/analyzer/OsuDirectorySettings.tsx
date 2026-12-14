@@ -137,7 +137,8 @@ export function OsuDirectorySettings() {
         </FolderButton>
       </Box>
       <Box component="span" sx={hintSx}>
-        Hindsight restarts to apply a new folder.
+        {settings.osuStablePath ? "Hindsight restarts to apply a new folder." :
+          "Adding osu!stable is optional and restarts Hindsight. Manage osu!lazer in Library → Sources."}
       </Box>
       {candidate && (
         <Box sx={{ display: "flex", flexDirection: "column", gap: "6px", pt: "4px" }}>

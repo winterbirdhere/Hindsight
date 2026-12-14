@@ -31,6 +31,7 @@ export interface ReplayFileStamp {
 export interface ReplayFileInspection {
   sha256: string; header: ReplayHeader; stamp: ReplayFileStamp;
   replaySubmission: ReplaySubmission;
+  replayOutcome: ReplayOutcome;
   contentIdentity?: LibraryContentIdentityCertificate;
   /** A hash-bound examination disposition, including inputs that cannot be certified. */
   contentIdentityInspection: { version: "stable-play-v1"; replaySha256: string };
@@ -44,6 +45,7 @@ export function withoutFreshContentIdentity(metadata: Record<string, unknown>): 
 /** Publish only directly from this completed inspection, never from a cached metadata envelope. */
 export function freshContentIdentityMetadata(inspection: ReplayFileInspection) {
   return { contentIdentityInspection: inspection.contentIdentityInspection, replaySubmission: inspection.replaySubmission,
+    replayOutcome: inspection.replayOutcome,
     ...(inspection.contentIdentity ? { contentIdentity: inspection.contentIdentity } : {}) };
 }
 
@@ -52,23 +54,39 @@ interface ReplaySubmission {
   legacyOnlineScoreId?: string; onlineScoreId?: string; scoreInfoPending?: true;
 }
 
+/** A completed inspection can also establish the absence of either observation.
+ * Neither this receipt nor a life sample by itself determines the result. */
+interface ReplayOutcome {
+  version: 1; replaySha256: string; format: ReplayHeader["sourceFormat"];
+  terminalLife?: "positive" | "zero"; rank?: string;
+}
+
 export function fatalReplayInspectionError(error: unknown): boolean {
   return error instanceof LibraryNativeDrainError || (error as { name?: string } | null)?.name === "AbortError";
 }
 
-async function submission(header: ReplayHeader, sha256: string, tail: Buffer, decode?: ReplayBlockDecoder,
-  signal?: AbortSignal): Promise<ReplaySubmission> {
+async function inspectScore(header: ReplayHeader, sha256: string, tail: Buffer, life: ReplayOutcome["terminalLife"],
+  decode?: ReplayBlockDecoder, signal?: AbortSignal, previous?: ReplaySubmission): Promise<Pick<ReplayFileInspection, "replaySubmission" | "replayOutcome">> {
   signal?.throwIfAborted();
   const base = { version: 1 as const, replaySha256: sha256, format: header.sourceFormat };
+  const replayOutcome: ReplayOutcome = { ...base, ...(life ? { terminalLife: life } : {}) };
+  if (previous?.format === "stable" && header.sourceFormat === "stable") return { replaySubmission: previous, replayOutcome };
   const pending = header.nativeScoreInfo && !decode;
   try {
-    const ids = await decodeReplaySubmissionTail(header, tail, decode, signal);
-    return { ...base, ...ids, ...(pending ? { scoreInfoPending: true } : {}) };
+    const { rank, ...ids } = await decodeReplaySubmissionTail(header, tail, decode, signal);
+    signal?.throwIfAborted();
+    if (rank && header.mode === 0 && (header.compressedFrames.length ?? 0) >= 13) replayOutcome.rank = rank;
+    const replaySubmission: ReplaySubmission = { ...base, ...ids };
+    if (pending) replaySubmission.scoreInfoPending = true;
+    if (header.nativeScoreInfo && !ids.onlineScoreId && previous?.format === "lazer" && previous.onlineScoreId)
+      replaySubmission.onlineScoreId = previous.onlineScoreId;
+    return { replaySubmission, replayOutcome };
   } catch (error) {
     if (signal?.aborted || fatalReplayInspectionError(error)) throw error;
     // A transient metadata helper failure leaves the file usable and its fixed ID intact.
     const fixed = await decodeReplaySubmissionTail(header, tail, undefined, signal);
-    return { ...base, ...fixed, scoreInfoPending: true };
+    return { replaySubmission: { ...base, ...fixed, scoreInfoPending: true,
+      ...(previous?.format === "lazer" && previous.onlineScoreId ? { onlineScoreId: previous.onlineScoreId } : {}) }, replayOutcome };
   }
 }
 
@@ -83,12 +101,16 @@ function tailExtent(header: ReplayHeader, size: number) {
 export async function cachedReplayMetadata(path: string, sha256: string, stamp: ReplayFileStamp,
   metadata: Record<string, unknown>, signal?: AbortSignal, decode?: ReplayBlockDecoder): Promise<Record<string, unknown>> {
   const retained = withoutFreshContentIdentity(metadata);
-  const previous = retained.replaySubmission as ReplaySubmission | undefined;
-  if (previous?.version === 1 && previous.replaySha256 === sha256 &&
-      (previous.format === "stable" || previous.format === "lazer") && (!previous.scoreInfoPending || !decode)) return retained;
   signal?.throwIfAborted();
+  const stored = retained.replaySubmission as ReplaySubmission | undefined;
+  const previous = stored?.version === 1 && stored.replaySha256 === sha256 &&
+    (stored.format === "stable" || stored.format === "lazer") ? stored : undefined;
+  const outcome = retained.replayOutcome as ReplayOutcome | undefined;
+  if (previous && (!previous.scoreInfoPending || !decode) && outcome?.version === 1 &&
+    outcome.replaySha256 === sha256 && outcome.format === previous.format) return retained;
   const file = await open(path, "r");
   let header: ReplayHeader, tail: Buffer;
+  let life: ReplayOutcome["terminalLife"];
   try {
     const before = await file.stat({ bigint: true });
     if (!before.isFile() || before.size > BigInt(MAX_REPLAY_BYTES) || !sameSourceStamp(stamp, sourceStamp(before)))
@@ -99,7 +121,7 @@ export async function cachedReplayMetadata(path: string, sha256: string, stamp: 
       signal?.throwIfAborted();
       const { bytesRead } = await file.read(prefix, filled, prefix.length - filled, filled);
       filled += bytesRead;
-      try { header = parseReplayHeader(prefix.subarray(0, filled), size); break; }
+      try { header = parseReplayHeader(prefix.subarray(0, filled), size, value => { life = value; }); break; }
       catch (error) {
         if (!(error as { needsMoreHeader?: boolean }).needsMoreHeader || !bytesRead || filled === prefixLimit) throw error;
         if (filled === prefix.length) {
@@ -108,7 +130,8 @@ export async function cachedReplayMetadata(path: string, sha256: string, stamp: 
       }
     }
     const extent = tailExtent(header, size);
-    tail = Buffer.alloc(extent.length);
+    // A stable location with a current score ID lacks only the header observation.
+    tail = Buffer.alloc(previous?.format === "stable" && header.sourceFormat === "stable" ? 0 : extent.length);
     for (let done = 0; done < tail.length;) {
       signal?.throwIfAborted();
       const { bytesRead } = await file.read(tail, done, tail.length - done, extent.start + done);
@@ -118,7 +141,7 @@ export async function cachedReplayMetadata(path: string, sha256: string, stamp: 
     if (!unchanged(before, await file.stat({ bigint: true })) || !unchanged(before, await stat(path, { bigint: true })))
       throw new Error("Cached replay changed while reading its score ID");
   } finally { await closeSourceHandle(file, signal); }
-  return { ...retained, replaySubmission: await submission(header, sha256, tail, decode, signal) };
+  return { ...retained, ...await inspectScore(header, sha256, tail, life, decode, signal, previous) };
 }
 
 function unchanged(before: BigIntStats, after: BigIntStats): boolean {
@@ -132,7 +155,9 @@ export async function inspectReplayFile(path: string, signal?: AbortSignal,
   if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1 || maximumBytes > MAX_REPLAY_BYTES) throw new Error("Invalid replay inspection byte limit");
   signal?.throwIfAborted();
   const file = await open(path, "r");
-  let snapshot: Omit<ReplayFileInspection, "replaySubmission">;
+  let snapshot: Omit<ReplayFileInspection, "replaySubmission" | "replayOutcome">;
+  let life: ReplayOutcome["terminalLife"];
+  const observeLife = (value: NonNullable<typeof life>) => { life = value; };
   let tail: Buffer = Buffer.alloc(0), tailStart = 0;
   try {
     const before = await file.stat({ bigint: true });
@@ -157,7 +182,7 @@ export async function inspectReplayFile(path: string, signal?: AbortSignal,
       if (!header) {
         const filled = Math.min(position + bytesRead, prefix.length);
         try {
-          header = parseReplayHeader(prefix.subarray(0, filled), size);
+          header = parseReplayHeader(prefix.subarray(0, filled), size, observeLife);
           const extent = tailExtent(header, size);
           tailStart = extent.start; tail = Buffer.alloc(extent.length);
           const frames = header.compressedFrames;
@@ -190,7 +215,7 @@ export async function inspectReplayFile(path: string, signal?: AbortSignal,
     const after = await file.stat({ bigint: true });
     const current = await stat(path, { bigint: true });
     if (!unchanged(before, after) || !unchanged(before, current)) throw new Error("Replay changed while hashing");
-    header ??= parseReplayHeader(prefix, size);
+    header ??= parseReplayHeader(prefix, size, observeLife);
     signal?.throwIfAborted();
     const sha256 = digest.digest("hex");
     let contentIdentity: LibraryContentIdentityCertificate | undefined;
@@ -209,5 +234,5 @@ export async function inspectReplayFile(path: string, signal?: AbortSignal,
       modifiedNs: before.mtimeNs.toString(), changedNs: before.ctimeNs.toString(),
     } };
   } finally { await closeSourceHandle(file, signal); }
-  return { ...snapshot, replaySubmission: await submission(snapshot.header, snapshot.sha256, tail, decodeSubmission, signal) };
+  return { ...snapshot, ...await inspectScore(snapshot.header, snapshot.sha256, tail, life, decodeSubmission, signal) };
 }

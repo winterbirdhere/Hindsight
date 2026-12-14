@@ -2,7 +2,7 @@ import { Box, Typography } from "@mui/material";
 import type { ReactNode } from "react";
 import { useReadoutIdentity } from "../../hooks/readout";
 import { useReplayLoadState } from "../../hooks/replay-load-state";
-import { useAnalysisApp } from "../../providers/TheaterProvider";
+import { useOpenReplay } from "../../hooks/open-replay";
 import type { LoadedMap, ReplayLoadState } from "../../services/manager/replay-load-state";
 import { REWIND_COLORS, REWIND_FONTS } from "../../styles/tokens";
 import { OpenReplayButton } from "./OpenReplayButton";
@@ -125,8 +125,8 @@ function PendingHeader({ state, openButton }: { state: ReplayLoadState; openButt
 export function InspectorHeader() {
   const identity = useReadoutIdentity();
   const loadState = useReplayLoadState();
-  const { osuFolderService } = useAnalysisApp();
-  const openButton = <OpenReplayButton disabled={!osuFolderService.getOsuFolder()} />;
+  const { disabled } = useOpenReplay();
+  const openButton = <OpenReplayButton disabled={disabled} />;
 
   if (loadState.phase === "idle") {
     return (

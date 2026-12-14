@@ -18,6 +18,7 @@ import { LibraryUiCoordinator } from "./services/library/library-ui-coordinator"
 import { LibraryPassiveResourceClient } from "./services/library/library-passive-resource-client";
 import { readLibraryPreferences, saveLibraryPreferences } from "./services/library/library-preferences";
 import { frontendAPI } from "./api";
+import { inspectLazer } from "./services/setup/lazer-setup";
 
 function NormalView() {
   return (
@@ -112,6 +113,14 @@ export function RewindApp() {
   useEffect(() => {
     let active = true;
     let replayRequest = 0;
+    const startRoute = async () => {
+      const folders = theater.analyzer.osuFolderService;
+      if (await folders.hasValidOsuFolderSet()) return "/app/analyzer";
+      if (!folders.lazerOnly) return "/setup";
+      const lazer = await inspectLazer();
+      // A writer can temporarily lock a previously verified database. The Library can still show its index.
+      return lazer.directory || lazer.status === "source-busy" ? "/app/library" : "/setup";
+    };
     const openReplay = async (file: string) => {
       const request = ++replayRequest;
       // Covers both replay buttons and the main-process F2 shortcut. Without
@@ -121,9 +130,11 @@ export function RewindApp() {
       try {
         await theater.common.initialize();
         if (!active || request !== replayRequest) return;
-        const ready = await theater.analyzer.osuFolderService.hasValidOsuFolderSet();
+        // The file's exact map lookup validates lazer. Don't sample the database again for each file.
+        const folders = theater.analyzer.osuFolderService;
+        const configured = folders.lazerOnly || await folders.hasValidOsuFolderSet();
         if (!active || request !== replayRequest) return;
-        if (!ready) {
+        if (!configured) {
           navigateRef.current("/setup");
           return;
         }
@@ -180,7 +191,7 @@ export function RewindApp() {
       // Step 0: the osu! folder. Step 1: the skin, which replay rendering depends
       // on. Finish both before mounting the analyzer so auto-opened and manually
       // opened replays cannot begin with an empty SkinHolder.
-      const hasValidOsuFolder = await theater.analyzer.osuFolderService.hasValidOsuFolderSet();
+      const route = await startRoute();
       if (!active) return;
       setStartup({ stepIndex: 1 });
       if (replayRequest > 0) return;
@@ -189,15 +200,7 @@ export function RewindApp() {
       if (!active || replayRequest > 0) return;
       setStartup({ stepIndex: 2 });
 
-      if (!hasValidOsuFolder) {
-        console.log("osu! folder was not set, redirecting to the setup screen.");
-        navigateRef.current("/setup");
-      } else {
-        console.log(`osu! folder = ${theater.analyzer.osuFolderService.getOsuFolder()}`);
-        console.log(`osu!/Songs folder = ${theater.analyzer.osuFolderService.songsFolder$.getValue()}`);
-        console.log(`osu!/Replays folder = ${theater.analyzer.osuFolderService.replaysFolder$.getValue()}`);
-        navigateRef.current("/app/analyzer");
-      }
+      navigateRef.current(route);
     }
     void initialize().catch((error) => {
       if (active) console.error("Could not initialize Hindsight", error);

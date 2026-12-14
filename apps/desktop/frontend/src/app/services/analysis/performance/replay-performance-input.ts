@@ -196,10 +196,11 @@ function* performanceJudgementSteps(beatmap:Beatmap,state:GameState,mode:Perform
     } else {
       const judgement = state.spinnerVerdict[id];
       if (!judgement) continue;
-      // Stable Spun Out rotation is not reconstructed by this evaluator.
-      const spinnerSpinScore = beatmap.appliedMods.includes("SPUN_OUT")
+      const rotation = state.spinnerState.get(id);
+      // Unmarked legacy snapshots may only contain motion from the recorded cursor.
+      const spinnerSpinScore = beatmap.appliedMods.includes("SPUN_OUT") && !rotation?.stableSpunOut
         ? undefined
-        : stableSpinnerSpinScore(state.spinnerState.get(id));
+        : stableSpinnerSpinScore(rotation);
       events.push({
         sourceId: id,
         objectIndex,

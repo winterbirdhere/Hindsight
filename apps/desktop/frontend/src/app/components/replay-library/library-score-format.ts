@@ -1,12 +1,44 @@
 import type { LibraryQueryItem } from "../../../../../shared/library-query";
 import { REWIND_COLORS as c } from "../../styles/tokens";
 
-export const libraryConfirmedFC = (item: LibraryQueryItem) => item.comboTier === "pfc" || item.comboTier === "fc";
+/** An explicit null is an unresolved result, even if a recorded outcome exists.
+ * Only older rows omit result and use the former recorded/confirmed combo rule. */
+export function libraryPlayResult(item: LibraryQueryItem) {
+  if (item.result !== undefined) return item.result;
+  if (item.completion === "passed" || item.completion === "failed") return item.completion;
+  return item.comboTier === "fc" || item.comboTier === "pfc" ? "passed" : null;
+}
+
+export const libraryComboTier = (item: LibraryQueryItem) =>
+  libraryPlayResult(item) === "passed" ? item.comboTier ?? "none" : "none";
+export const libraryConfirmedFC = (item: LibraryQueryItem) => libraryComboTier(item) !== "none";
+
+export const libraryFailedLabel = "Failed · no pp awarded";
+export function libraryResultDescription(item: LibraryQueryItem) {
+  const result = libraryPlayResult(item);
+  if (!result) return { result: "unknown", evidence: undefined, label: "Unknown", reason: "Missing or conflicting evidence" };
+  const evidence = item.result === undefined ? (item.completion === result ? "recorded" : "combo") : item.resultEvidence;
+  const label = result === "failed" ? libraryFailedLabel : "Passed";
+  const reasons = {
+    recorded: "Recorded result",
+    score: result === "failed" ? "Saved lazer rank F" : "Saved lazer rank",
+    health: "Inferred from 0% life at the end",
+    analysis: "Inferred from replay analysis",
+    combo: item.comboTier === "pfc" ? "Perfect full combo"
+      : item.comboReason === "analysis" ? "Full combo confirmed by replay analysis" : "Full combo confirmed by the score",
+  };
+  return { result, evidence, label, reason: evidence ? reasons[evidence] : undefined };
+}
+
+export function libraryGrade(item: LibraryQueryItem) {
+  if (libraryPlayResult(item) === "failed") return "F";
+  return item.result !== undefined && item.grade === "F" ? null : item.grade;
+}
 
 // The timeline can have a measured peak without enough evidence for earned PP.
 // This is a display choice only. Filters, ordering and result evidence use the original fields.
 export function libraryPrimaryPp(item: LibraryQueryItem) {
-  const peak = item.completion === "failed" ||
+  const peak = libraryPlayResult(item) === "failed" ||
     (item.values.pp === null && item.values.peak !== null && !libraryConfirmedFC(item));
   return { value: peak ? item.values.peak : item.values.pp, peak };
 }
@@ -19,8 +51,8 @@ export function libraryPlaybackHint(item: LibraryQueryItem) {
   return undefined;
 }
 
-export const libraryGradeColor = (item: Pick<LibraryQueryItem, "grade" | "mods">) => {
-  const grade = item.grade?.replace(/H$/, "");
+export const libraryGradeColor = (item: LibraryQueryItem | Pick<LibraryQueryItem, "grade" | "mods">) => {
+  const grade = ("completion" in item ? libraryGrade(item) : item.grade)?.replace(/H$/, "");
   if (
     (grade === "S" || grade === "SS") &&
     (item.grade?.endsWith("H") || item.mods?.some((m) => m === "HD" || m === "FL"))

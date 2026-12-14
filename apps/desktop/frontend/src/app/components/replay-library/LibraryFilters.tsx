@@ -127,9 +127,9 @@ const filterCopy: Record<LibraryFilterField, { description: string; help: string
   mods: { description: "require or exclude mods", help: "DT and NC match separately. Choose No other mods to match just your selection." },
   acc: { description: "at least, at most or between", help: "Accuracy as shown on the result screen." },
   miss: { description: "none, at most or a range", help: "Zero misses can still include slider breaks. For full combos, use Result." },
-  pp: { description: "performance points", help: "Failed plays and plays without PP data never match." },
+  pp: { description: "performance points", help: "Only earned PP counts. Failed plays and plays with only a peak value are excluded." },
   grade: { description: "SS to D, F for failed", help: "The same choice as the Grade buttons beside Source." },
-  result: { description: "passed, FC, PFC, failed", help: "FC includes PFC, and both count as Passed." },
+  result: { description: "passed, FC, PFC, failed", help: "Passed can include misses and combo breaks. FC includes PFC, and both count as Passed." },
   submission: { description: "online, offline, unknown", help: "Online scores have a saved online score ID." },
   player: { description: "who played, or Me", help: "Me matches every name you’ve listed. Other players stay separate." },
   playedon: { description: "stable, lazer, unknown", help: "The client that recorded the play, not where Hindsight found it." },
@@ -372,6 +372,10 @@ export function LibraryFilters({
   const facetPopulation = JSON.stringify([field, relativeDate ? localDay : null, { ...query, cursor: undefined,
     filters: query.filters?.filter(filter => filter.field !== field) }]);
   const facetScope = JSON.stringify([facetPopulation, facetFind]);
+  const sourceStatus = sources?.status;
+  const updatingCounts = !resultsUnavailable && (sourceStatus?.rebuild.state === "scanning" ||
+    sourceStatus?.sources.some(source => source.enabled && source.state === "scanning") === true);
+  const previousLabels = useRef<{ population: string; items: typeof facets } | null>(null);
   const facetBatch = useRef<{ cancelled: boolean; running: boolean; pages: number; cursorRevision?: string } | null>(null);
   const [facetRead, setFacetRead] = useState<{ scope: string; revision?: string } | null>(null);
   const [facetSource, setFacetSource] = useState<{ scope: string; revision?: string } | null>(null);
@@ -423,6 +427,9 @@ export function LibraryFilters({
   useEffect(() => {
     const batch = facetBatch.current;
     if (!readsFacets || managingNames || !batch || batch.cancelled || batch.running) return;
+    // Fixed lists already have labels. Read dynamic lists once per search while
+    // scanning, then refresh the whole open range when the source settles.
+    if (updatingCounts && field && (staticFacets[field] || (facetSource?.scope === facetScope && !facetError))) return;
     if (facetRead?.scope === facetScope && facetRead.revision === page.revision) return;
     batch.running = true;
     setFacetLoading(true);
@@ -443,7 +450,7 @@ export function LibraryFilters({
     // Same-scope revisions coalesce behind the active read; only a new editor
     // scope cancels it. Reader function identities do not restart work.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [facetScope, page.revision, facetRead, facetLoading, readsFacets, managingNames]);
+  }, [facetScope, page.revision, facetRead, facetLoading, readsFacets, managingNames, updatingCounts]);
   const moreFacets = () => {
     const batch = facetBatch.current;
     if (!field || !facetNext || facetLoading || !batch || batch.cancelled || batch.running) return;
@@ -475,12 +482,20 @@ export function LibraryFilters({
   };
   const livePage = !loading && !updating && !resultsUnavailable && (!relativeDate || page !== dayPage.current.stale);
   const dateOptions = useLibraryFilterDateOptions({
-    open: field === "played", query, revision: page.revision, ready: livePage, readPage: onReadFilterDatePage,
+    open: field === "played", query, revision: page.revision, ready: livePage, scanning: updatingCounts, readPage: onReadFilterDatePage,
   });
-  const canShowFacets = livePage && query.scope?.kind !== "recent" && !facetError;
+  const canShowFacets = !updatingCounts && livePage && query.scope?.kind !== "recent" && !facetError;
   const freshFacets = canShowFacets && facetSource?.scope === facetScope &&
     !!facetSource.revision && facetSource.revision === page.revision;
-  const currentRows = facetSource?.scope === facetScope ? facets : [];
+  // The editor already narrows names locally. Keep those matches mounted
+  // through the round trip, without carrying a count or cursor across searches.
+  useLayoutEffect(() => {
+    if (previousLabels.current?.population !== facetPopulation) previousLabels.current = null;
+    if ((field === "player" || field === "mapper") && facetSource?.scope === facetScope &&
+        (!facetFind || !previousLabels.current)) previousLabels.current = { population: facetPopulation, items: facets };
+  }, [field, facetFind, facetScope, facetPopulation, facetSource, facets]);
+  const currentRows = facetSource?.scope === facetScope ? facets :
+    !facetError && previousLabels.current?.population === facetPopulation ? previousLabels.current.items : [];
   const facetCounts = new Map(currentRows.map(row => [row.value, freshFacets ? row.count : undefined]));
   // Player matching ignores case, but the indexed facet groups original spellings.
   // Until the search's last page arrives, another spelling can still contribute.
@@ -519,9 +534,6 @@ export function LibraryFilters({
       count: field === "player" ? allPlayerCounts?.get(row.value.toLowerCase()) : facetCounts.get(row.value),
     }));
   const preparing = libraryQueryErrorCode(facetError) === "library-query-updating";
-  const sourceStatus = sources?.status;
-  const updatingCounts = !resultsUnavailable && (sourceStatus?.rebuild.state === "scanning" ||
-    sourceStatus?.sources.some(source => source.enabled && source.state === "scanning"));
   const count = !updatingCounts && livePage && !preparing && JSON.stringify(draft) === JSON.stringify(active) ? page.total : undefined;
   const groupLabel = FILTER_GROUPS.find(group => field && group.fields.includes(field))?.label;
   const directoryTerm = directoryFind.trim().toLowerCase();
@@ -562,7 +574,8 @@ export function LibraryFilters({
       <LibraryButton className="lib-filter-close" aria-label="Close filters" onClick={close}><LibraryIcon name="close" /></LibraryButton>
     </div>
     {managingNames ? <div className="lib-filter-body">
-      <LibraryMyNames names={savedNames} allPlayerCounts={allPlayerCounts} scope={facetScope} revision={page.revision} ready={livePage}
+      <LibraryMyNames names={savedNames} allPlayerCounts={allPlayerCounts} scope={facetScope}
+        revision={updatingCounts ? undefined : page.revision} ready={updatingCounts || livePage}
         onFacets={onFacets} onBack={() => manageNames(false)}
         onSave={async names => {
           if (!onSaveMyNames) throw new Error("My names settings are unavailable.");
@@ -608,7 +621,7 @@ export function LibraryFilters({
         {numericFields.includes(field)
           ? <LibraryNumericFilterEditor key={field} field={field} value={draft} onChange={apply} {...dateOptions} />
           : <LibraryChoiceFilterEditor key={field} field={field} value={draft} onChange={apply} rows={rows} find={find}
-              onFind={setFind} more={!!facetNext} loading={facetLoading} onMore={moreFacets} myNames={myNames}
+              onFind={setFind} more={!!facetNext && facetSource?.scope === facetScope} loading={facetLoading} onMore={moreFacets} myNames={myNames}
               savedNames={savedNames} meCount={meCount} canManageNames={!!onSaveMyNames} onManageNames={() => manageNames(true)} />}
         {preparing && <p className="lib-note" aria-live="polite">{field === "submission" ? "Preparing score submission counts…" : "Preparing filter counts…"}</p>}
         {!!facetError && !preparing && <div role="alert" className="lib-problem">

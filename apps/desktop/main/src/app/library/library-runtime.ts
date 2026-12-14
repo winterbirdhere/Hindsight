@@ -8,7 +8,7 @@ import { LibraryMainOwner } from "./library-main-owner";
 import { LibraryProcessClient } from "./library-process-client";
 import { assertLibrarySender, LibraryMainApi } from "./library-ipc";
 import { readNativePreference, saveNativePreference } from "./library-native-preference";
-import { LazerSource } from "./sources/lazer-source";
+import { defaultLazerDirectory, LazerSource } from "./sources/lazer-source";
 import { LIBRARY_RESOURCE_CHANNEL } from "../../../../shared/library-resources";
 import { REPLAY_SOURCE_FILE } from "../replay-source";
 import { LibraryResourceApi } from "./library-resource-ipc";
@@ -133,7 +133,8 @@ export function registerLibraryRuntime(nativeExecutable: () => string): { close(
     passive=new LibraryPassiveResourceApi(new LibraryPassiveResources(passiveSelector,artworkCache),path=>shell.showItemInFolder(path));
     resources = new LibraryResourceApi(new LibraryReplayOpener({ metadata: (method, args) => owner.request(method, args), resources: resourceClient,
       currentReplay:{bind:(input,assertCurrent)=>currentReplay!.bind(input,assertCurrent),release:receipt=>currentReplay!.release(receipt)} }));
-    api = new LibraryMainApi({ owner,
+    const defaultNativeDirectory = defaultLazerDirectory(app.getPath("appData"));
+    api = new LibraryMainApi({ owner, defaultNativeDirectory,
       sourceMutationHeld:()=>sourceMutation.held,
       receiveCurrentReplay:(value,assertCurrent)=>currentReplay!.receive(value,assertCurrent),
       readNativeDirectory: () => readNativePreference(directory), saveNativeDirectory: value => saveNativePreference(directory, value),
@@ -146,7 +147,7 @@ export function registerLibraryRuntime(nativeExecutable: () => string): { close(
       },
       pickNative: async () => {
         const parent = windows.frontend; if (!parent) throw new Error("Replay window is closed");
-        const result = await dialog.showOpenDialog(parent, { title: "Locate osu!lazer installation", properties: ["openDirectory"], defaultPath: join(app.getPath("appData"), "osu") });
+        const result = await dialog.showOpenDialog(parent, { title: "Choose the osu!lazer data folder containing client.realm", properties: ["openDirectory"], defaultPath: defaultNativeDirectory });
         return result.canceled ? null : result.filePaths[0] ?? null;
       },
     });

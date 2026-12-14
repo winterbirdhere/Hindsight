@@ -20,14 +20,17 @@ export function isLibraryExactMapUnavailable(value: unknown): value is LibraryEx
 }
 export type LibraryResourceRequest =
   | { method: "open"; requestId: string; replayId: string }
+  | { method: "open-lazer-map"; requestId: string; beatmapMd5: string }
   | { method: "transfer"; requestId: string; kind: "replay" | "map" | "asset"; name?: string }
   | { method: "chunk"; requestId: string; transferId: string; offset: number }
   | { method: "release"; requestId: string };
 /** No source path, storage ticket or native process configuration crosses to the renderer. */
-export interface LibraryReplayHandle {
-  requestId: string; replayId: string; sourceKind: LibrarySourceKind;
-  replaySha256: string; beatmapMd5: string; mapSha256: string;
+export interface LibraryMapHandle {
+  requestId: string; beatmapMd5: string; mapSha256: string;
   storyboards: string[]; assetManifestComplete: boolean;
+}
+export interface LibraryReplayHandle extends LibraryMapHandle {
+  replayId: string; sourceKind: LibrarySourceKind; replaySha256: string;
   currentReplay?: LibraryCurrentReplayReceipt;
 }
 /** unavailable is asset-only; id is empty, bytes is zero, and no transfer was allocated. */

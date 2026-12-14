@@ -29,7 +29,7 @@ assert.equal(child.error, undefined);
 assert.equal(child.status, 0, child.stderr);
 const response = JSON.parse(child.stdout);
 assert.equal(response.ok, true, response.error);
-assert.equal(response.engineVersion, "2026.730.0-official-pp-v9");
+assert.equal(response.engineVersion, "2026.730.0-official-pp-v10");
 assert.equal(response.timelines[0].error, null);
 assert.equal(response.timelines[0].endpointVerified, true);
 assert(response.timelines[0].final.pp > 0 && response.timelines[0].final.sr > 0);

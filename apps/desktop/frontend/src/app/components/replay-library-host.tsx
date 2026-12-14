@@ -21,7 +21,7 @@ import { preventPointerFocus } from "../utils/focus";
 import { REWIND_COLORS, REWIND_FONTS } from "../styles/tokens";
 import { InspectorKeyboardScope } from "../providers/InspectorProvider";
 import type { ReplayLibraryViewProps } from "./replay-library/library-view-types";
-import { useOpenReplayAction } from "../hooks/open-replay";
+import { useOpenReplay } from "../hooks/open-replay";
 import { ReplayOpeningContext } from "../hooks/replay-load-state";
 import { LibraryWelcome, type LibraryWelcomeResult, type WelcomeMemory } from "./library-welcome/LibraryWelcome";
 import { firstScanRunning, libraryIndexedBefore, libraryWelcomeMode, type LibraryWelcomeMode } from "./library-welcome/welcome-rules";
@@ -199,7 +199,7 @@ export function usePrefersReducedMotion(): boolean {
   return reduced;
 }
 function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordinator }) {
-  const openReplayFile = useOpenReplayAction();
+  const openReplayFile = useOpenReplay();
   const state = useObservable(() => coordinator.view.state$, coordinator.view.snapshot());
   if (state.page !== null) coordinatorsWithLibraryPage.add(coordinator);
   const subscribe = useCallback(
@@ -345,6 +345,7 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
       revealRequest={state.revealRequest ?? undefined}
       focusRequest={state.focusRequest ?? undefined}
       loading={state.loading || (state.page === null && !terminalPageFailure)}
+      pendingPage={state.page === null && !previous && !terminalPageFailure}
       initialLoading={!coordinatorsWithLibraryPage.has(coordinator) && state.page === null && !terminalPageFailure}
       loadingMore={state.loadingMore}
       loadingDirection={state.loadingDirection}
@@ -366,12 +367,13 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
       onSaveMyNames={(names) => coordinator.saveMyNames(names)}
       resources={auxiliary.resources}
       sameMap={auxiliary.sameMap}
+      sameMapError={auxiliary.sameMapError}
       nowPlaying={nowPlaying}
       failureReturnQuery={state.failureReturnQuery}
       onQueryChange={(query, action) => void coordinator.commitQuery(query, action)}
       onSelect={(id) => void coordinator.select(id)}
       onOpen={(id, options) => void coordinator.open(id, options)}
-      onOpenReplayFile={openReplayFile.open}
+      onOpenReplayFile={openReplayFile.disabled ? undefined : openReplayFile.open}
       onRetryAnalysis={(id) => void coordinator.retryAnalysis(id)}
       onReturnToViewer={() => coordinator.returnToViewer()}
       onRevealFile={(id) => void coordinator.revealFile(id)}
@@ -407,6 +409,7 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
       }
       onCollectionDelete={(collectionId) => void coordinator.mutate({ method: "collection-delete", collectionId })}
       onSourceAction={(input) => coordinator.sourceAction(input)}
+      onQuickRefresh={() => coordinator.quickRefresh()}
       onLocateStable={() => void coordinator.locateStable()}
       onAnalysisSettings={(settings) => void coordinator.analysisSettings(settings)}
     />

@@ -41,7 +41,7 @@ import { SliderTextureManager } from "../renderers/components/sliders/SliderText
 import { isLazerReplay } from "../../model/OsuReplay";
 import { findCursorIntroSkip } from "./replay-cursor-frames";
 import { formatReplayMods, IDLE_LOAD_STATE, LoadedMap, ReplayLoadState } from "./replay-load-state";
-import type { LibraryReplayResources } from "../library/library-replay-resources";
+import type { LazerMapResources, LibraryReplayResources } from "../library/library-replay-resources";
 import { LibraryResourceCleanupError } from "../library/library-replay-resources";
 import { isLibraryCurrentReplayReceipt } from "../../../../../shared/library-current-replay";
 import type { LibraryCurrentReplayReceipt } from "../../../../../shared/library-current-replay";
@@ -58,6 +58,7 @@ function firstObjectTime(beatmap: Beatmap): number | undefined {
 
 interface LibraryReplaySource {
   open(id: string, signal: AbortSignal): Promise<LibraryReplayResources>;
+  openLazerMap?(md5: string, signal: AbortSignal): Promise<LazerMapResources | undefined>;
   acquireForeground(): () => void;
 }
 
@@ -126,7 +127,7 @@ export class ScenarioManager {
   private initialized = false;
   private beforeReplayChange?: () => Promise<void>;
   private librarySource?: LibraryReplaySource;
-  private libraryOwner?: { controller: AbortController; opening: Promise<LibraryReplayResources> };
+  private libraryOwner?: { controller: AbortController; opening: Promise<LibraryReplayResources | LazerMapResources | undefined> };
   private libraryCandidate?: LibraryCandidate;
   private candidateSequence = 0;
   private candidateRetirement: Promise<void> = Promise.resolve();
@@ -219,6 +220,8 @@ export class ScenarioManager {
     this.comparisonLoadSequence += 1;
     this.gameClock.clear();
     this.replayManager.setMainReplay(null);
+    this.modSettingsService.setHidden(false);
+    this.modSettingsService.setFlashlight(false);
     this.replayManager.setComparisonCursorSource(null);
     this.audioEngine.destroy();
     this.hitSoundEngine.clear();
@@ -239,7 +242,7 @@ export class ScenarioManager {
     const owner = this.libraryOwner; this.libraryOwner = undefined;
     if (owner) {
       owner.controller.abort();
-      const retiring = owner.opening.then(resources => resources.close(), error => {
+      const retiring = owner.opening.then(resources => resources?.close(), error => {
         if (error instanceof LibraryResourceCleanupError) throw error;
         // The resource client releases even a failed/stalled open. Keep that failure
         // observable while allowing replacement after the cancelled acquisition settles.
@@ -410,7 +413,7 @@ export class ScenarioManager {
       if (prepared?.owner.controller.signal.aborted) return false;
       this.scenario$.next({ status: "LOADING" });
       this.loadState$.next({ phase: "loading", step: "read-replay", ...(fromLibrary ? {} : { fileName: basename(replayId) }) });
-      let resources: LibraryReplayResources | undefined;
+      let resources: LibraryReplayResources | LazerMapResources | undefined;
       if (fromLibrary) {
         if (this.libraryCleanupFailure) throw this.libraryCleanupFailure;
         if (!prepared) throw new Error("Library replay was not prepared");
@@ -441,6 +444,29 @@ export class ScenarioManager {
       if (resources) {
         rawBlueprint = prepared?.rawBlueprint;
         beatmapContentSha256 = resources.handle.mapSha256;
+      } else if (this.osuFolderService.lazerOnly) {
+        if (this.libraryCleanupFailure) throw this.libraryCleanupFailure;
+        if (!this.librarySource?.openLazerMap) throw new Error("The osu!lazer map source is unavailable.");
+        if (!/^[a-f0-9]{32}$/.test(checksum)) throw new Error("The replay has an invalid beatmap checksum.");
+        // Own the pending lookup before yielding. A new file or Clear can cancel it along with the media.
+        const controller = new AbortController();
+        const opening = this.librarySource.openLazerMap(checksum, controller.signal);
+        this.libraryOwner = { controller, opening };
+        try {
+          resources = await opening;
+        } catch (error) {
+          if (loadSequence !== this.loadSequence) return false;
+          if (error instanceof LibraryResourceCleanupError) throw error;
+          const message = error instanceof Error ? error.message : "";
+          if (/source-busy|source is busy/.test(message)) throw new Error("Close osu!lazer and try opening the replay again.");
+          if (message.includes("map-ambiguous")) throw new Error("Multiple osu!lazer beatmaps match this replay. Check your installed copies.");
+          throw new Error("Couldn’t verify the beatmap in osu!lazer. Check the data folder in Library → Sources and try again.");
+        }
+        if (loadSequence !== this.loadSequence) return false;
+        if (resources) {
+          rawBlueprint = await resources.map();
+          beatmapContentSha256 = resources.handle.mapSha256;
+        } else this.libraryOwner = undefined;
       } else {
         const map = preparedFile ?? await this.readExactFileMap(checksum, () => loadSequence === this.loadSequence);
         if (loadSequence !== this.loadSequence) return false;
@@ -525,8 +551,7 @@ export class ScenarioManager {
       const baseRate = beatmap.gameClockRate;
 
       this.modSettingsService.setHidden(modHidden);
-      // Not supported yet
-      this.modSettingsService.setFlashlight(false);
+      this.modSettingsService.setFlashlight(replay.mods.includes("FLASH_LIGHT"));
 
       this.gameClock.setBaseRate(baseRate);
       this.gameClock.setSpeed(1.0);
@@ -538,8 +563,9 @@ export class ScenarioManager {
 
       // F2/drop/file loads remain unbound unless main supplied verified indexed identity.
       // Recording provenance is independent of comparison focus and playback speed.
-      const receipt = resources && issuedReceipt && issuedReceipt.replayId === resources.handle.replayId &&
-        issuedReceipt.replaySha256 === resources.handle.replaySha256 && issuedReceipt.replaySha256 === replay.replayContentSha256 &&
+      const indexed = prepared?.resources.handle;
+      const receipt = indexed && issuedReceipt && issuedReceipt.replayId === indexed.replayId &&
+        issuedReceipt.replaySha256 === indexed.replaySha256 && issuedReceipt.replaySha256 === replay.replayContentSha256 &&
         issuedReceipt.mapSha256 === beatmapContentSha256 && issuedReceipt.mapMd5 === checksum ? issuedReceipt : undefined;
       const libraryReuseBinding = receipt ? currentReplayBinding(receipt,
         isLazerReplay(replay) ? beatmap.lazerModSettings.classic ? "lazer-classic" : "lazer" : "stable",
@@ -568,10 +594,10 @@ export class ScenarioManager {
       this.gameLoop.startTicker();
       const replaySha256 = replay.replayContentSha256;
       if (replaySha256 && /^[a-f0-9]{64}$/.test(replaySha256) && beatmapContentSha256 && /^[a-f0-9]{64}$/.test(beatmapContentSha256) &&
-        /^[a-f0-9]{32}$/.test(checksum) && (!resources || (resources.handle.replaySha256 === replaySha256 && resources.handle.beatmapMd5 === checksum))) {
+        /^[a-f0-9]{32}$/.test(checksum) && (!indexed || (indexed.replaySha256 === replaySha256 && indexed.beatmapMd5 === checksum))) {
         this.fullMapComboIdentity = Object.freeze({ replaySha256, mapSha256: beatmapContentSha256, mapMd5: checksum,
           ruleset: isLazerReplay(replay) ? beatmap.lazerModSettings.classic ? "lazer-classic" : "lazer" : "stable",
-          ...(resources ? { replayId: resources.handle.replayId } : {}) });
+          ...(indexed ? { replayId: indexed.replayId } : {}) });
       }
       this.scenario$.next({ status: "DONE" });
       this.loadState$.next({ phase: "ready" });
@@ -651,6 +677,7 @@ export class ScenarioManager {
     this.gameClock.setSpeed(1.0);
     this.gameClock.seekTo(0);
     this.modSettingsService.setHidden(false);
+    this.modSettingsService.setFlashlight(false);
     this.replayManager.setMainReplay(null);
     this.clearReplayComparison();
   }

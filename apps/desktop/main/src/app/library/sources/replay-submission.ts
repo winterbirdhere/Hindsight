@@ -10,43 +10,41 @@ const MAX_SIGNED_ID = "9223372036854775807";
 const UNKNOWN_LENGTH = BigInt("18446744073709551615");
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
-interface SubmissionIds {
+interface ScoreTail {
   legacyOnlineScoreId?: string;
   onlineScoreId?: string;
+  rank?: string;
 }
 
 // JSON.parse validates the whole document, but converts numbers to doubles and collapses duplicate
-// keys. Find the single top-level ID in its original spelling. The bounded scan skips whole strings,
-// including escaped quotes, so nested fields and quoted JSON cannot supply an ID.
-function modernId(text: string): string | undefined {
+// keys. Validate the two independent top-level fields separately. Nested fields and quoted JSON
+// cannot supply either the ID or rank, and a bad ID must not suppress a usable recorded rank.
+function modernScore(text: string): ScoreTail {
   const info: unknown = JSON.parse(text);
-  if (
-    !info ||
-    typeof info !== "object" ||
-    Array.isArray(info) ||
-    typeof (info as Record<string, unknown>).online_id !== "number"
-  ) {
-    return undefined;
-  }
+  if (!info || typeof info !== "object" || Array.isArray(info)) return {};
   const tokens = /[[\]{}]|"(?:[^"\\]|\\.)*"(\s*:)?/g;
   const integer = /\s*(-1|0|[1-9][0-9]{0,18})\s*(?=[,}])/y;
   let depth = 0;
   let id: string | undefined;
-  let found = false;
+  let ids = 0, ranks = 0;
   for (let token = tokens.exec(text); token; token = tokens.exec(text)) {
     const first = token[0][0];
     if (first === "[" || first === "{") depth++;
     else if (first === "]" || first === "}") depth--;
     else if (depth === 1 && token[1]) {
-      const key = token[0].slice(0, -token[1].length);
-      if (key !== '"online_id"' && (!key.includes("\\") || JSON.parse(key) !== "online_id")) continue;
-      if (found) return undefined;
-      found = true;
+      const key = JSON.parse(token[0].slice(0, -token[1].length));
+      if (key === "rank") ranks++;
+      if (key !== "online_id") continue;
+      ids++;
       integer.lastIndex = tokens.lastIndex;
       id = integer.exec(text)?.[1];
     }
   }
-  return id && (id.length < MAX_SIGNED_ID.length || id <= MAX_SIGNED_ID) ? id : undefined;
+  const fields: ScoreTail = {};
+  if (ids === 1 && id && (id.length < MAX_SIGNED_ID.length || id <= MAX_SIGNED_ID)) fields.onlineScoreId = id;
+  const rank = (info as Record<string, unknown>).rank;
+  if (ranks === 1 && typeof rank === "string" && /^(?:XH?|SSH?|SH?|[ABCDF])$/i.test(rank)) fields.rank = rank.toUpperCase();
+  return fields;
 }
 
 /** Input starts at the end of the declared frame block. Only the injected, cancellable score-info
@@ -56,7 +54,7 @@ export async function decodeReplaySubmissionTail(
   tail: Buffer,
   decode?: ReplayBlockDecoder,
   signal?: AbortSignal,
-): Promise<SubmissionIds> {
+): Promise<ScoreTail> {
   signal?.throwIfAborted();
   const { version } = header;
   if (version < 20121008 || tail.length > MAX_SUBMISSION_TAIL_BYTES) return {};
@@ -65,7 +63,7 @@ export async function decodeReplaySubmissionTail(
   const stableTargetPractice = version < 30_000_000 && (header.modsBitmask & (1 << 23)) !== 0;
   if (tail.length < width + (stableTargetPractice ? 8 : 0)) return {};
   const legacyId = width === 8 ? tail.readBigInt64LE() : BigInt(tail.readInt32LE());
-  const ids: SubmissionIds = legacyId >= BigInt(-1) ? { legacyOnlineScoreId: legacyId.toString() } : {};
+  const ids: ScoreTail = legacyId >= BigInt(-1) ? { legacyOnlineScoreId: legacyId.toString() } : {};
 
   // LegacyScoreDecoder reads the signed legacy ID at a fixed offset regardless of later extensions.
   // In the lazer encoder, writeModSpecificData is empty and the byte-array length follows the ID.
@@ -87,8 +85,7 @@ export async function decodeReplaySubmissionTail(
   )
     return ids;
   try {
-    const online = modernId(utf8.decode(bytes));
-    if (online !== undefined) ids.onlineScoreId = online;
+    return { ...ids, ...modernScore(utf8.decode(bytes)) };
   } catch (error) {
     // A malformed JSON document or invalid UTF-8 has no usable modern ID.
     if (

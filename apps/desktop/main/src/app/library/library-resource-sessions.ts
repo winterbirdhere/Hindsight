@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import type { LibraryOpenLocation, LibraryOpenMap } from "./library-store";
-import type { PreparedLibraryReplay, PreparedLibraryMap } from "./library-selected-resources";
+import type { PreparedLibraryReplay, PreparedLibraryMap, LibraryMapSelection } from "./library-selected-resources";
 import { LibraryAssetUnavailableError } from "./library-resource-errors";
 import { LibraryAnalysisGate, LibraryYieldAcknowledgement } from "../../../../shared/library-analysis-gate";
 import { setImmediate } from "timers/promises";
@@ -27,7 +27,7 @@ interface SelectedSourceAttempt {
 interface ResourceDependencies {
   resolveForegroundMap?(directory:string,md5:string,signal:AbortSignal):Promise<LazerSourceInspection>;
   prepareReplay(ticket: LibraryOpenLocation, signal: AbortSignal, checkpoint: () => Promise<void>): Promise<PreparedLibraryReplay>;
-  prepareMap(replay: PreparedLibraryReplay, map: LibraryOpenMap | undefined, signal: AbortSignal, checkpoint: () => Promise<void>): Promise<PreparedLibraryMap>;
+  prepareMap(replay: LibraryMapSelection, map: LibraryOpenMap | undefined, signal: AbortSignal, checkpoint: () => Promise<void>): Promise<PreparedLibraryMap>;
   preparePerformanceMap?(ticket:LibraryOpenLocation,map:LibraryOpenMap|undefined,signal:AbortSignal,checkpoint:()=>Promise<void>):Promise<LibraryPerformanceMapResource>;
   preparePerformanceScore?(ticket:LibraryOpenLocation,signal:AbortSignal,checkpoint:()=>Promise<void>):Promise<LibraryPerformanceScoreEvidence>;
   createPerformanceWorker?(beatmap: string, signal: AbortSignal): PerformanceWorker;
@@ -38,6 +38,7 @@ interface ResourceDependencies {
 interface Session {
   controller: AbortController;
   replay?: PreparedLibraryReplay;
+  fileMapMd5?: string;
   map?: PreparedLibraryMap;
   performance?:LibraryPerformanceMapResource;
   performanceWorker?: PerformanceWorker;
@@ -178,13 +179,24 @@ export class LibraryResourceSessions {
     });
   }
 
-  async begin(id: string, ticket: LibraryOpenLocation) {
+  private reserve(id: string): Session {
     if (this.closed) throw new Error("Resource sessions closed");
     if (this.performanceSession || this.performanceDrain) throw new Error("Performance resource session owns this peer");
     if (!id || id.length > 128 || this.sessions.has(id)) throw new Error("Invalid resource session identity");
     if (this.sessions.size >= 2) throw new Error("Resource session limit reached");
     const session: Session = { controller: new AbortController() };
     this.sessions.set(id, session);
+    return session;
+  }
+
+  beginFileMap(id: string, md5: string): null {
+    if (this.gate || !/^[a-f0-9]{32}$/.test(md5)) throw new Error("Invalid foreground file map");
+    this.reserve(id).fileMapMd5 = md5;
+    return null;
+  }
+
+  async begin(id: string, ticket: LibraryOpenLocation) {
+    const session = this.reserve(id);
     try {
       return await this.run(id, async signal => {
         const replay = await this.dependencies.prepareReplay(ticket, signal, this.checkpoint); signal.throwIfAborted();
@@ -207,7 +219,7 @@ export class LibraryResourceSessions {
     if (this.gate || !resolve) throw Error("Map discovery requires foreground resources");
     return this.run(id,async signal=>{
       const session=this.session(id);
-      if (!session.replay || session.replay.data.beatmapMD5!==md5 || session.map)
+      if ((session.replay?.data.beatmapMD5 ?? session.fileMapMd5) !== md5 || session.map)
         throw Error("Map discovery requires the selected replay and its exact map identity");
       const inspection=await resolve(directory,md5,signal);
       signal.throwIfAborted();
@@ -218,9 +230,12 @@ export class LibraryResourceSessions {
   prepareMap(id: string, candidate?: LibraryOpenMap) {
     return this.run(id, async signal => {
       const session = this.session(id);
-      if (!session.replay) throw new Error("Replay preparation is incomplete");
+      const selection = session.replay ?? (session.fileMapMd5 && { data: { beatmapMD5: session.fileMapMd5 } });
+      if (!selection) throw new Error("Replay preparation is incomplete");
+      if (session.fileMapMd5 && (candidate?.kind !== "lazer" || candidate.md5 !== session.fileMapMd5))
+        throw new Error("Expected the file's exact lazer beatmap");
       if (session.map) throw new Error("Selected map is already prepared");
-      const map = await this.dependencies.prepareMap(session.replay, candidate, signal, this.checkpoint); signal.throwIfAborted();
+      const map = await this.dependencies.prepareMap(selection, candidate, signal, this.checkpoint); signal.throwIfAborted();
       session.map = map;
       return { md5: map.map.md5, sha256: map.map.sha256, bytes: map.map.bytes.length, ticket: map.ticket,
         storyboards: map.storyboards, assetManifestComplete: map.assetManifestComplete };

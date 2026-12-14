@@ -20,6 +20,7 @@ export function assertLibrarySender(event: { sender: Sender; senderFrame: unknow
 interface Dependencies {
   owner: Pick<LibraryMainOwner, "configure" | "request" | "retry" | "setViewerDemand" | "close">;
   readNativeDirectory(): Promise<string | undefined>;
+  defaultNativeDirectory: string;
   saveNativeDirectory(directory: string): Promise<void>;
   pickImports(): Promise<string[] | null>;
   pickNative(): Promise<string | null>;
@@ -112,8 +113,8 @@ export function validateLibraryPassiveRequest(method:string,args:unknown):void {
 }
 function request(value: unknown): LibraryRequest {
   if (!object(value) || typeof value.method!=="string" || Buffer.byteLength(JSON.stringify(value)) > (queryOperation(value.method)?256:96) * 1024) throw new Error("Invalid library request");
-  const keys: Record<string, string[]> = { configure: ["stable"], status: [], retry: [], "import-replays": [], "locate-lazer": [],
-    rebuild: [], "rebuild-stop": [], scan: ["sourceId"], stop: ["sourceId"], "source-enabled": ["sourceId", "enabled"], "update-mode": ["mode"],
+  const keys: Record<string, string[]> = { configure: ["stable"], status: [], retry: [], "import-replays": [], "inspect-lazer": [], "locate-lazer": [],
+    rebuild: [], "rebuild-stop": [], scan: ["sourceId", "quick"], stop: ["sourceId"], "source-enabled": ["sourceId", "enabled"], "update-mode": ["mode"],
     ...queryKeys,"collection-create":["name","parentId","replayId"],"collection-rename":["collectionId","name"],"collection-delete":["collectionId","referencedIds"],
     "replay-review":["replayId","review"],"replay-favourite":["replayId","favourite"],"collection-membership":["replayId","collectionId","included"],
     "player-names-set":["names"],
@@ -124,6 +125,7 @@ function request(value: unknown): LibraryRequest {
   if (!Object.prototype.hasOwnProperty.call(keys, method) || Object.keys(value).some(key => key !== "method" && !keys[method].includes(key)))
     throw new Error("Unknown library operation");
   if (keys[method].includes("sourceId") && (typeof value.sourceId !== "string" || !value.sourceId || value.sourceId.length > 128)) throw new Error("Invalid source identity");
+  if (method === "scan" && value.quick !== undefined && typeof value.quick !== "boolean") throw new Error("Invalid quick refresh flag");
   if (method === "source-enabled" && typeof value.enabled !== "boolean") throw new Error("Invalid source state");
   if (method === "update-mode" && (typeof value.mode!=="string"||!["auto", "launch", "manual"].includes(value.mode))) throw new Error("Invalid update mode");
   if (method === "configure" && value.stable !== null && (!object(value.stable) || !path(value.stable.directory) || !path(value.stable.songsRoot) ||
@@ -161,16 +163,30 @@ export class LibraryMainApi {
   constructor(private readonly deps: Dependencies) {}
   get sourceConfigurationBusy():boolean{return this.configurationPending>0||this.picker||this.inspections.size>0||this.saves.size>0;}
   private checkOpen(): void { if (this.closed) throw new Error("Library API is closed"); }
-  private async configure(stable: LibraryStableInstallation | null, assertCurrent: () => void): Promise<void> {
+  private nativeDirectory(): Promise<string | undefined> {
     this.nativePreference ??= this.deps.readNativeDirectory().catch(error => { this.preferenceFailed = true; throw error; });
-    const native = await this.nativePreference; this.checkOpen(); assertCurrent();
+    return this.nativePreference;
+  }
+  private async inspect(directory: string, assertCurrent: () => void) {
+    this.checkOpen(); assertCurrent();
+    if (!path(directory)) throw new Error("Invalid native installation directory");
+    const inspection = this.deps.inspectNative(directory, this.abort.signal);
+    this.inspections.add(inspection);
+    try {
+      const result = await inspection;
+      this.checkOpen(); assertCurrent();
+      return result;
+    } finally { this.inspections.delete(inspection); }
+  }
+  private async configure(stable: LibraryStableInstallation | null, assertCurrent: () => void): Promise<void> {
+    const native = await this.nativeDirectory(); this.checkOpen(); assertCurrent();
     const config = { stable, ...(!this.configured && native ? { lazerDirectory: native } : {}) };
     this.configured = true; await this.deps.owner.configure(config);
   }
   async receive(value: unknown, assertCurrent: () => void): Promise<unknown> {
     assertCurrent(); this.checkOpen(); const input = request(value);
-    const configuration=["configure","retry","locate-lazer","import-replays"].includes(input.method);
-    if(this.deps.sourceMutationHeld?.()&&["configure","retry","locate-lazer","import-replays","scan","rebuild","source-enabled"].includes(input.method))
+    const configuration=["configure","retry","inspect-lazer","locate-lazer","import-replays"].includes(input.method);
+    if(this.deps.sourceMutationHeld?.()&&["configure","retry","inspect-lazer","locate-lazer","import-replays","scan","rebuild","source-enabled"].includes(input.method))
       throw new Error("Source deletion is active");
     if (this.pending >= 64 || (this.pending >= 32 && !["stop","rebuild-stop","analysis-settings","query-snapshot-release","current-replay-release"].includes(input.method))) throw new Error("Library request queue is busy");
     this.pending++;
@@ -191,6 +207,12 @@ export class LibraryMainApi {
         } else await this.deps.owner.retry();
         return null;
       }
+      if (input.method === "inspect-lazer") {
+        // Inspect only the Library source. Never accept a path or return the helper's sample scores.
+        const directory = (await this.nativeDirectory()) ?? this.deps.defaultNativeDirectory;
+        const { ok, status } = await this.inspect(directory, assertCurrent);
+        return ok && status === "ready" ? { status, directory } : { status };
+      }
       if (input.method === "import-replays" || input.method === "locate-lazer") {
         if (this.picker) throw new Error("A library file dialog is already open");
         this.picker = true;
@@ -203,11 +225,7 @@ export class LibraryMainApi {
           }
           const directory = await this.deps.pickNative(); this.checkOpen(); assertCurrent();
           if (!directory) return null;
-          if (!path(directory)) throw new Error("Invalid native installation directory");
-          const inspection = this.deps.inspectNative(directory, this.abort.signal); this.inspections.add(inspection);
-          let result: Awaited<typeof inspection>;
-          try { result = await inspection; } finally { this.inspections.delete(inspection); }
-          this.checkOpen(); assertCurrent();
+          const result = await this.inspect(directory, assertCurrent);
           if (!result.ok) throw new Error("Native lazer source: " + result.status);
           const saving = this.deps.saveNativeDirectory(directory); this.saves.add(saving);
           try {

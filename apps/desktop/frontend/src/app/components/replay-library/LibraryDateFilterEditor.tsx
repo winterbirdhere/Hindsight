@@ -91,15 +91,39 @@ export function LibraryDateFilterEditor({ value, onChange, dateCounts, years = [
     ownChange.current = undefined;
   }
 
-  const sortedYears = [...years].sort((a, b) => b.year - a.year);
+  const lastSelectedYear = useRef<number | null>(null);
+  const sortedYears = [...years];
+  // A click can precede its query echo. Keep the selected shortcut mounted
+  // through that gap, even if a new inventory no longer contains this year.
+  if (typeof draft.choice === "number" && draft.choice === lastSelectedYear.current &&
+      !sortedYears.some(row => row.year === draft.choice)) {
+    sortedYears.push({ year: draft.choice });
+  }
+  sortedYears.sort((a, b) => b.year - a.year);
   // A saved year with no indexed plays still opens with both of its original dates.
   const selected =
     typeof draft.choice === "number" && !sortedYears.some((row) => row.year === draft.choice) ? "custom" : draft.choice;
   const choices: Choice[] = [...recent, ...sortedYears.map((row) => row.year), "custom"];
+  const yearOrder = sortedYears.map(row => row.year).join(",");
+
+  useLayoutEffect(() => {
+    lastSelectedYear.current = typeof selected === "number" ? selected : null;
+  }, [selected]);
 
   useLayoutEffect(() => {
     group.current?.querySelector<HTMLButtonElement>("[tabindex='0']")?.focus();
   }, []);
+
+  useLayoutEffect(() => {
+    // Late year rows can push a saved year or an active input below the
+    // scrollport. Keep focus and the caret in place. Counts never scroll it.
+    const body = group.current?.closest<HTMLElement>(".lib-filter-body");
+    const target = document.activeElement;
+    if (!body || !target || !body.contains(target)) return;
+    const bounds = body.getBoundingClientRect(), focused = target.getBoundingClientRect();
+    if (focused.bottom > bounds.bottom) body.scrollTop += focused.bottom - bounds.bottom + 4;
+    else if (focused.top < bounds.top) body.scrollTop -= bounds.top - focused.top + 4;
+  }, [yearOrder]);
 
   function publish(next: DateFilter | null) {
     const key = dateKey(next);
@@ -240,6 +264,7 @@ export function LibraryDateFilterEditor({ value, onChange, dateCounts, years = [
         <div className="lib-filter-tabs lib-filter-date-years">
           <span>Year</span>
           <div className="lib-filter-year-list">
+            {!sortedYears.length && <span className="lib-filter-year-empty">No years to show yet</span>}
             {sortedYears.map((row) => radio(row.year, String(row.year), row.count))}
           </div>
         </div>

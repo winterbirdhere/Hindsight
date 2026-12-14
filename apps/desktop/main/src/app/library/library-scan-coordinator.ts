@@ -51,7 +51,7 @@ export class LibraryScanCoordinator {
   private acknowledgements: (() => void)[] = [];
 
   constructor(private readonly store: LibraryStore, private readonly adapters: Readonly<Record<string, SourceScanAdapter>>,
-    private readonly onStatus: (status: SourceScanStatus, statusOnly?: true) => void = () => undefined,
+    private readonly onStatus: (status: SourceScanStatus, statusOnly?: true, intent?: LibraryResourceScanIntent) => void = () => undefined,
     private readonly sparse?:SparseObserver) {}
 
   private sparseScan(sourceId:string):SparseScan {
@@ -84,7 +84,7 @@ export class LibraryScanCoordinator {
     // at most four same-phase updates/second; status() always has the actual count.
     if (transition || task.lastProgressAt === undefined || now - task.lastProgressAt >= 250) {
       task.lastProgressAt = now;
-      try { this.onStatus(this.status(sourceId), true); } catch { /* Observer does not own the scan. */ }
+      try { this.onStatus(this.status(sourceId), true, task.resourceIntent); } catch { /* Observer does not own the scan. */ }
       if(this.sparse)this.sparse({kind:"scan",scan:this.sparseScan(sourceId)});
     }
   }
@@ -92,7 +92,7 @@ export class LibraryScanCoordinator {
     const status = { ...this.status(sourceId), state, error, failureReason };
     this.states.set(sourceId, status);
     // A disconnected observer must not own or poison the source queue.
-    try { this.onStatus({ ...status }); } catch { /* State remains available through status(). */ }
+    try { this.onStatus({ ...status }, undefined, this.tasks.get(sourceId)?.resourceIntent); } catch { /* State remains available through status(). */ }
     if(this.sparse)this.sparse({kind:"scan",scan:this.sparseScan(sourceId)});
   }
   private acknowledge(): void { for (const done of this.acknowledgements.splice(0)) done(); }
@@ -136,10 +136,11 @@ export class LibraryScanCoordinator {
 
   scan(sourceId: string, resourceIntent: LibraryResourceScanIntent = "refresh"): Promise<void> {
     if (this.closed) return Promise.reject(new Error("Library scan coordinator is closed"));
-    resourceIntent = resourceIntent === "check" ? "check" : "refresh";
+    if (resourceIntent !== "check" && resourceIntent !== "quick") resourceIntent = "refresh";
     const existing = this.tasks.get(sourceId);
     if (existing) {
-      if (resourceIntent === "refresh" && existing.resourceIntent === "check") existing.dirty = true;
+      if (resourceIntent === "refresh" && existing.resourceIntent !== "refresh" ||
+          resourceIntent === "check" && existing.resourceIntent === "quick") existing.dirty = true;
       return existing.done;
     }
     if (!Object.prototype.hasOwnProperty.call(this.adapters, sourceId)) return Promise.reject(new Error("Unknown library source"));
@@ -154,12 +155,16 @@ export class LibraryScanCoordinator {
       try {
         await this.checkpoint(sourceId, signal);
         task.generation = this.store.beginScan(sourceId);
+        const skipKnown = resourceIntent === "quick" ? this.store.quickScanLookup(sourceId, task.generation) : undefined;
         this.progress(sourceId, task, { phase: "checking-replays", completed: 0, unit: "replay-observations" });
-        for await (const row of this.adapters[sourceId]({ signal, resourceIntent, checkpoint: () => this.checkpoint(sourceId, signal),
+        for await (const row of this.adapters[sourceId]({ signal, resourceIntent, skipKnown, checkpoint: () => this.checkpoint(sourceId, signal),
           waitForNative:work=>this.waitForNative(sourceId,signal,work),
           onProgress: value => this.progress(sourceId, task, value),
           cached: async key => this.store.sourceObservation(sourceId, key) })) {
           await this.checkpoint(sourceId, signal);
+          // Quick publishes one final observation. Recheck here after any viewer pause or
+          // explicit import, even when the adapter filtered the key before reading its bytes.
+          if (skipKnown && (row.metadata.fileState === "indexing" || skipKnown(row.sourceKey))) continue;
           // A valid resource can have unusually large source JSON/header strings. Keep the
           // identity/openability, explicitly omit the whole over-budget projection, and continue
           // later records. Never truncate mod settings into different playable semantics.
@@ -174,7 +179,8 @@ export class LibraryScanCoordinator {
         await this.checkpoint(sourceId, signal);
         const progress = this.status(sourceId).progress;
         if (progress) this.progress(sourceId, task, { ...progress, phase: "committing" });
-        this.store.finishScan(sourceId, task.generation);
+        if (skipKnown) this.store.finishQuickScan(sourceId, task.generation);
+        else this.store.finishScan(sourceId, task.generation);
         complete = true;
         this.update(sourceId, "complete");
       } catch (error) {

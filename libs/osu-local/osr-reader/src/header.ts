@@ -29,11 +29,29 @@ class HeaderError extends Error {
   constructor(message: string, readonly needsMoreHeader = false) { super(message); }
 }
 
+/** The bounded graph is optional. A malformed sample or disagreement at the
+ * latest timestamp makes health unavailable without invalidating the replay. */
+function terminalLife(graph: string): "positive" | "zero" | undefined {
+  const sample = /(-?\d+)\|(0(?:\.\d+)?|1(?:\.0+)?)(?:,|$)/y;
+  let latest = -Infinity, life: "positive" | "zero" | undefined;
+  while (sample.lastIndex < graph.length) {
+    const point = sample.exec(graph);
+    if (!point) return;
+    const time = Number(point[1]);
+    if (!Number.isSafeInteger(time)) return;
+    // A tiny decimal must never underflow into evidence of zero health.
+    const value = /[1-9]/.test(point[2]) ? "positive" : "zero";
+    if (time > latest) { latest = time; life = value; }
+    else if (time === latest && value !== life) life = undefined;
+  }
+  return latest >= 0 ? life : undefined;
+}
+
 /** Saved header projection only: no frame decoding, trailer parsing, completion or FC inference.
  * Native >=30000000 needs source/trailer metadata before exact statistics/mod settings are usable.
  * `fileSize` allows a bounded prefix; the caller must bind observations to a later content hash.
  */
-export function parseReplayHeader(bytes: Buffer, fileSize = bytes.length): ReplayHeader {
+export function parseReplayHeader(bytes: Buffer, fileSize = bytes.length, observeLife?: (life: "positive" | "zero") => void): ReplayHeader {
   if (!Number.isSafeInteger(fileSize) || fileSize < bytes.length || fileSize > MAX_REPLAY_BYTES)
     throw new HeaderError("Invalid replay size");
   let offset = 0;
@@ -77,13 +95,18 @@ export function parseReplayHeader(bytes: Buffer, fileSize = bytes.length): Repla
   const perfect = byte();
   if (perfect > 1) throw new HeaderError("Invalid replay perfect-combo flag");
   const modsBitmask = int32();
-  string(); // Life-bar samples are not completion proof, and are not retained in the library index.
+  const graph = string();
   const ticks = bytes.readBigInt64LE(take(8));
   if (ticks < BigInt(0) || ticks > LAST_DOTNET_TICK) throw new HeaderError("Invalid replay timestamp");
   const length = int32();
   // The legacy reader accepts any negative as null. Accept only its canonical -1 sentinel.
   if (length < -1) throw new HeaderError("Invalid compressed replay length");
   if (length > fileSize - offset) throw new HeaderError("Truncated compressed replay payload");
+  // Keep the saved header contract identical for score matching and deletion.
+  if (observeLife && mode === 0 && version < 30_000_000 && length >= 13) {
+    const life = terminalLife(graph);
+    if (life) observeLife(life);
+  }
   return {
     mode, version, beatmapMD5: beatmapMD5.toLowerCase(), player, replayMD5, counts, score, maxCombo,
     perfectComboFlag: perfect === 1, modsBitmask, playedAtTicks: ticks.toString(),

@@ -59,6 +59,8 @@ export interface LibraryViewResources {
   stripError?: string;
 }
 export interface LibraryViewSources {
+  quickRefreshPending?: boolean;
+  quickRefreshMessage?: string;
   status: LibraryStatus | null;
   analysis: LibraryAnalysisSettings;
   analysisLoading?: boolean;
@@ -88,6 +90,8 @@ export interface ReplayLibraryViewProps {
   loading?: boolean;
   /** The first query page is still pending; retained-page refreshes are separate. */
   initialLoading?: boolean;
+  /** No page has arrived for this query. A retained empty result is a real page. */
+  pendingPage?: boolean;
   loadingMore?: boolean;
   loadingDirection?: "before" | "after" | null;
   paginationError?: { direction: "before" | "after"; message: string } | null;
@@ -103,6 +107,7 @@ export interface ReplayLibraryViewProps {
   sourceCounts?: Partial<Record<"stable" | "replays" | "lazer" | "imported", number>>;
   resources?: Readonly<Record<string, LibraryViewResources | undefined>>;
   sameMap?: { items: LibraryQueryItem[]; total: number; next?: string };
+  sameMapError?: string;
   memberships?: {
     replayId: string;
     ids: string[];
@@ -157,6 +162,7 @@ export interface ReplayLibraryViewProps {
   onCollectionRename(id: string, name: string): void;
   onCollectionDelete(id: string): void;
   onSourceAction(action: LibraryRequest): void | Promise<LibraryImportSummary | undefined>;
+  onQuickRefresh?(): Promise<void>;
   onLocateStable(): void;
   onAnalysisSettings(settings: LibraryAnalysisSettings): void;
   onShowAllPlays?(id: string): void;

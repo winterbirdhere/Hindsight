@@ -6,7 +6,8 @@ import type { LibraryMetricResult, LibraryMetricTargetInput } from "../../../../
 import { LIBRARY_NUMERIC_PROJECTION_VERSION } from "../../../../shared/library-analysis";
 import { LIBRARY_QUERY_ALGORITHM_SOURCE_REVISION } from "../../../../shared/library-incident-semantic-revision";
 import { libraryKnownNonstandardSql, libraryRecordedCompletionSql, libraryRecordingClientSql, libraryStablePerfectSql } from "./library-recorded-evidence";
-import { libraryComboEvidence } from "./library-combo-evidence";
+import { COMBO, libraryComboEvidence } from "./library-combo-evidence";
+import { libraryOutcomeEvidence } from "./library-outcome-evidence";
 import { LibraryScoreSubmissionIndex } from "./library-score-submission";
 import { STABLE_RELAX_SCORE_REASON } from "./library-performance-versions";
 import { libraryRxClockCertificate } from "../../../../shared/replay-library-metrics";
@@ -44,10 +45,32 @@ const numericalSlot="stage='S' AND slot='numerical'";
 const commonFcPayload=`${numericalSlot} AND json_valid(payload) AND json_extract(payload,'$.fields.fc.value')=1
   AND json_extract(payload,'$.fields.comboLosses.value')=0`;
 
+// The same bound observations are used for a newly indexed play and an older
+// row being read during repair. Unavailable locations may retain verified data.
+const observations=(id:string)=>`(SELECT json_group_array(json_object('metadata',l.metadata,'sha256',l.sha256))
+  FROM locations l JOIN sources s ON s.id=l.source_id
+  WHERE l.replay_id=${id} AND s.enabled=1 AND s.configured=1)`;
+// Only a displayed failed play needs the distinction between a saved failure
+// signal and a certified numerical failure. Keep metadata out of list rows.
+export const libraryObservedFailureSql=`SELECT library_outcome_evidence(NULL,NULL,NULL,NULL,?,NULL,${observations("?")}) AS outcome`;
+
+export const resolvedCompletionSql=(outcome:string,combo:string)=>`CASE ${outcome}
+  WHEN 'conflict' THEN NULL WHEN 'pending' THEN NULL WHEN 'failed' THEN 'failed' WHEN 'passed' THEN 'passed'
+  ELSE CASE WHEN ${combo}>0 THEN 'passed' END END`;
+export const resolvedComboSql=(outcome:string,combo:string)=>`CASE ${outcome}
+  WHEN 'conflict' THEN ${COMBO.conflict} WHEN 'pending' THEN NULL WHEN 'failed' THEN ${COMBO.failed} ELSE ${combo} END`;
+
 /** A stale projection is read through the same classifier as the normal writer.
  * Only exact target/result joins participate, including retained metric owners. */
 export function libraryCurrentComboSql(id:string,mapMd5:string,contentOwners:boolean,
   indexedPayloads=false,indexedTargets=false,positiveOnly=false,cache=false):string {
+  return currentEvidenceSql("combo",id,mapMd5,contentOwners,indexedPayloads,indexedTargets,positiveOnly,cache);
+}
+export function libraryCurrentOutcomeSql(id:string,mapMd5:string,contentOwners:boolean,cache:boolean):string {
+  return currentEvidenceSql("outcome",id,mapMd5,contentOwners,false,false,false,cache);
+}
+function currentEvidenceSql(kind:"combo"|"outcome",id:string,mapMd5:string,contentOwners:boolean,
+  indexedPayloads:boolean,indexedTargets:boolean,positiveOnly:boolean,cache:boolean):string {
   const owner=contentOwners?`coalesce((SELECT owner_id FROM content_identity_metric_owners WHERE replay_id=${id}),${id})`:id;
   const target=(alias:string,stage:string,slot:string,replay:string,index="")=>
     `LEFT JOIN metric_targets ${alias}${index} ON ${alias}.replay_id=${replay} AND ${alias}.stage='${stage}' AND ${alias}.slot='${slot}'`;
@@ -55,21 +78,23 @@ export function libraryCurrentComboSql(id:string,mapMd5:string,contentOwners:boo
     AND ${alias}.stage=${t}.stage AND ${alias}.producer_version=${t}.producer_version AND ${alias}.input_key=${t}.input_key`;
   const keys="replay_id=t.replay_id AND input_key=t.input_key AND producer_version=t.producer_version";
   const payload=indexedPayloads?`coalesce((SELECT payload FROM metric_results INDEXED BY query_v2_fc_payloads WHERE ${keys} AND ${commonFcPayload}),n.payload)`:"n.payload";
-  const classify=`library_combo_evidence(h.payload,${payload},t.producer_version,p.payload,${libraryStablePerfectSql(id,"r.metadata")},${mapMd5})`;
-  const classifier=cache?`library_remember_combo(${id},${classify})`:classify;
+  const classify=kind==="outcome"
+    ? `library_outcome_evidence(h.payload,n.payload,t.producer_version,p.payload,${mapMd5},r.metadata,${observations(id)})`
+    : `library_combo_evidence(h.payload,${payload},t.producer_version,p.payload,${libraryStablePerfectSql(id,"r.metadata")},${mapMd5})`;
+  const classifier=cache?`library_remember_${kind}(${id},${classify})`:classify;
   // With neither a score nor a current reconstruction no positive tier is possible.
   const lookup=`(SELECT ${positiveOnly?`CASE WHEN h.payload IS NOT NULL OR t.producer_version='${LIBRARY_NUMERIC_PROJECTION_VERSION}' THEN ${classifier} END`:classifier}
     FROM replays r ${target("ht","H","source-score",id)} ${result("h","ht")}
     ${target("t","S","numerical",owner,indexedTargets?" INDEXED BY query_v2_fc_targets":"")} ${result("n","t")}
     ${target("pt","P","calculated-map",owner)} ${result("p","pt")} WHERE r.id=${id})`;
-  return cache?`coalesce(library_cached_combo(${id}),${lookup})`:lookup;
+  return cache?`coalesce(library_cached_${kind}(${id}),${lookup})`:lookup;
 }
 export const libraryRecordedPerfectComboSql = (h:string,p:string):string => `CASE WHEN ${number(h,"maxCombo")}>=0 AND ${number(p,"exactMapMaxCombo")}>0 THEN ${number(h,"maxCombo")}=${number(p,"exactMapMaxCombo")} END`;
 const registeredPlayerFolds=new WeakSet<object>();
 // A read-only legacy profile can coexist with eight-row upgrade turns. Reuse
 // exact scalar proofs across the page, rail, facets and previews of one revision.
 // This cache never contains payloads, filesystem objects or replay frames.
-const comboCaches=new WeakMap<object,{stamp:string;values:Map<string,number>}>();
+const comboCaches=new WeakMap<object,{stamp:string;values:Map<string,number>;outcomes:Map<string,string>}>();
 export function libraryComboCacheStamp(db:Pick<DatabaseSync,"prepare">):string {
   const state=db.prepare("SELECT revision,total_changes() AS changes FROM query_projection_state WHERE id=1").get();
   return `${db.prepare("PRAGMA data_version").get()?.data_version}:${state?.changes}:${state?.revision}`;
@@ -77,7 +102,7 @@ export function libraryComboCacheStamp(db:Pick<DatabaseSync,"prepare">):string {
 export function prepareLibraryComboCache(db:Pick<DatabaseSync,"prepare">,stamp:string):boolean {
   const cache=comboCaches.get(db);
   if(!cache)return false;
-  if(cache.stamp!==stamp){cache.values.clear();cache.stamp=stamp;}
+  if(cache.stamp!==stamp){cache.values.clear();cache.outcomes.clear();cache.stamp=stamp;}
   return true;
 }
 /** Connection-local pure function; registration neither writes SQLite nor admits work. */
@@ -86,9 +111,20 @@ export function registerLibraryPlayerFold(db:Pick<DatabaseSync,"prepare">):void 
   if(typeof full.function!=="function"||registeredPlayerFolds.has(db))return;
   full.function("library_player_fold",{deterministic:true},value=>typeof value==="string"?value.toLowerCase():null);
   full.function("library_combo_evidence",{deterministic:true},libraryComboEvidence);
-  const cache={stamp:"",values:new Map<string,number>()};
+  full.function("library_outcome_evidence",{deterministic:true},libraryOutcomeEvidence);
+  const cache={stamp:"",values:new Map<string,number>(),outcomes:new Map<string,string>()};
   comboCaches.set(db,cache);
   full.function("library_cached_combo",id=>cache.values.get(String(id))??null);
+  full.function("library_cached_outcome",id=>cache.outcomes.get(String(id))??null);
+  full.function("library_remember_outcome",(id,evidence)=>{
+    // A known absence must also short-circuit the next exact-payload lookup.
+    const value=typeof evidence==="string"?evidence:"unknown";
+    if(typeof id==="string" && id.length<=128){
+      if(cache.outcomes.size>=65536)cache.outcomes.delete(cache.outcomes.keys().next().value as string);
+      cache.outcomes.set(id,value);
+    }
+    return value;
+  });
   full.function("library_remember_combo",(id,evidence)=>{
     const value=typeof evidence==="number"?evidence:-5;
     // Library IDs and the number of entries have explicit memory bounds.
@@ -101,7 +137,7 @@ export function registerLibraryPlayerFold(db:Pick<DatabaseSync,"prepare">):void 
   full.function("library_stable_relax_pp",{deterministic:true},stableRelaxEarnedPp);
   registeredPlayerFolds.add(db);
 }
-export const LIBRARY_FILTER_EVIDENCE_REVISION="result-filter-evidence-v4";
+export const LIBRARY_FILTER_EVIDENCE_REVISION="result-filter-evidence-v5";
 /** Names remain exactly as recorded. Native account metadata is a fallback, not
  * a replacement for a retained replay/saved-score header's nonempty text name. */
 export function libraryRecordedPlayerSql(metadata:string):string {
@@ -130,7 +166,7 @@ export const libraryQueryLegacyCte = `WITH current_metrics AS (
     max(CASE WHEN t.slot='timeline-pp' AND t.stage='S' THEN t.input_key END) AS timeline_key
   FROM metric_targets t JOIN metric_results r ON r.replay_id=t.replay_id AND r.slot=t.slot AND r.stage=t.stage
     AND r.input_key=t.input_key AND r.producer_version=t.producer_version AND t.slot<>'incidents' GROUP BY t.replay_id
-), indexed AS (
+), indexed AS NOT MATERIALIZED (
   SELECT r.*,cm.h,cm.m,cm.p,cm.a,cm.n,cm.t,cm.f,cm.numerical_version,cm.numerical_key,cm.timeline_version,cm.timeline_key,
     coalesce(json_extract(r.metadata,'$.header'),json_extract(r.metadata,'$.savedScore.header'),'{}') AS header,
     ${currentDisplayMapMetadataSql(replayMapIdentitySql("r"))} AS map_metadata,
@@ -143,6 +179,11 @@ export const libraryQueryLegacyCte = `WITH current_metrics AS (
     EXISTS(SELECT 1 FROM locations l JOIN sources s ON s.id=l.source_id WHERE l.replay_id=r.id AND s.enabled=1 AND s.configured=1 AND l.available=1) AS available
   FROM replays r LEFT JOIN current_metrics cm ON cm.replay_id=r.id WHERE r.merged_into IS NULL
     AND EXISTS(SELECT 1 FROM locations l JOIN sources s ON s.id=l.source_id WHERE l.replay_id=r.id AND s.enabled=1 AND s.configured=1)
+), classified AS MATERIALIZED (
+  SELECT indexed.id AS outcome_id,
+    library_outcome_evidence(h,n,numerical_version,p,map_identity,indexed.metadata,${observations("indexed.id")}) AS outcome,
+    library_combo_evidence(h,n,numerical_version,p,${libraryStablePerfectSql("indexed.id","indexed.metadata")},map_identity) AS combo_evidence
+  FROM indexed
 ), extracted AS (
   SELECT indexed.*,
     nullif(coalesce(json_extract(map_metadata,'$.map.title'),json_extract(map_metadata,'$.title'),json_extract(metadata,'$.nativeScore.mapMetadata.title')),'') AS title,
@@ -156,12 +197,12 @@ export const libraryQueryLegacyCte = `WITH current_metrics AS (
     library_player_fold(${libraryRecordedPlayerSql("metadata")}) AS player_folded,
     CASE WHEN ${libraryCompleteBreakEvidenceSql("n")} THEN 1 ELSE 0 END AS break_evidence,
     '${LIBRARY_FILTER_EVIDENCE_REVISION}' AS filter_evidence_revision,
-    ${coalesce(scalar("n","completion"),scalar("h","completion"))} AS completion,
+    ${resolvedCompletionSql("outcome","combo_evidence")} AS completion,
     ${coalesce(number("h","accuracy"),number("n","accuracy"))}*100 AS acc,
     ${coalesce(number("h","maxCombo"),number("n","maxCombo"))} AS combo,
     ${coalesce(number("h","misses"),number("n","misses"))} AS miss,
     ${number("n","ur")} AS ur,${number("n","biasMs")} AS bias,${number("n","sliderBreaks")} AS slider_breaks,
-    library_combo_evidence(h,n,numerical_version,p,${libraryStablePerfectSql("indexed.id","indexed.metadata")},map_identity) AS full_combo,
+    ${resolvedComboSql("outcome","combo_evidence")} AS full_combo,
     ${libraryRecordedPerfectComboSql("h","p")} AS perfect_combo,
     NULL AS incidents,${scalar("m","mapStatus")} AS status,
     ${coalesce(number("p","mapStars"),number("m","sourceMapStars"))} AS map_stars,
@@ -175,7 +216,7 @@ export const libraryQueryLegacyCte = `WITH current_metrics AS (
       WHEN json_type(header,'$.modsBitmask')='integer' AND json_extract(header,'$.modsBitmask') BETWEEN 0 AND 2147483647 THEN
         (SELECT json_group_array(mod) FROM (${modTable}) WHERE (json_extract(header,'$.modsBitmask') & bit)<>0
           AND NOT (mod='DT' AND (json_extract(header,'$.modsBitmask') & 512)<>0) AND NOT (mod='SD' AND (json_extract(header,'$.modsBitmask') & 16384)<>0)) END AS mods
-  FROM indexed
+  FROM indexed JOIN classified ON outcome_id=indexed.id
 ), jobs AS (
   SELECT j.replay_id,j.state,j.error FROM metric_jobs j JOIN metric_targets t ON t.replay_id=j.replay_id AND t.slot=j.slot
     AND t.stage=j.stage AND t.input_key=j.input_key AND t.producer_version=j.producer_version AND t.generation=j.generation WHERE j.stage='S'
@@ -190,7 +231,7 @@ export const libraryQueryLegacyCte = `WITH current_metrics AS (
         THEN library_stable_relax_pp(n,t,numerical_key,timeline_key,numerical_version,timeline_version,map_identity,a)
       ELSE ${coalesce(number("a","pp"),number("t","pp"),`CASE WHEN completion='passed' THEN ${number("h","sourcePp")} END`)} END AS pp,
     CASE WHEN completion='failed' THEN NULL ELSE ${number("f","ppIfFc")} END AS fc,
-    CASE WHEN completion='failed' THEN 'F' ELSE ${scalar("h","grade")} END AS grade,
+    CASE WHEN completion='failed' THEN 'F' ELSE nullif(${scalar("h","grade")},'F') END AS grade,
     ${coalesce(number("p","replayStars"),`CASE WHEN mods='[]' THEN ${number("m","sourceMapStars")} END`)} AS sr,
     ${coalesce(number("p","bpm"),`CASE WHEN mods='[]' THEN ${number("m","cachedBpm")} END`)} AS bpm,
     ${coalesce(number("p","lengthMs"),`CASE WHEN mods='[]' THEN ${number("m","drainLengthMs")} END`)} / 1000.0 AS len,
@@ -203,14 +244,34 @@ export const libraryQueryLegacyCte = `WITH current_metrics AS (
   FROM extracted WHERE standard_excluded=0
 )`;
 
-/** Qualified original-owner pointer; result rows and their provenance remain untouched. */
-export const libraryQueryContentIdentityCte=libraryQueryLegacyCte
-  .replace("WITH current_metrics AS (",`WITH presentation_targets AS (
-    SELECT t.*,t.replay_id AS owner_id FROM metric_targets t WHERE t.stage='H' OR NOT EXISTS(SELECT 1 FROM content_identity_metric_owners v WHERE v.replay_id=t.replay_id)
-    UNION ALL SELECT v.replay_id,t.slot,t.stage,t.input_key,t.producer_version,t.generation,t.replay_id AS owner_id
-      FROM content_identity_metric_owners v JOIN metric_targets t ON t.replay_id=v.owner_id WHERE t.stage<>'H'
-  ), current_metrics AS (`)
-  .replace("FROM metric_targets t JOIN metric_results r ON r.replay_id=t.replay_id","FROM presentation_targets t JOIN metric_results r ON r.replay_id=t.owner_id");
+/** Keep both owner branches bounded before the UNION. Otherwise SQLite can
+ * materialize every target and scan the entire payload table per repair turn. */
+function contentIdentityCte(ids?:string):string {
+  return libraryQueryLegacyCte
+    .replace("WITH current_metrics AS (",`WITH presentation_targets AS (
+      SELECT t.*,t.replay_id AS owner_id FROM metric_targets t WHERE ${ids?`t.replay_id IN (${ids}) AND `:""}
+        (t.stage='H' OR NOT EXISTS(SELECT 1 FROM content_identity_metric_owners v WHERE v.replay_id=t.replay_id))
+      UNION ALL SELECT v.replay_id,t.slot,t.stage,t.input_key,t.producer_version,t.generation,t.replay_id AS owner_id
+        FROM content_identity_metric_owners v JOIN metric_targets t ON t.replay_id=v.owner_id
+        WHERE ${ids?`v.replay_id IN (${ids}) AND `:""}t.stage<>'H'
+    ), current_metrics AS (`)
+    .replace("FROM metric_targets t JOIN metric_results r ON r.replay_id=t.replay_id",
+      "FROM presentation_targets t CROSS JOIN metric_results r ON r.replay_id=t.owner_id");
+}
+export const libraryQueryContentIdentityCte=contentIdentityCte();
+/** Scope every producer to the same selected replay IDs. Used for writer
+ * batches and for restoring a previously masked value during a source toggle. */
+export function libraryScopedScalarCte(ids:string,contentOwners:boolean,includeHidden:boolean):string {
+  let cte=(contentOwners?contentIdentityCte(ids):libraryQueryLegacyCte)
+    .replace("FROM extracted WHERE standard_excluded=0","FROM extracted")
+    .replace("GROUP BY t.replay_id",`WHERE t.replay_id IN (${ids}) GROUP BY t.replay_id`)
+    .replace("WHERE r.merged_into IS NULL",`WHERE r.id IN (${ids}) AND r.merged_into IS NULL`)
+    .replace("WHERE j.stage='S'",`WHERE j.replay_id IN (${ids}) AND j.stage='S'`)
+    .replace("WHERE stage='S'",`WHERE replay_id IN (${ids}) AND stage='S'`);
+  if(includeHidden)cte=cte.replace("AND EXISTS(SELECT 1 FROM locations l JOIN sources s ON s.id=l.source_id WHERE l.replay_id=r.id AND s.enabled=1 AND s.configured=1)","")
+    .replace("WHEN coalesce((SELECT json_extract(value,'$.userPaused') FROM settings WHERE key='analysis'),0)=1 THEN 'paused'\n        WHEN EXISTS","WHEN EXISTS");
+  return cte;
+}
 
 export const LIBRARY_QUERY_PROJECTION_COLUMNS=`id,title,artist,difficulty,mapper,player,mods,grade,status,completion,recorded_completion,recording_client,standard_excluded,player_folded,break_evidence,filter_evidence_revision,full_combo,perfect_combo,
   favourite,review,baseline,added_session,source_kinds,collection_ids,collection_count,analysis,analysis_error,available,
@@ -402,11 +463,11 @@ export class LibraryQueryProjection {
     }
     if(this.filterEvidencePending()){
       const cache=comboCaches.get(this.db);
-      // Only this branch updates derived combo scalars, temp work and cursors.
+      // Only this branch updates derived result scalars, temp work and cursors.
       // If the cache still matches the transaction's inputs, its proofs remain
       // valid after that bounded repair. A rollback changes the revision stamp.
-      const retainsProofs=cache&&cache.values.size>0&&cache.stamp===libraryComboCacheStamp(this.db);
-      const rows=this.db.prepare(`SELECT id FROM query_projection INDEXED BY query_filter_evidence_pending
+      const retainsProofs=cache&&(cache.values.size>0||cache.outcomes.size>0)&&cache.stamp===libraryComboCacheStamp(this.db);
+      const rows=this.db.prepare(`SELECT id,filter_evidence_revision,completion FROM query_projection INDEXED BY query_filter_evidence_pending
         WHERE filter_evidence_revision IS NOT '${LIBRARY_FILTER_EVIDENCE_REVISION}' ORDER BY id LIMIT 9`).all(),more=rows.length>8;
       if(more)rows.pop();
       // Rebuild only this bounded page using current already indexed scalar results.
@@ -414,34 +475,46 @@ export class LibraryQueryProjection {
       this.db.exec("DELETE FROM temp.query_projection_work");
       const put=this.db.prepare(`INSERT INTO temp.query_projection_work(id${this.invalidation?",flags":""}) VALUES(?${this.invalidation?",1":""})`);
       for(const row of rows)put.run(row.id as string);
+      // A v4 reader already resolves these outcomes. Compare its visible values
+      // with the actual writer result before retaining any active page cursor.
+      // Older revisions can also change names, mode visibility or other fields.
+      const sameInputs=rows.length>0&&rows.every(row=>row.filter_evidence_revision==="result-filter-evidence-v4"&&row.completion!=="failed");
+      const before=sameInputs?this.v4VisibleResults(!!retainsProofs):undefined;
+      let publish=true;
       if(rows.length){
-        // Bring v1 names forward first. All known revisions can then patch just the combo evidence.
+        // Bring v1 names forward first. Known revisions then patch only result-dependent fields.
         // Preserve the other projected fields, analysis caches and paid-for results.
         this.db.exec(`WITH names AS MATERIALIZED (SELECT r.id,${libraryRecordedPlayerSql("r.metadata")} AS player
           FROM temp.query_projection_work w JOIN replays r ON r.id=w.id JOIN query_projection q ON q.id=w.id
           WHERE q.filter_evidence_revision='recorded-filter-evidence-v1')
           UPDATE query_projection SET (player,player_folded,search_text,filter_evidence_revision)=
             (SELECT player,library_player_fold(player),lower(coalesce(query_projection.title,'')||' '||coalesce(query_projection.artist,'')||' '||coalesce(query_projection.difficulty,'')||' '||coalesce(query_projection.mapper,'')||' '||coalesce(player,'')),
-              'recorded-filter-evidence-v2' FROM names WHERE names.id=query_projection.id) WHERE id IN (SELECT id FROM names);
-          UPDATE query_projection SET full_combo=${libraryCurrentComboSql("query_projection.id","query_projection.map_identity",this.contentOwners)},
-            filter_evidence_revision='${LIBRARY_FILTER_EVIDENCE_REVISION}' WHERE id IN (SELECT id FROM temp.query_projection_work)
-            AND filter_evidence_revision IN ('recorded-filter-evidence-v2','result-filter-evidence-v3');
-          DELETE FROM temp.query_projection_work WHERE EXISTS(SELECT 1 FROM query_projection q WHERE q.id=temp.query_projection_work.id AND q.filter_evidence_revision='${LIBRARY_FILTER_EVIDENCE_REVISION}');`);
+              'recorded-filter-evidence-v2' FROM names WHERE names.id=query_projection.id) WHERE id IN (SELECT id FROM names);`);
+        this.patchResults(`SELECT w.id FROM temp.query_projection_work w JOIN query_projection q ON q.id=w.id
+          WHERE q.filter_evidence_revision IN ('recorded-filter-evidence-v2','result-filter-evidence-v3','result-filter-evidence-v4')`);
+        this.db.exec(`DELETE FROM temp.query_projection_work WHERE EXISTS(SELECT 1 FROM query_projection q WHERE q.id=temp.query_projection_work.id AND q.filter_evidence_revision='${LIBRARY_FILTER_EVIDENCE_REVISION}')`);
         if(this.db.prepare("SELECT 1 FROM temp.query_projection_work LIMIT 1").get())this.rebuildScalars();
-        this.db.exec("UPDATE query_projection_state SET revision=revision+1 WHERE id=1");
+        const equivalent=before!==undefined&&before===JSON.stringify(this.db.prepare(`SELECT id,completion,full_combo,grade,pp,fc
+          FROM query_projection WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id`).all(JSON.stringify(rows.map(row=>row.id))));
+        if(!equivalent)this.db.exec("UPDATE query_projection_state SET revision=revision+1 WHERE id=1");
+        publish=!equivalent||!more;
       }
       this.db.prepare("UPDATE query_filter_evidence_state SET after_id=?,complete=?,verified=verified+? WHERE id=1").run(rows.length?String(rows[rows.length-1].id):"",Number(!more),rows.length);
       if(retainsProofs)cache.stamp=libraryComboCacheStamp(this.db);
-      return{updated:rows.length,pending:this.identityPending()};
+      return{updated:rows.length,pending:this.identityPending(),...(!publish?{publish:false}:{})};
     }
     if(this.algorithmPending()){
       const after=String(this.db.prepare("SELECT after_id FROM query_analysis_algorithm_state WHERE id=1").get()?.after_id??"");
-      const rows=this.db.prepare("SELECT id FROM query_projection WHERE id>? ORDER BY id LIMIT 9").all(after),more=rows.length>8;
+      const rows=this.db.prepare("SELECT id,analysis,analysis_error,analysis_without_c,analysis_error_without_c FROM query_projection WHERE id>? ORDER BY id LIMIT 9").all(after),more=rows.length>8;
       if(more)rows.pop();this.repairAnalysis(rows.map(row=>String(row.id)));
+      // Merely changing the algorithm stamp leaves every visible field intact.
+      // Actual status/error corrections still publish and invalidate cursors.
+      const changed=rows.length>0&&JSON.stringify(rows)!==JSON.stringify(this.db.prepare(
+        "SELECT id,analysis,analysis_error,analysis_without_c,analysis_error_without_c FROM query_projection WHERE id>? ORDER BY id LIMIT 8").all(after));
       this.db.prepare("UPDATE query_analysis_algorithm_state SET after_id=?,complete=?,verified=verified+? WHERE id=1")
         .run(rows.length?String(rows[rows.length-1].id):after,Number(!more),rows.length);
-      if(rows.length)this.db.exec("UPDATE query_projection_state SET revision=revision+1 WHERE id=1");
-      return{updated:rows.length,pending:this.identityPending()};
+      if(changed)this.db.exec("UPDATE query_projection_state SET revision=revision+1 WHERE id=1");
+      return{updated:rows.length,pending:this.identityPending(),...(more&&!changed?{publish:false}:{})};
     }
     // Legacy NULL status needs bounded initialization; the retired C witness never queues work.
     const rows=this.db.prepare("SELECT id FROM query_projection WHERE analysis_without_c IS NULL ORDER BY id LIMIT 8").all();
@@ -449,6 +522,17 @@ export class LibraryQueryProjection {
     this.db.prepare("UPDATE query_c_identity_state SET fallback_initialized=fallback_initialized+? WHERE id=1").run(rows.length);
     if(rows.length)this.db.exec("UPDATE query_projection_state SET revision=revision+1 WHERE id=1");
     return{updated:rows.length,pending:this.identityPending()};
+  }
+  private v4VisibleResults(cache:boolean):string {
+    // Same bounded target lookup, evidence veto and PP mask as the cold reader.
+    // Work IDs are assigned before this read and removed by the repair below.
+    return JSON.stringify(this.db.prepare(`WITH evidence AS MATERIALIZED (
+      SELECT p.id,p.full_combo,p.grade,p.pp,p.fc,${libraryCurrentOutcomeSql("p.id","p.map_identity",this.contentOwners,cache)} AS outcome
+      FROM query_projection p WHERE p.id IN (SELECT id FROM temp.query_projection_work))
+      SELECT id,${resolvedCompletionSql("outcome","full_combo")} AS completion,${resolvedComboSql("outcome","full_combo")} AS full_combo,
+        CASE WHEN outcome='failed' THEN 'F' ELSE nullif(grade,'F') END AS grade,
+        CASE WHEN outcome='failed' THEN NULL ELSE pp END AS pp,CASE WHEN outcome='failed' THEN NULL ELSE fc END AS fc
+      FROM evidence ORDER BY id`).all());
   }
   /** Only derived query status is written. Metric target/result/job/preparation
    * rows are untouched, including Off and viewer-held work. */
@@ -740,16 +824,17 @@ export class LibraryQueryProjection {
     this.db.exec("DELETE FROM query_projection_dirty WHERE id IN (SELECT id FROM temp.query_projection_work)");
     return updated;
   }
+  private patchResults(ids:string,onlyChanges=false):void {
+    // A failure changes grade and suppresses PP and If FC in the presentation
+    // only. Re-read those values from current targets if that evidence changes.
+    this.db.exec(`${libraryScopedScalarCte(ids,this.contentOwners,!!this.invalidation)}
+      UPDATE query_projection SET completion=p.completion,full_combo=p.full_combo,grade=p.grade,pp=p.pp,fc=p.fc,
+        filter_evidence_revision=p.filter_evidence_revision FROM projected p WHERE query_projection.id=p.id
+        ${onlyChanges?"AND (query_projection.completion IS NOT p.completion OR query_projection.full_combo IS NOT p.full_combo)":""}`);
+  }
   private rebuildScalars():void {
     const ids=`SELECT id FROM temp.query_projection_work${this.invalidation?" WHERE (flags & 1)<>0":""}`;
-    let cte=(this.contentOwners?libraryQueryContentIdentityCte:libraryQueryLegacyCte)
-      .replace("FROM extracted WHERE standard_excluded=0","FROM extracted")
-      .replace("GROUP BY t.replay_id",`WHERE t.replay_id IN (${ids}) GROUP BY t.replay_id`)
-      .replace("WHERE r.merged_into IS NULL",`WHERE r.id IN (${ids}) AND r.merged_into IS NULL`)
-      .replace("WHERE j.stage='S'",`WHERE j.replay_id IN (${ids}) AND j.stage='S'`)
-      .replace("WHERE stage='S'",`WHERE replay_id IN (${ids}) AND stage='S'`);
-    if(this.invalidation)cte=cte.replace("AND EXISTS(SELECT 1 FROM locations l JOIN sources s ON s.id=l.source_id WHERE l.replay_id=r.id AND s.enabled=1 AND s.configured=1)","")
-      .replace("WHEN coalesce((SELECT json_extract(value,'$.userPaused') FROM settings WHERE key='analysis'),0)=1 THEN 'paused'\n        WHEN EXISTS","WHEN EXISTS");
+    const cte=libraryScopedScalarCte(ids,this.contentOwners,!!this.invalidation);
     const extraColumns=(this.accelerated?",search_text,source_mask,mod_tokens":"")+(this.invalidation?",visible":"");
     const extraValues=(this.accelerated?`,lower(coalesce(title,'')||' '||coalesce(artist,'')||' '||coalesce(difficulty,'')||' '||coalesce(mapper,'')||' '||coalesce(player,'')),
       coalesce((SELECT sum(CASE value WHEN 'stable' THEN 1 WHEN 'replays' THEN 2 WHEN 'lazer' THEN 4 WHEN 'imported' THEN 8 ELSE 0 END) FROM json_each(source_kinds)),0),
@@ -761,6 +846,7 @@ export class LibraryQueryProjection {
   }
   private patchScalars(flags:number):void {
     const sourceIds="SELECT id FROM temp.query_projection_work WHERE (flags & 1)=0 AND (flags & 8)<>0";
+    if(flags&8)this.patchResults(`SELECT id FROM query_projection WHERE id IN (${sourceIds}) AND filter_evidence_revision='${LIBRARY_FILTER_EVIDENCE_REVISION}'`,true);
     if(flags&8)this.db.exec(`WITH affiliation AS MATERIALIZED (SELECT id,
       (SELECT json_group_array(kind) FROM (SELECT DISTINCT s.kind FROM locations l JOIN sources s ON s.id=l.source_id WHERE l.replay_id=q.id AND s.enabled=1 AND s.configured=1 ORDER BY s.kind)) AS kinds,
       EXISTS(SELECT 1 FROM locations l JOIN sources s ON s.id=l.source_id WHERE l.replay_id=q.id AND s.enabled=1 AND s.configured=1 AND l.available=1) AS available

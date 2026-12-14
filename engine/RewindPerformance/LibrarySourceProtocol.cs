@@ -31,6 +31,8 @@ public sealed class LibrarySourceResponse
   public bool SampleOnly { get; set; } = true;
   public string? SchemaFingerprint { get; set; }
   public List<LibrarySourceScore> Scores { get; set; } = [];
+  [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+  public List<string>? Ids { get; set; }
   public string? CursorToken { get; set; }
   public int? NextOffset { get; set; }
   public int? Total { get; set; }
@@ -111,6 +113,7 @@ public static class LibrarySourceProtocol
 {
   public const int MaximumRequestChars = 16 * 1024;
   public const int MaximumResponseBytes = 2 * 1024 * 1024;
+  public const int MaximumKeys = 8192;
 
   public static async Task Run(TextReader input, TextWriter output)
   {
@@ -126,13 +129,20 @@ public static class LibrarySourceProtocol
         line.Append((char)next);
       }
       var request = JsonConvert.DeserializeObject<LibrarySourceRequest>(line.ToString(), Protocol.JsonSettings);
-      if (request == null || request.Version != 1 || request.Operation is not ("inspect" or "scan-page" or "resolve-score" or "resolve-provisional-score" or "resolve-artwork" or "resolve-map") ||
-          request.Limit < 1 || request.Limit > (request.Operation == "inspect" ? 8 : 32))
+      int maximum = request?.Operation switch
+      {
+        "inspect" => 8,
+        "scan-keys" => MaximumKeys,
+        "scan-page" or "resolve-score" or "resolve-provisional-score" or "resolve-artwork" or "resolve-map" => 32,
+        _ => 0,
+      };
+      if (request == null || request.Version != 1 || request.Limit < 1 || request.Limit > maximum)
         throw new LibrarySourceException("invalid-source");
       using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
       response = request.Operation switch
       {
         "inspect" => LibrarySourceReader.Inspect(request, cancellation.Token),
+        "scan-keys" => LibrarySourceReader.ReadKeyPage(request, cancellation.Token),
         "resolve-score" => LibrarySourceReader.ResolveScore(request, cancellation.Token),
         "resolve-provisional-score" => LibrarySourceReader.ResolveProvisionalScore(request, cancellation.Token),
         "resolve-artwork" => LibrarySourceReader.ResolveArtwork(request, cancellation.Token),

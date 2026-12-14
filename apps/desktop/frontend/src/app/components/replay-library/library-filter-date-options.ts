@@ -12,6 +12,7 @@ type PageReader = (query: LibraryQuery) => Promise<LibraryQueryPage | undefined>
 interface DateOptionsInput {
   open: boolean;
   ready: boolean;
+  scanning?: boolean;
   revision?: string;
   query: LibraryQuery;
   readPage?: PageReader;
@@ -26,8 +27,14 @@ const yearText = (year: number) => String(year).padStart(4, "0");
 const dateRange = (from: number, to: number): DateFilter => ({
   field: "played", preset: "custom", from: yearText(from) + "-01-01", to: yearText(to) + "-12-31",
 });
+function observedYear(page: Pick<LibraryQueryPage, "items">, upper: number) {
+  const time = page.items[0]?.values.date;
+  if (typeof time !== "number") return;
+  const year = new Date(time).getFullYear();
+  return Number.isInteger(year) && year >= 0 && year <= upper ? year : undefined;
+}
 
-export function useLibraryFilterDateOptions({ open, ready, revision, query, readPage }: DateOptionsInput): DateOptions {
+export function useLibraryFilterDateOptions({ open, ready, scanning, revision, query, readPage }: DateOptionsInput): DateOptions {
   const [, publish] = useReducer((sequence: number) => sequence + 1, 0);
   const filters = query.filters?.filter(filter => filter.field !== "played");
   const base: LibraryQuery = {
@@ -41,6 +48,10 @@ export function useLibraryFilterDateOptions({ open, ready, revision, query, read
   const contextKey = JSON.stringify([catalogKey, day, base]);
   const latest = useRef({ base, readPage });
   latest.current = { base, readPage };
+  // The open editor can keep calendar shortcuts through a page refresh. These
+  // labels carry no counts and never participate in a new revision's arithmetic.
+  const shortcuts = useRef<{ zone: string; years: YearOption[] } | undefined>(undefined);
+  const scan = useRef<{ years: YearOption[]; running: boolean; done: boolean } | undefined>(undefined);
   const catalog = useRef<{ key: string; years: YearReceipt[]; complete: boolean } | undefined>(undefined);
   const scoped = useRef<{ key: string; dates: DateCounts; years: Map<number, number> } | undefined>(undefined);
   const pending = useRef<Promise<LibraryQueryPage | undefined> | undefined>(undefined);
@@ -68,10 +79,28 @@ export function useLibraryFilterDateOptions({ open, ready, revision, query, read
   }, [open, day, zone]);
 
   useEffect(() => {
+    if (!open || shortcuts.current?.zone !== zone) shortcuts.current = undefined;
+    // Reopening can immediately render a matching cached inventory even if
+    // the page is temporarily busy. Keep those visible labels as well.
+    if (open && catalog.current?.key === catalogKey && catalog.current.complete) {
+      shortcuts.current = { zone, years: catalog.current.years.map(({ year }) => ({ year })) };
+    }
+  }, [open, catalogKey, zone]);
+
+  useEffect(() => {
+    // A cold scan can change visible pages faster than one probe completes.
+    // Keep the walk alive only for this open editor, scan and local time zone.
+    if (open && scanning && available) scan.current = { years: [], running: false, done: !!shortcuts.current?.years.length };
+    return () => { scan.current = undefined; };
+  }, [open, scanning, available, zone]);
+
+  useEffect(() => {
     const { base: population, readPage: reader } = latest.current;
     if (!open || !ready || !revision || !reader) return;
+    const walk = scan.current;
+    if (walk?.running || walk?.done) return;
     let active = true;
-    const current = () => active && day === new Date().toDateString() &&
+    const current = () => (walk ? scan.current === walk : active && day === new Date().toDateString()) &&
       zone === Intl.DateTimeFormat().resolvedOptions().timeZone;
     const invalidate = () => {
       catalog.current = undefined;
@@ -88,7 +117,7 @@ export function useLibraryFilterDateOptions({ open, ready, revision, query, read
       try {
         const page = await request;
         if (!current() || !page) return undefined;
-        if (page.revision !== revision) {
+        if (!page.revision || (!walk && page.revision !== revision)) {
           invalidate();
           return undefined;
         }
@@ -101,8 +130,39 @@ export function useLibraryFilterDateOptions({ open, ready, revision, query, read
         if (pending.current === request) pending.current = undefined;
       }
     };
+    if (walk) {
+      // Every global probe proves one year independently of the visible query.
+      // Never subtract totals across scan revisions or reuse them for counts.
+      const discover = async () => {
+        while (current()) {
+          const last = walk.years[walk.years.length - 1];
+          const upper = last ? last.year - 1 : 9999;
+          const page = upper < 0 ? { total: 0, items: [] } : await read({}, dateRange(0, upper));
+          if (!page) return;
+          if (!page.total) {
+            walk.done = !!walk.years.length;
+            return;
+          }
+          const year = observedYear(page, upper);
+          if (year === undefined) return;
+          walk.years.push({ year });
+        }
+      };
+      walk.running = true;
+      void discover().catch(() => undefined).finally(() => {
+        walk.running = false;
+        if (current() && walk.years.length) {
+          // A busy query parks the walk. A later ready signal can resume at
+          // the next year, while the confirmed shortcuts remain usable.
+          shortcuts.current = { zone, years: [...walk.years] };
+          publish();
+        }
+      });
+      return;
+    }
     const load = async () => {
       let global = catalog.current?.key === catalogKey ? catalog.current : { key: catalogKey, years: [], complete: false };
+      const cached = global.complete;
       // Each probe jumps over every replay in the last observed year, including
       // gaps. Differences of successive cumulative totals are exact year counts.
       while (!global.complete) {
@@ -113,14 +173,17 @@ export function useLibraryFilterDateOptions({ open, ready, revision, query, read
         const years: YearReceipt[] = [...global.years];
         if (last) years[years.length - 1] = { ...last, count: last.remaining - page.total };
         if (page.total > 0) {
-          const time = page.items[0]?.values.date;
-          if (typeof time !== "number") return;
-          const year = new Date(time).getFullYear();
-          if (!Number.isInteger(year) || year < 0 || year > upper) return;
+          const year = observedYear(page, upper);
+          if (year === undefined) return;
           years.push({ year, remaining: page.total });
         }
         global = { key: catalogKey, years, complete: page.total === 0 };
         catalog.current = global;
+      }
+      // Publish one complete set. Rendering each cumulative query used to
+      // move Custom range and its inputs down the panel one row at a time.
+      if (!cached) {
+        shortcuts.current = { zone, years: global.years.map(({ year }) => ({ year })) };
         publish();
       }
       // Recent moves continuously. Separate reads have no common as-of receipt.
@@ -147,13 +210,14 @@ export function useLibraryFilterDateOptions({ open, ready, revision, query, read
     // readiness/revision transition resumes from the last confirmed receipt.
     void load().catch(() => undefined);
     return () => { active = false; };
-  }, [available, open, ready, revision, catalogKey, contextKey, day, zone]);
+  }, [available, open, ready, scanning, revision, catalogKey, contextKey, day, zone]);
 
-  const global = catalog.current?.key === catalogKey ? catalog.current : undefined;
+  const global = catalog.current?.key === catalogKey && catalog.current.complete ? catalog.current : undefined;
   const counts = scoped.current?.key === contextKey ? scoped.current : undefined;
-  const showCounts = open && ready && available && !!revision && query.scope?.kind !== "recent";
+  const showCounts = open && ready && !scanning && available && !!revision && query.scope?.kind !== "recent";
   const all = !Object.keys(base).length;
-  const years = (global?.years ?? []).map(({ year, count }) => ({ year, count: showCounts ? (all ? count : counts?.years.get(year)) : undefined }));
+  const visible = global?.years ?? (shortcuts.current?.zone === zone ? shortcuts.current.years : []);
+  const years = visible.map(({ year, count }) => ({ year, count: showCounts && global ? (all ? count : counts?.years.get(year)) : undefined }));
   const selected = query.filters?.find((filter): filter is Extract<DateFilter, { preset: "custom" }> =>
     filter.field === "played" && filter.preset === "custom");
   if (selected && /^\d{4}-01-01$/.test(selected.from) && selected.to === selected.from.slice(0, 4) + "-12-31") {

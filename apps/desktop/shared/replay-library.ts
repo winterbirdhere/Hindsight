@@ -53,8 +53,9 @@ export interface LibraryQueryErrorResponse { libraryQueryError: { code: LibraryQ
 export type LibraryRequest =
   | LibraryPassiveRequest | LibraryUserMetadataRequest | LibraryAnalysisRequest | LibraryCurrentReplayRequest | LibraryDeletionRequest
   | { method: "configure"; stable: LibraryStableInstallation | null }
-  | { method: "status" | "retry" | "import-replays" | "locate-lazer" | "rebuild" | "rebuild-stop" }
-  | { method: "scan" | "stop"; sourceId: string }
+  | { method: "status" | "retry" | "import-replays" | "inspect-lazer" | "locate-lazer" | "rebuild" | "rebuild-stop" }
+  | { method: "scan"; sourceId: string; quick?: boolean }
+  | { method: "stop"; sourceId: string }
   | { method: "source-enabled"; sourceId: string; enabled: boolean }
   | { method: "update-mode"; mode: LibraryUpdateMode };
 export type LibraryWorkState = "idle" | "queued" | "scanning" | "waiting-for-viewer" | "stopped" | "complete" | "error";
@@ -78,6 +79,11 @@ export interface LibraryStatus {
   sources: { sourceId: string; state: LibraryWorkState; observations: number; error?: string; kind: LibrarySourceKind;
     progress?: LibrarySourceScanProgress;
     directory: string; enabled: boolean; mapError?: string;
+    /** Explicit support for an add-only scan of this source, with a completed baseline. */
+    quickAvailable?: boolean;
+    /** Last admitted Quick request. Subsequent ordinary scans do not replace its outcome. */
+    quickState?: "running" | "complete" | "error" | "stopped";
+    quickError?: string;
     configuration?: "automatic" | "configured"; hasIndexHistory?: boolean; failureReason?: "source-missing" | "source-busy";
     update: { pending: boolean; active: boolean; stopped: boolean; watchError?: string } }[];
 }

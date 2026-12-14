@@ -19,7 +19,7 @@ import { LibraryStableStageRegistry,isLibraryStableStageOwnerProcess } from "./l
 import type { LibraryStableStageRecovery,LibraryStableStageOwnerProcess } from "./library-stable-deletion-stage";
 
 export interface LibraryResourceConfiguration { nativeExecutable: string; originFile: string; background?: boolean;nativeAdmission?:boolean;deletionAppDirectory?:string;deletionStageOwnerId?:string;deletionRetiredStageOwnerIds?:string[];deletionStageOwnerProcess?:LibraryStableStageOwnerProcess }
-export type LibraryResourceOperation = "begin" | "resolve-foreground-map" | "prepare-map" | "transfer" | "chunk" | "release" | "control" | "describe-analysis" | "begin-performance" | "calculate-performance" | "performance-score" | "probe-incident-evidence" | "resolve-passive-native" | "resolve-passive-artwork" | "resolve-passive-map-artwork" | "inspect-stable-deletion" | "prepare-stable-deletion" | "inspect-stable-stages" | "handoff-stable-stage" | "discard-stable-stage" | "recover-stable-stages" | "retire-stable-stage";
+export type LibraryResourceOperation = "begin" | "begin-file-map" | "resolve-foreground-map" | "prepare-map" | "transfer" | "chunk" | "release" | "control" | "describe-analysis" | "begin-performance" | "calculate-performance" | "performance-score" | "probe-incident-evidence" | "resolve-passive-native" | "resolve-passive-artwork" | "resolve-passive-map-artwork" | "inspect-stable-deletion" | "prepare-stable-deletion" | "inspect-stable-stages" | "handoff-stable-stage" | "discard-stable-stage" | "recover-stable-stages" | "retire-stable-stage";
 type PassiveNative = Pick<LazerSource, "resolveScore" | "resolveArtwork" | "resolveMap" | "close">;
 const stageIdentity=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -248,6 +248,10 @@ export class LibraryResourceServer {
       const passive = this.passivePending.get(args.sessionId); passive?.controller.abort();
       if (passive) await passive.work.catch(error => { if (error instanceof LibraryNativeDrainError) throw error; });
       await this.sessions.release(args.sessionId); return null;
+    }
+    if (method === "begin-file-map") {
+      if (!hash(args.md5, 32)) throw new Error("Invalid file map checksum");
+      return this.sessions.beginFileMap(args.sessionId, args.md5 as string);
     }
     if (method === "begin") {
       if (!replayTicket(args.ticket)) throw new Error("Invalid replay resource ticket");

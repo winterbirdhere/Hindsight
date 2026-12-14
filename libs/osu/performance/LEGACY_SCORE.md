@@ -31,8 +31,8 @@ when other objects overlap the spinner.
 The official simulator implements the award branch in `OsuLegacyScoreSimulator.cs` at revision `ebaf7e9910ef3755308dec2c7950d916aabc545b`. Rewind uses reconstructed half-turn counts.
 
 The replay omits the original outer update clock, so rotation reconstruction can
-still differ from historical playback. Missing or invalid spinner state, Spun
-Out's unsupported rotation model, custom rate/DA and other unsupported Stable
+still differ from historical playback. Spun Out uses automatic rotation and recorded spinner evidence when available.
+Missing or invalid spinner state, custom rate/DA and other unsupported Stable
 score configurations retain the official fallback. Extremely interleaved maps
 have a bounded recomputation budget.
 

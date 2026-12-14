@@ -346,9 +346,16 @@ export class LibraryUtilityServer {
     if (method === "scan" || method === "stop" || method === "source-enabled") {
       if (!text(args.sourceId)) throw new Error("Invalid source identity");
       if (method === "source-enabled") {
-        if (typeof args.enabled !== "boolean") throw new Error("Invalid source state");
+        if (!keys(args, ["sourceId", "enabled"]) || typeof args.enabled !== "boolean") throw new Error("Invalid source state");
         this.service.setSourceEnabled(args.sourceId, args.enabled);
-      } else this.service[method](args.sourceId);
+      } else if (method === "scan") {
+        if (!keys(args, ["sourceId", "quick"]) || (args.quick !== undefined && typeof args.quick !== "boolean"))
+          throw new Error("Invalid source scan options");
+        this.service.scan(args.sourceId, args.quick);
+      } else {
+        if (!keys(args, ["sourceId"])) throw new Error("Invalid source stop options");
+        this.service.stop(args.sourceId);
+      }
       return null;
     }
     if (method === "import") {

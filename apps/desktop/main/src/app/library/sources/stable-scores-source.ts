@@ -27,7 +27,8 @@ export async function* scanStableScores(root: string, options: ReplayFolderScanO
   const database = await readSourceDatabase(path, signal, checkpoint);
   for (const savedScore of parseLibraryScoreEvents(database.bytes)) {
     await checkpoint();
-    if (!savedScore) continue;
+    // The stable key hashes this exact row, independent of the database hash or its position.
+    if (!savedScore || options.skipKnown?.(savedScore.sourceKey)) continue;
     const fileTime = BigInt(savedScore.header.playedAtTicks) - BigInt("504911232000000000");
     const locator = join(root, "Data", "r", savedScore.header.beatmapMD5 + "-" + fileTime.toString() + ".osr");
     const base = { sourceKey: savedScore.sourceKey, locator };

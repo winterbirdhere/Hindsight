@@ -34,7 +34,7 @@ npm run desktop-main:dev
 
 The second command compiles the main process, prepares Hindsight's application metadata in the output directory and launches that directory through the installed Electron runtime. Use this directory launch so Electron receives the application metadata. The desktop window uses the development server on port 4200.
 
-First setup requires the osu!stable installation folder containing `osu!.db`, `scores.db` and `Skins`, with accessible beatmaps. Replays is optional. Use **Setup help** for custom locations. Lazer library sources are configured separately in the library. Open a replay through **F2** or drop it onto Hindsight.
+Setup accepts osu!stable, osu!lazer or both. Select the stable installation folder or the lazer data folder containing `client.realm`. With lazer alone, keep its source enabled for direct playback. Use **Setup help** for custom locations. Open a replay through **F2** or drop it onto Hindsight.
 
 Frontend changes reload through the development server; use Ctrl+R in Hindsight when a full refresh is needed. After main-process changes, close Hindsight and rerun `npm run desktop-main:dev`. Stop the frontend with Ctrl+C when finished.
 

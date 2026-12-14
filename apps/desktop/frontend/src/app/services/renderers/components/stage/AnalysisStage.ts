@@ -90,6 +90,8 @@ export class AnalysisStage {
     const layout = calculateAnalysisStageLayout(this.overlayBounds, frame);
     this.playfield.container.position.set(layout.playfield.left, layout.playfield.top);
     this.playfield.container.scale.set(layout.playfield.scale);
+    const { left, top, scale } = layout.playfield;
+    if (scale > 0) this.playfield.setFlashlightBounds?.(-left / scale, -top / scale, frame.width / scale, frame.height / scale);
     if (layout.keyPressOverlay) {
       overlay.scale.set(layout.keyPressOverlay.scale);
       overlay.position.set(layout.keyPressOverlay.positionX, layout.keyPressOverlay.positionY);

@@ -396,7 +396,12 @@ export class GameStateEvaluator {
     this.gameState.aliveSpinnerIds.add(id);
     // The first actual replay sample initializes the angle. Injecting a sample
     // at the nominal start invents rotation and duplicates exact-start input.
-    this.gameState.spinnerState.set(id, initialSpinnerState(this.frame.position));
+    const initial = initialSpinnerState(this.frame.position);
+    if (this.beatmap.appliedMods.includes("SPUN_OUT")) {
+      initial.stableSpunOut = true;
+      initial.stableLastBodyTime = time;
+    }
+    this.gameState.spinnerState.set(id, initial);
   }
 
   handleSpinnerEnd(time: number, id: string) {
@@ -404,8 +409,7 @@ export class GameStateEvaluator {
     const spinnerState = this.gameState.spinnerState.get(id);
     if (!spinnerState) return;
     // Stable SpunOut completes the judgement independently of recorded cursor
-    // motion/holds. Keep existing rotation/bonus state: it is not a reconstructed
-    // automatic trajectory, and native's 101%-required curve is a different rule.
+    // motion/holds. The replay samples still determine the earned spin points.
     const verdict = this.beatmap.appliedMods.includes("SPUN_OUT") ? "GREAT" : stableSpinnerVerdict(spinnerState);
 
     this.gameState.spinnerVerdict[id] = { type: verdict, judgementTime: time };

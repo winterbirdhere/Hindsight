@@ -16,7 +16,7 @@ public static class ModConfiguration
         // Validate native mods here; the engine maps Relax to normal PP separately.
         "RX", "AP", "AT"
     };
-  private static readonly HashSet<string> configurable = new(StringComparer.Ordinal) { "DT", "NC", "HT", "DC", "DA", "CL" };
+  private static readonly HashSet<string> configurable = new(StringComparer.Ordinal) { "DT", "NC", "HT", "DC", "DA", "CL", "EZ", "SD", "PF", "HD", "FL" };
 
   public static Mod[] Create(OsuRuleset ruleset, string mode, APIMod[]? requested)
   {
@@ -42,6 +42,12 @@ public static class ModConfiguration
           throw new InvalidDataException($"Invalid value for {api.Acronym}.{key}");
         if (numeric && !double.IsFinite(Convert.ToDouble(value)))
           throw new InvalidDataException($"Non-finite setting: {api.Acronym}.{key}");
+        if (api.Acronym == "EZ" && key == "retries")
+        {
+          double retries = Convert.ToDouble(value);
+          if (retries < 0 || retries > 10 || retries != Math.Truncate(retries))
+            throw new InvalidDataException("Easy retries must be an integer between 0 and 10.");
+        }
       }
       // Official API conversion preserves bindable defaults, ranges and DA's
       // adjusted-setting rules. Validate all supported keys/types before calling it,
@@ -75,6 +81,12 @@ public static class ModConfiguration
     ("DT" or "NC" or "HT" or "DC", "adjust_pitch") => true,
     ("DA", "circle_size" or "approach_rate" or "overall_difficulty" or "drain_rate") => false,
     ("DA", "extended_limits") => true,
+    ("EZ", "retries") => false,
+    ("SD" or "PF", "restart") => true,
+    ("SD", "fail_on_slider_tail") => true,
+    ("HD", "only_fade_approach_circles") => true,
+    ("FL", "follow_delay" or "size_multiplier") => false,
+    ("FL", "combo_based_size") => true,
     ("CL", "no_slider_head_accuracy" or "classic_note_lock" or "always_play_tail_sample" or "fade_hit_circle_early" or "classic_health") => true,
     _ => null
   };

@@ -38,9 +38,14 @@ function uniformRecordingRate(evidence:LibraryPerformanceScoreEvidence,
     if(!rateMod&&!neutral.has(mod.acronym))return unknown("unsupported-clock-mod");
     const settings=mod.settings??{};
     for(const [key,value] of Object.entries(settings)){
-      const boolean=rateMod?key==="adjust_pitch":mod.acronym==="DA"?key==="extended_limits":mod.acronym==="CL"&&
-        ["no_slider_head_accuracy","classic_note_lock","always_play_tail_sample","fade_hit_circle_early","classic_health"].includes(key);
-      const numeric=rateMod?key==="speed_change":mod.acronym==="DA"&&["circle_size","approach_rate","overall_difficulty","drain_rate"].includes(key);
+      const boolean=(rateMod&&key==="adjust_pitch")||(mod.acronym==="DA"&&key==="extended_limits")||
+        (mod.acronym==="CL"&&["no_slider_head_accuracy","classic_note_lock","always_play_tail_sample","fade_hit_circle_early","classic_health"].includes(key))||
+        (mod.acronym==="HD"&&key==="only_fade_approach_circles")||(mod.acronym==="FL"&&key==="combo_based_size")||
+        (mod.acronym==="SD"&&key==="fail_on_slider_tail")||((mod.acronym==="SD"||mod.acronym==="PF")&&key==="restart");
+      const numeric=(rateMod&&key==="speed_change")||
+        (mod.acronym==="DA"&&["circle_size","approach_rate","overall_difficulty","drain_rate"].includes(key))||
+        (mod.acronym==="FL"&&["follow_delay","size_multiplier"].includes(key))||
+        (mod.acronym==="EZ"&&key==="retries"&&typeof value==="number"&&Number.isInteger(value)&&value>=0&&value<=10);
       if(boolean?typeof value!=="boolean":numeric?typeof value!=="number"||!Number.isFinite(value):true)
         return unknown("unsupported-clock-settings");
     }

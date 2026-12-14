@@ -137,7 +137,10 @@ export class LibraryStore {
       // Give indexed library scans a 64 MiB pager-cache target on this connection only.
       // SQLite allocates on demand; this is not a process memory cap or a persisted database default.
       this.db.exec("PRAGMA cache_size=-65536;");
-      this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
+      // WAL at NORMAL hands each commit to the OS without waiting for the disk. A commit survives the app closing
+      // or being killed; only an OS crash or power loss can roll back the last few, never corrupting the database.
+      // Waiting for the disk on every commit made the first library update up to three times slower.
+      this.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
       if (version === 0) this.transaction(() => {
         this.db.exec(`
           CREATE TABLE sources(id TEXT PRIMARY KEY, kind TEXT NOT NULL, directory TEXT NOT NULL,
@@ -312,10 +315,13 @@ export class LibraryStore {
     // disabled sources. Settled scalar rows avoid JSON; only pending evidence falls back.
     return Number(this.db.prepare(`SELECT count(*) AS n FROM replays r
       LEFT JOIN query_projection q ON q.id=r.id LEFT JOIN query_projection_dirty d ON d.id=r.id
-      WHERE r.merged_into IS NULL AND NOT EXISTS(SELECT 1 FROM deleted_replays x WHERE x.replay_id=r.id) AND CASE WHEN q.filter_evidence_revision IN ('recorded-filter-evidence-v2','result-filter-evidence-v3',?) AND (d.id IS NULL OR (d.flags & 1)=0)
+      WHERE r.merged_into IS NULL AND NOT EXISTS(SELECT 1 FROM deleted_replays x WHERE x.replay_id=r.id) AND CASE WHEN q.filter_evidence_revision IN ('recorded-filter-evidence-v2','result-filter-evidence-v3','result-filter-evidence-v4',?) AND (d.id IS NULL OR (d.flags & 1)=0)
       THEN q.standard_excluded=0 ELSE NOT ${libraryKnownNonstandardSql("r.id","r.metadata")} END`).get(LIBRARY_FILTER_EVIDENCE_REVISION)?.n);
   }
   sourceEnabled(sourceId: string): boolean { return this.db.prepare("SELECT enabled*configured AS enabled FROM sources WHERE id=?").get(sourceId)?.enabled === 1; }
+  sourceBaselineComplete(sourceId: string): boolean {
+    return this.db.prepare("SELECT baseline_complete FROM sources WHERE id=?").get(sourceId)?.baseline_complete === 1;
+  }
   /** Historical indexing proves only that this source was found before, never that
    * its current files are readable or a partial scan was a completed baseline. */
   sourceHasIndexHistory(sourceId:string):boolean {
@@ -491,6 +497,23 @@ export class LibraryStore {
 
   stopScan(sourceId: string, generation: string): void {
     this.db.prepare("UPDATE sources SET generation=NULL WHERE id=? AND generation=?").run(sourceId, generation);
+  }
+
+  /** A prepared primary-key lookup keeps discovery bounded and sees duplicates added earlier
+   * in this pass. Only an interrupted initial observation has no settled file state to retain. */
+  quickScanLookup(sourceId: string, generation: string): (sourceKey: string) => boolean {
+    const source = this.scan(sourceId, generation);
+    if (source.kind === "imported" || source.baseline_complete !== 1)
+      throw new Error("Quick scan requires a completed initial scan of a replay source");
+    const known = this.db.prepare(`SELECT 1 FROM locations WHERE source_id=? AND source_key=?
+      AND (sha256 IS NOT NULL OR json_extract(metadata,'$.fileState') IS NOT 'indexing')`);
+    return key => !!known.get(sourceId, key);
+  }
+
+  /** Discovery proves neither removals nor coverage of an initial baseline. */
+  finishQuickScan(sourceId: string, generation: string): void {
+    this.scan(sourceId, generation);
+    this.stopScan(sourceId, generation);
   }
 
   finishScan(sourceId: string, generation: string): void {
