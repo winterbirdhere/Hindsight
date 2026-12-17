@@ -1,16 +1,13 @@
-# Hindsight 0.9.5
+# Hindsight 0.9.6
 
-This archive contains the source for Hindsight 0.9.5. The desktop build targets Windows x64.
+This archive contains the source for Hindsight 0.9.6. The desktop build targets Windows x64.
 
-## What's new since 0.9.4
+## What's new since 0.9.5
 
-- **Lazer-only setup.** You can start with osu!lazer alone. Open a replay with **F2** or drag it into Hindsight. An enabled lazer source can supply the matching beatmap and media without a local score for that play.
-- **Library results.** More completed plays now appear under **Passed**, even without a full combo. Hindsight uses saved results and available replay evidence, explains its decision and keeps uncertain results under **Unknown**. Failed plays can show **Peak PP** separately from earned PP.
-- **Quick refresh** looks for new scores and recordings in sources that have completed a full scan, including older plays you just added. Use **Sources → Scan now** to recheck existing files, maps or removals.
-- **Faster Library updates.** Search and date filters stay available while results load. Indexing does less work per score and batches disk writes. A sudden power loss can undo recent Library changes. Keep a backup of your profile.
-- **Replay mods.** Flashlight follows the recorded cursor. Hidden respects the approach-only setting. Analysis reads saved lazer settings for Easy, Sudden Death and Perfect. Spun Out reconstruction uses recorded spinner evidence for osu!stable scores.
-
-After upgrading, let the Library check your sources. If you use manual updates, choose **Sources → Scan now** so Hindsight can read available life bars and refine older results.
+- **Faster Library calculations.** Hindsight reuses calculation engines between replays. Library calculation was about **1.6× faster** in our tests on a large library. Scanning and choosing the next replay to calculate are also faster.
+- **Higher memory use while calculating.** With four threads, Hindsight used about **3.5 GiB** during calculation, dropping to about **0.7 GiB** roughly 30 seconds after the work finished. Speed and memory use vary with your computer and library.
+- **Results stay visible.** While Hindsight recalculates a play, its previous PP, Peak PP, If FC and map values stay visible until the new results are ready. Replay cards still flag failed analysis and plays that haven’t been analysed.
+- **Steadier scrolling.** The jump bar and group counts stay visible as results update, including the **Failed** and **No PP gained** groups.
 
 ## Changes since 0.1.1
 

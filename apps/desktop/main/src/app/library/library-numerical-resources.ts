@@ -18,8 +18,9 @@ import { validateLibraryIncidentEvidence } from "../../../../shared/library-inci
 
 interface Dependencies {
   metadata(method:LibraryOperation,args?:Record<string,unknown>):Promise<unknown>;
-  /** A new background-configured utility owned only by this task, never the viewer's resource client. */
-  resources:{request(method:LibraryResourceOperation,args?:Record<string,unknown>):Promise<unknown>;close():Promise<void>};
+  /** A background-configured utility owned only by this task while it runs, never the viewer's resource client. With
+   * recycle (a pooled helper, warm engines step 3) a job that read its whole map hands the helper back. */
+  resources:{request(method:LibraryResourceOperation,args?:Record<string,unknown>):Promise<unknown>;close():Promise<void>;recycle?():Promise<void>};
 }
 class SupersededResourceRead extends Error {
   constructor(readonly lease:LibraryAnalysisLease,readonly selection:LibraryRereadSelection,readonly descriptor:LibraryNumericalResourceDescriptor){
@@ -232,7 +233,7 @@ export class LibraryNumericalResources {
       if(!(chunk.bytes instanceof Uint8Array)||!chunk.bytes.length||chunk.bytes.length>256*1024||offset+chunk.bytes.length>size||
         chunk.done!==(offset+chunk.bytes.length===size))throw new Error("Invalid numerical resource bytes");
       this.offsets[kind]+=chunk.bytes.length;if(chunk.done)this.transfer=undefined;
-      if(kind==="map"&&chunk.done){await this.close();signal.throwIfAborted();this.consumed=true;}
+      if(kind==="map"&&chunk.done){await this.finish();signal.throwIfAborted();this.consumed=true;}
       signal.throwIfAborted();
       return chunk;
     }catch(error){await this.close();throw error;}finally {
@@ -240,6 +241,13 @@ export class LibraryNumericalResources {
       // A rejected read alone does not prove the utility/native owner has exited.
       if(this.closing)await this.closing;
     }
+  }
+  /** The map's last chunk is read and nothing more is needed from the helper. A pooled helper releases its session and
+   * goes back to its pool (warm engines step 3, 17 December 2026); any other closes as before. Later closes are no-ops. */
+  private finish():Promise<void> {
+    if(!this.deps.resources.recycle)return this.close();
+    if(!this.closing){this.closed=true;this.detach?.();this.closing=this.opener.recycle().finally(()=>{this.prepared=undefined;this.transfer=undefined;});}
+    return this.closing;
   }
   close():Promise<void> {
     if(!this.closing){this.closed=true;this.detach?.();this.closing=this.opener.close().finally(()=>{this.prepared=undefined;this.transfer=undefined;});}

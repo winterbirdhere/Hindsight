@@ -1,6 +1,7 @@
 import type { PerformanceRequest, PerformanceResponse } from "@rewind/osu-performance/protocol";
 import { PerformanceWorker } from "../performance-worker";
 import { LibraryNativeAdmission, LibraryNativeDrainError, LibraryNativeMapLease } from "./library-native-admission";
+import type { LibraryWarmPerformanceEngine } from "./library-warm-performance-engine";
 
 type Worker = Pick<PerformanceWorker, "calculate" | "cancel" | "disposeAndDrain"> & Partial<Pick<PerformanceWorker,"hasReusableProcess">>;
 export function assertCompactMapRequest(request:PerformanceRequest):void {
@@ -16,6 +17,8 @@ function assertTimelineRequest(request:PerformanceRequest):void {
 // The first compact result can require a few metadata cache reads/writes before the next call.
 // Return idle capacity if that step stalls. Viewer hold and session close always retire sooner.
 const IDLE_REUSE_MS = 100;
+/** A kept engine no session took within this span retires (warm engines, owner 2026-12-16). */
+export const WARM_ENGINE_IDLE_MS = 30_000;
 
 function notification() {
   let resolve!: () => void;
@@ -42,6 +45,10 @@ interface Lease {
   calls: number;
   active: boolean;
   retiring: boolean;
+  /** An active calculation was cancelled by close: its engine is drained, never kept. */
+  cancelled?: boolean;
+  /** Whether the lease's last calculation succeeded. Only a lease whose last result was ok keeps its engine. */
+  lastOk?: boolean;
   idleTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -55,11 +62,16 @@ export class LibraryPerformanceSessionWorker {
   private closing?: Promise<void>;
   private drainFailure?: LibraryNativeDrainError;
   private readonly onAbort = () => { void this.close().catch(() => undefined); };
+  private readonly warm?: LibraryWarmPerformanceEngine<Worker>;
 
   constructor(private readonly executable: () => string, private readonly admission: LibraryNativeAdmission,
     private readonly beatmap: string, private readonly signal: AbortSignal,
     private readonly create: (executable: () => string) => Worker = path => new PerformanceWorker(path, {background:true}),
-    private readonly phase: "map-performance" | "timeline-performance" = "map-performance") {
+    private readonly phase: "map-performance" | "timeline-performance" = "map-performance",
+    warm?: LibraryWarmPerformanceEngine<Worker>) {
+    // Map and timeline leases both keep and adopt (timeline since step 2, owner 2026-12-16): a helper's one kept engine
+    // serves its next calculation of either kind.
+    this.warm = warm;
     if (signal.aborted) this.closed = true;
     else signal.addEventListener("abort", this.onAbort, {once:true});
   }
@@ -75,25 +87,49 @@ export class LibraryPerformanceSessionWorker {
       done:Promise.resolve(), calls:0, active:false, submitted:false, retiring:false};
     this.lease = lease;
     const signal = lease.admission.signal;
+    // With a holder every lease adopts: a grant transfers any engine the helper keeps to this lease, so a kept engine
+    // and an active lease never coexist in one helper.
+    const warm = this.warm;
+    warm?.reserve();
     lease.done = this.admission.run(this.phase, async mapLease => {
-      if (lease.retiring) return;
+      if (lease.retiring) { await this.drainWarm(); return; }
       lease.mapLease = mapLease;
-      const worker = this.create(this.executable);
+      let worker = warm?.take();
+      // A kept engine that cannot take the next request exits before any replacement starts.
+      if (warm && !worker) await this.drainWarm();
+      worker ??= this.create(this.executable);
       lease.worker = worker;
       lease.granted.resolve();
       await lease.release.promise;
+      if (warm && mapLease && this.keepable(lease, worker)) {
+        warm.put(worker);
+        mapLease.keep(() => warm.retire());
+        warm.idle(WARM_ENGINE_IDLE_MS);
+        return;
+      }
       try { await worker.disposeAndDrain(); }
       catch (error) { throw new LibraryNativeDrainError(error instanceof Error ? error.message : "Performance helper exit not confirmed"); }
-    }, signal, this.phase === "timeline-performance" ? true : undefined).catch(error => {
+    }, signal, this.phase === "timeline-performance" ? true : undefined, warm ? {adopt:true} : undefined).catch(error => {
       if (error instanceof LibraryNativeDrainError) {
         this.drainFailure = error;
         this.paused?.resolve();
       }
       if (!signal.aborted || error !== signal.reason) throw error;
     }).finally(() => {
+      warm?.unreserve();
       if (this.lease === lease) this.lease = undefined;
     });
     return lease;
+  }
+
+  /** Keep only an engine whose last calculation succeeded, with no hold, cancellation or failure, that can take more. */
+  private keepable(lease: Lease, worker: Worker): boolean {
+    return lease.lastOk === true && !lease.cancelled && !this.paused && !this.drainFailure && worker.hasReusableProcess !== false;
+  }
+
+  private async drainWarm(): Promise<void> {
+    try { await this.warm?.retire(); }
+    catch (error) { throw new LibraryNativeDrainError(error instanceof Error ? error.message : "Performance helper exit not confirmed"); }
   }
 
   private updateStep(lease: Lease): void {
@@ -131,6 +167,7 @@ export class LibraryPerformanceSessionWorker {
     // Cancel only an ungranted acquisition. Once a worker exists the callback owns its exit.
     if (!lease.worker && !lease.admission.signal.aborted) lease.admission.abort(new Error("Performance grant withdrawn"));
     if (cancelActive && lease.active) {
+      lease.cancelled = true;
       try { lease.worker?.cancel(1); } catch { /* Disposal still owns confirmation of actual exit. */ }
       lease.step?.done.resolve(); lease.step = undefined;
     }
@@ -210,6 +247,7 @@ export class LibraryPerformanceSessionWorker {
         }
         catch (error) {
           lease.active = false;
+          lease.lastOk = false;
           await this.retire(lease);
           if (beforeDispatch.signal.aborted && error === beforeDispatch.signal.reason) continue;
           throw error;
@@ -219,6 +257,7 @@ export class LibraryPerformanceSessionWorker {
           lease.active = false;
           if (lease.retiring) lease.release.resolve();
         }
+        lease.lastOk = result.ok;
         if (this.phase === "timeline-performance" || lease.retiring || this.paused || lease.calls >= 2 || !result.ok) await this.retire(lease);
         else {
           lease.idleTimer = setTimeout(() => { void this.retire(lease).catch(() => undefined); }, IDLE_REUSE_MS);

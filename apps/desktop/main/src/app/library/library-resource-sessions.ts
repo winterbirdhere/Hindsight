@@ -66,6 +66,11 @@ export class LibraryResourceSessions {
   constructor(private readonly dependencies: ResourceDependencies, options: { background?: boolean } = {}) {
     if (options.background) { this.gate = new LibraryAnalysisGate(() => setImmediate()); void this.gate.control({viewerDemand:true,userPaused:false}); }
   }
+  /** No session, operation, source attempt, drain or failure is left: the helper can serve its next pp job. */
+  idle(): boolean {
+    return !this.closed && !this.sessions.size && !this.performanceSession && !this.performanceDrain && !this.operations.size &&
+      !this.selectedSourceAttempt && !this.nativeFailure;
+  }
   control(value: LibrarySchedulerControl): Promise<LibraryYieldAcknowledgement> {
     if (!this.gate) return Promise.reject(new Error("Foreground resources do not accept background controls"));
     if (this.closing) return this.closing.then(() => "idle");

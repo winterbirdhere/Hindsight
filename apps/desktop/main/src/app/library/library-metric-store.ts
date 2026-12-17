@@ -250,15 +250,21 @@ export class LibraryMetricStore {
     if(availableSlots!==undefined&&(!Array.isArray(availableSlots)||!availableSlots.length||availableSlots.length>8||
       new Set(availableSlots).size!==availableSlots.length||availableSlots.some(slot=>!Object.prototype.hasOwnProperty.call(slots,slot))))throw new Error("Invalid producer slots");
     const settings = this.analysisSettings(); if (settings.userPaused) return [];
-    return this.db.prepare(`SELECT j.* FROM metric_jobs j JOIN metric_targets t ON
-      t.replay_id=j.replay_id AND t.slot=j.slot AND t.stage=j.stage AND t.input_key=j.input_key
-      AND t.producer_version=j.producer_version AND t.generation=j.generation
-      JOIN replays r ON r.id=j.replay_id WHERE j.state='queued' AND r.merged_into IS NULL
-      AND j.stage<>'C' AND j.slot<>'incidents' AND NOT ${libraryKnownNonstandardSql("r.id","r.metadata")}
-      AND EXISTS(SELECT 1 FROM locations l JOIN sources s ON s.id=l.source_id WHERE l.replay_id=j.replay_id AND s.enabled=1 AND s.configured=1)
+    // Order the queue on its own columns, then check candidates in that order until `limit` qualify.
+    // A large library queues thousands of jobs and admits one at a time: checking every queued job's
+    // target, sources, recorded rulesets and dependencies before ordering cost far more than the pick.
+    const queued = this.db.prepare(`SELECT j.* FROM metric_jobs j JOIN replays r ON r.id=j.replay_id
+      WHERE j.state='queued' AND r.merged_into IS NULL AND j.stage<>'C' AND j.slot<>'incidents'
       AND (?=1 OR j.slot IN ('numerical','incidents'))
       ${availableSlots?"AND j.slot IN ("+availableSlots.map(()=>"?").join(",")+")":""}
       AND (j.stage NOT IN ('S','C') OR (?<>'off' AND (?<>'demand' OR j.reason NOT IN ('background','strip-repair','clock-enrichment'))))
+      ORDER BY CASE j.reason WHEN 'open' THEN 0 WHEN 'selection' THEN 1 WHEN 'retry' THEN 2 ELSE 3 END,
+        r.added_at DESC,r.added_sequence DESC,j.id`);
+    const admissible = this.db.prepare(`SELECT 1 AS ok FROM metric_jobs j JOIN replays r ON r.id=j.replay_id WHERE j.id=?
+      AND EXISTS(SELECT 1 FROM metric_targets t WHERE t.replay_id=j.replay_id AND t.slot=j.slot AND t.stage=j.stage
+        AND t.input_key=j.input_key AND t.producer_version=j.producer_version AND t.generation=j.generation)
+      AND NOT ${libraryKnownNonstandardSql("r.id","r.metadata")}
+      AND EXISTS(SELECT 1 FROM locations l JOIN sources s ON s.id=l.source_id WHERE l.replay_id=j.replay_id AND s.enabled=1 AND s.configured=1)
       AND (j.slot<>'fc-pp' OR j.stage<>'S' OR NOT EXISTS(SELECT 1 FROM metric_jobs pending
         WHERE pending.replay_id=j.replay_id AND pending.slot='timeline-pp' AND pending.state IN ('queued','running')))
       AND (j.slot<>'incidents' OR NOT EXISTS(SELECT 1 FROM metric_jobs pending WHERE pending.replay_id=j.replay_id
@@ -269,9 +275,13 @@ export class LibraryMetricStore {
           (json_extract(c.payload,'$.provenance.coverageQualified')=1 AND json_extract(c.payload,'$.fields.completion.state')='known'
             AND json_extract(c.payload,'$.fields.completion.value')='passed'))))
       AND (j.reason IN ('strip-repair','clock-enrichment') OR NOT EXISTS(SELECT 1 FROM metric_results c WHERE c.replay_id=j.replay_id AND c.slot=j.slot
-        AND c.stage=j.stage AND c.input_key=j.input_key AND c.producer_version=j.producer_version))
-      ORDER BY CASE j.reason WHEN 'open' THEN 0 WHEN 'selection' THEN 1 WHEN 'retry' THEN 2 ELSE 3 END,
-        r.added_at DESC,r.added_sequence DESC,j.id LIMIT ?`).all(includeNative ? 1 : 0,...(availableSlots??[]), settings.mode, settings.mode, limit).map(job)
+        AND c.stage=j.stage AND c.input_key=j.input_key AND c.producer_version=j.producer_version))`);
+    const rows: Row[] = [];
+    for (const row of queued.iterate(includeNative ? 1 : 0,...(availableSlots??[]), settings.mode, settings.mode)) {
+      if (!admissible.get(row.id)) continue;
+      rows.push(row); if (rows.length >= limit) break;
+    }
+    return rows.map(job)
         .filter(value=>(value.target.slot!=="incidents"||this.dependencyReady(value.target))&&
           (value.reason!=="strip-repair"||this.stripRepairTargetInTransaction(value.target.replayId)?.generation===value.target.generation)&&
           (value.reason!=="clock-enrichment"||this.clockEnrichmentTargetInTransaction(value.target.replayId,value.target.slot)?.generation===value.target.generation));

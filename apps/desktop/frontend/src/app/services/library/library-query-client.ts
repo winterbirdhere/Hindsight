@@ -48,6 +48,11 @@ export class LibraryQueryClient {
     validateLibraryQuery(query);
     return this.read("page-bands", { method: "query-page-bands", query, ...(anchorId ? { anchorId } : {}) });
   }
+  /** A jump or a window re-read: its rows and their bands at one revision, so the band rail never drops out. */
+  revealWithBands(query: LibraryQuery, anchorId: string): Promise<LibraryQueryPageWithBands | undefined> {
+    validateLibraryQuery(query);
+    return this.read("reveal-bands", { method: "query-page-bands", query, anchorId });
+  }
   bands(query:LibraryQuery,options?:{limit?:number;cursor?:string}):Promise<LibraryQueryBandPage|undefined>{validateLibraryQuery(query);return this.read("bands",{method:"query-bands",query,options});}
   facets(query:LibraryQuery,field:LibraryFacetField,options?:{search?:string;limit?:number;after?:string}):Promise<LibraryFacetPage|undefined>{validateLibraryQuery(query);return this.read(`facets:${field}`,{method:"query-facets",query,field,options});}
   /** Welcome suggestions: never cancels, or is cancelled by, the Library's own facet reads. */

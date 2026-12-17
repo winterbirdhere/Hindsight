@@ -6,6 +6,7 @@ import { environment } from "../../environments/environment";
 import { LIBRARY_CHANGED_CHANNEL, LIBRARY_DEMAND_CHANNEL, LIBRARY_REQUEST_CHANNEL } from "../../../../shared/replay-library";
 import { LibraryMainOwner } from "./library-main-owner";
 import { LibraryProcessClient } from "./library-process-client";
+import { LibraryWarmResourcePool } from "./library-warm-resource-pool";
 import { assertLibrarySender, LibraryMainApi } from "./library-ipc";
 import { readNativePreference, saveNativePreference } from "./library-native-preference";
 import { defaultLazerDirectory, LazerSource } from "./sources/lazer-source";
@@ -20,7 +21,7 @@ import { LibraryNumericalResources } from "./library-numerical-resources";
 import { startLibraryNumericalExecution, LibraryNumericalExecutionDependencies } from "./library-numerical-execution";
 import { startLibraryNumericalPreparation } from "./library-numerical-preparation";
 import { startLibraryPerformancePreparation } from "./library-performance-preparation";
-import { createLibraryAnalysisUtilityPort } from "./library-analysis-utility-client";
+import { LibraryAnalysisHelperPool } from "./library-analysis-utility-client";
 import { startLibraryNumerical } from "../../../../frontend/src/app/services/library/library-analysis-client";
 import { LibraryChangeRelay } from "./library-change-relay";
 import { LibraryCurrentReplayBridge } from "./library-current-replay-bridge";
@@ -97,18 +98,49 @@ export function registerLibraryRuntime(nativeExecutable: () => string): { close(
               ()=>utilityProcess.fork(join(__dirname,"library-resource-utility.js"),[],{serviceName:"Hindsight Library Analysis Resources",stdio:"ignore"}),
               {nativeExecutable:config.nativeExecutable,originFile:config.originFile as string,background:true,nativeAdmission:true,
                 ...(sparseEnabled&&preparation?{sparsePreparation:sparsePreparation(preparation)}:{})},{foreground:true,nativeBroker});
-        const resources=()=>new LibraryNumericalResources({metadata:(method,args)=>metadata.request(method,args),resources:resourceClient()});
+        // pp jobs reuse their resource helper, and its compact engine, between jobs (warm engines, owner 2026-12-16).
+        // The sparse diagnostic keeps one helper per job, because it configures each helper for one ticket.
+        const warmResourceClient=()=>new LibraryProcessClient<LibraryResourceOperation,LibraryResourceConfiguration>(
+              ()=>utilityProcess.fork(join(__dirname,"library-resource-utility.js"),[],{serviceName:"Hindsight Library Analysis Resources",stdio:"ignore"}),
+              {nativeExecutable:config.nativeExecutable,originFile:config.originFile as string,background:true,nativeAdmission:true,warmEngines:true},{foreground:true,nativeBroker});
+        const warmPool=new LibraryWarmResourcePool<LibraryResourceOperation>(warmResourceClient);
+        // Timeline jobs reuse their resource helper too (warm engines step 3, 17 December 2026), from a separate pool of the
+        // same helpers: a pp helper retires its kept compact engine before any other native work, so sharing would cost pp
+        // jobs their warm engines.
+        const timelineResourcePool=new LibraryWarmResourcePool<LibraryResourceOperation>(warmResourceClient);
+        const resources=()=>new LibraryNumericalResources({metadata:(method,args)=>metadata.request(method,args),resources:timelineResourcePool.lease()});
+        const spawnAnalysis=(args:string[])=>utilityProcess.fork(join(__dirname,"library-analysis-utility.js"),args,{serviceName:"Hindsight Library Analysis",stdio:"ignore"});
+        // Timeline jobs reuse their analysis helper, and the one engine it keeps, between jobs (warm engines step 2,
+        // owner 2026-12-16). The control-trace diagnostic keeps one helper per job.
+        const analysisPool=new LibraryAnalysisHelperPool(()=>spawnAnalysis([]),{nativeBroker,nativeExecutable:config.nativeExecutable as string});
         const startWorker:LibraryNumericalExecutionDependencies["startWorker"]=(target,input,control,cancellation,read,publish,publishTimeline,publishFc)=>{
-          const spawn=(args:string[])=>utilityProcess.fork(join(__dirname,"library-analysis-utility.js"),args,{serviceName:"Hindsight Library Analysis",stdio:"ignore"});
           const start=(factory:()=>LibraryAnalysisWorkerPort)=>startLibraryNumerical(target,input,control,cancellation,factory,read,publish,publishTimeline,publishFc);
-          return diagnostics?diagnostics.start(target,spawn,nativeBroker,config.nativeExecutable as string,start):
-            start(()=>createLibraryAnalysisUtilityPort(()=>spawn([]),{nativeBroker,nativeExecutable:config.nativeExecutable as string}));
+          return diagnostics?diagnostics.start(target,spawnAnalysis,nativeBroker,config.nativeExecutable as string,start):
+            start(()=>analysisPool.port());
         };
         const currentAnalysis=new LibraryAnalysisOwner(metadata,(ticket,initial,signal)=>startLibraryNumericalExecution(ticket,initial,signal,{resources:resources(),startWorker,
           metadata:(method,args)=>metadata.request(method,args)}),150,
-          {availableSlots:["numerical","timeline-pp","fc-pp"],statusChanged:()=>changes.snapshot(true),nativeDemand:active=>nativeBroker.setViewerDemand(active),nativeCapacity:capacity=>nativeBroker.setCapacity(capacity),closeOwned:()=>nativeBroker.close(),preparation:{stages:["P","S"],
+          {availableSlots:["numerical","timeline-pp","fc-pp"],
+          statusChanged:()=>{
+            changes.snapshot(true);
+            // A pause or battery hold closes idle pp and analysis helpers, and while it lasts a helper whose job ends
+            // closes instead of returning to its pool (step 3), so no kept engine outlives the hold.
+            const state=currentAnalysis.status(),held=!!(state.userPaused||state.batteryHold);
+            void warmPool.setHeld(held).catch(error=>console.error("Could not close idle library helpers",error));
+            void timelineResourcePool.setHeld(held).catch(error=>console.error("Could not close idle library timeline resource helpers",error));
+            void analysisPool.setHeld(held).catch(error=>console.error("Could not close idle library analysis helpers",error));
+          },
+          nativeDemand:active=>nativeBroker.setViewerDemand(active),nativeCapacity:capacity=>nativeBroker.setCapacity(capacity),
+          closeOwned:async()=>{
+            // Idle helpers close first, each confirming its kept engine's exit; the broker then waits for every other owner.
+            let failure:unknown;
+            const pools=await Promise.allSettled([warmPool.close(),timelineResourcePool.close(),analysisPool.close()]);
+            for(const pool of pools)if(pool.status==="rejected")failure??=pool.reason;
+            await nativeBroker.close();
+            if(failure)throw failure;
+          },preparation:{stages:["P","S"],
             start:(ticket,initial,signal)=>ticket.stage==="P"
-              ?startLibraryPerformancePreparation(ticket,initial,signal,{resources:resourceClient(ticket),metadata:(method,args)=>metadata.request(method,args)})
+              ?startLibraryPerformancePreparation(ticket,initial,signal,{resources:sparseEnabled?resourceClient(ticket):warmPool.lease(),metadata:(method,args)=>metadata.request(method,args)})
               :startLibraryNumericalPreparation(ticket,initial,signal,{resources:resources(),startWorker,timeline:true,metadata:(method,args)=>metadata.request(method,args)})}});
         analysis=currentAnalysis;
         if(!powerObserved){powerObserved=true;powerMonitor.on("on-battery",battery);powerMonitor.on("on-ac",mains);}

@@ -22,7 +22,8 @@ interface Dependencies {
   observeMap?(ticket:LibraryOpenMap):void;
   beforeNativeMap?():Promise<void>;
   metadata(method: LibraryOperation, args?: Record<string, unknown>): Promise<unknown>;
-  resources: { request(method: LibraryResourceOperation, args?: Record<string, unknown>): Promise<unknown>; close(): Promise<void> };
+  /** recycle, when present, hands a pooled helper back instead of closing it (warm engines step 3). */
+  resources: { request(method: LibraryResourceOperation, args?: Record<string, unknown>): Promise<unknown>; close(): Promise<void>; recycle?(): Promise<void> };
   /** Internal alternate transaction for background preparation; the foreground default is unchanged. */
   publish?(input:{ticket:LibraryOpenLocation;observation:LibraryLocationRefresh;map?:LibraryOpenMap;mapSha256:string;sessionId:string}):Promise<LibraryLocationRefreshResult>;
   /** Foreground observation only: final guard must run immediately before sending the atomic bind. */
@@ -339,6 +340,26 @@ export class LibraryReplayOpener {
   async releaseDocument(): Promise<void> {
     const results = await Promise.allSettled([...this.entries.keys()].map(id => this.release(id)));
     const failed = results.find(result => result.status === "rejected"); if (failed?.status === "rejected") throw failed.reason;
+  }
+  /** Ends a finished job without closing its helper (warm engines step 3, 17 December 2026): releases every session,
+   * waits for this opener's operations, then hands the helper back through the resources' recycle. A failed release, or
+   * resources that cannot recycle, close the helper as close() does; a native drain error still rejects, after that. */
+  recycle(): Promise<void> {
+    if (!this.closing) {
+      this.closed = true;
+      const entries = [...this.entries.values()]; this.entries.clear();
+      for (const entry of entries) entry.controller.abort();
+      this.closing = (async () => {
+        const released = await Promise.allSettled(entries.map(entry => this.releaseAttempt(entry)));
+        const drained = await Promise.allSettled([...this.operations]);
+        const drain = [...released, ...drained].find(result => result.status === "rejected" && result.reason instanceof LibraryNativeDrainError);
+        const recycle = this.deps.resources.recycle;
+        if (!drain && recycle && released.every(result => result.status === "fulfilled")) { await recycle.call(this.deps.resources); return; }
+        await this.deps.resources.close();
+        if (drain?.status === "rejected") throw drain.reason;
+      })();
+    }
+    return this.closing;
   }
   close(): Promise<void> {
     if (!this.closing) {

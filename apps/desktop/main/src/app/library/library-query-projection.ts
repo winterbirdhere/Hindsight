@@ -281,6 +281,22 @@ const projectionColumns=LIBRARY_QUERY_PROJECTION_COLUMNS.split(",").map(value=>v
 const texts=new Set(["id","title","artist","difficulty","mapper","player","mods","grade","status","completion","recorded_completion","recording_client","player_folded","filter_evidence_revision","review","added_session","source_kinds","collection_ids","analysis","analysis_error","map_identity"]);
 const aggregateVisibilityKey="independent-performance-visibility-v2";
 interface AggregateVisibilityState {after_id:string;complete:0|1;verified:number}
+// Owner decision (2026-12-14): a replay waiting for recalculation keeps showing the values it already
+// showed, without a mark, until the new ones arrive. While its P preparation waits, every kept value
+// stays. Once P is done but S work still waits, new values show and only blanks are filled. A failed
+// or finished calculation shows its own result, and a failed play never regains PP or If FC.
+const shownWhileCalculating=["pp","peak","fc","sr","map_stars","bpm","len","acc","combo","miss","ur","bias","slider_breaks","full_combo","perfect_combo"];
+const calculationWaitingSql=(id:string,stage:"P"|"S")=>`(EXISTS(SELECT 1 FROM analysis_requests a WHERE a.replay_id=${id} AND a.stage='${stage}' AND a.state IN ('queued','running'))
+  OR EXISTS(SELECT 1 FROM metric_jobs j WHERE j.replay_id=${id} AND j.stage='${stage}' AND j.slot<>'incidents' AND j.state IN ('queued','running')))`;
+const keepShownSql=(ids:string)=>`CREATE TEMP TABLE IF NOT EXISTS query_projection_shown(id TEXT PRIMARY KEY,preparing INTEGER,${shownWhileCalculating.join(",")});
+  DELETE FROM temp.query_projection_shown;
+  INSERT INTO temp.query_projection_shown SELECT q.id,${calculationWaitingSql("q.id","P")},${shownWhileCalculating.map(column=>"q."+column).join(",")}
+    FROM query_projection q WHERE q.id IN (${ids}) AND (${calculationWaitingSql("q.id","P")} OR ${calculationWaitingSql("q.id","S")});`;
+const restoreShownSql=`UPDATE query_projection SET (${shownWhileCalculating.join(",")})=(SELECT ${shownWhileCalculating.map(column=>
+    `CASE${column==="pp"||column==="fc"?` WHEN query_projection.completion='failed' THEN query_projection.${column}`:""}
+      WHEN k.preparing THEN coalesce(k.${column},query_projection.${column}) ELSE coalesce(query_projection.${column},k.${column}) END`).join(",")}
+    FROM temp.query_projection_shown k WHERE k.id=query_projection.id) WHERE id IN (SELECT id FROM temp.query_projection_shown);
+  DELETE FROM temp.query_projection_shown;`;
 
 /** Keep this scalar-read qualification aligned with LibraryIncidentRecipeStore.fresh().
  * The compact receipt and source/location epochs are metadata, never a cause graph. */
@@ -827,10 +843,12 @@ export class LibraryQueryProjection {
   private patchResults(ids:string,onlyChanges=false):void {
     // A failure changes grade and suppresses PP and If FC in the presentation
     // only. Re-read those values from current targets if that evidence changes.
+    this.db.exec(keepShownSql(ids));
     this.db.exec(`${libraryScopedScalarCte(ids,this.contentOwners,!!this.invalidation)}
       UPDATE query_projection SET completion=p.completion,full_combo=p.full_combo,grade=p.grade,pp=p.pp,fc=p.fc,
         filter_evidence_revision=p.filter_evidence_revision FROM projected p WHERE query_projection.id=p.id
         ${onlyChanges?"AND (query_projection.completion IS NOT p.completion OR query_projection.full_combo IS NOT p.full_combo)":""}`);
+    this.db.exec(restoreShownSql);
   }
   private rebuildScalars():void {
     const ids=`SELECT id FROM temp.query_projection_work${this.invalidation?" WHERE (flags & 1)<>0":""}`;
@@ -840,9 +858,10 @@ export class LibraryQueryProjection {
       coalesce((SELECT sum(CASE value WHEN 'stable' THEN 1 WHEN 'replays' THEN 2 WHEN 'lazer' THEN 4 WHEN 'imported' THEN 8 ELSE 0 END) FROM json_each(source_kinds)),0),
       CASE WHEN mods IS NULL THEN NULL ELSE '|'||coalesce((SELECT group_concat(hex(value),'|') FROM json_each(mods)),'')||'|' END`:"")+
       (this.invalidation?",EXISTS(SELECT 1 FROM locations l JOIN sources s ON s.id=l.source_id WHERE l.replay_id=projected.id AND s.enabled=1 AND s.configured=1)":"");
-    this.db.exec(`DELETE FROM query_projection WHERE id IN (${ids});
+    this.db.exec(`${keepShownSql(ids)}
+      DELETE FROM query_projection WHERE id IN (${ids});
       INSERT INTO query_projection(${LIBRARY_QUERY_PROJECTION_COLUMNS}${extraColumns}) ${cte} SELECT ${LIBRARY_QUERY_PROJECTION_COLUMNS}${extraValues} FROM projected;
-      `);
+      ${restoreShownSql}`);
   }
   private patchScalars(flags:number):void {
     const sourceIds="SELECT id FROM temp.query_projection_work WHERE (flags & 1)=0 AND (flags & 8)<>0";

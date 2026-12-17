@@ -161,13 +161,22 @@ export class LibraryPreparationStore {
     if(beforeMetric!==undefined&&!token(beforeMetric))throw new Error("Invalid preceding metric identity");
     const settings=this.metrics.analysisSettings();if(settings.userPaused)return[];
     const before=beforeMetric?this.db.prepare("SELECT j.reason,r.added_at,r.added_sequence FROM metric_jobs j JOIN replays r ON r.id=j.replay_id WHERE j.id=?").get(beforeMetric):undefined;
-    return this.db.prepare(`SELECT a.*,r.added_at,r.added_sequence FROM analysis_requests a JOIN replays r ON r.id=a.replay_id
-      WHERE a.state='queued' AND r.merged_into IS NULL AND a.stage<>'C' AND NOT ${libraryKnownNonstandardSql("r.id","r.metadata")}
+    // Order the queue without recorded metadata, then read recorded rulesets only for candidates in
+    // that order until `limit` qualify. A large library queues thousands of replays and picks one at a time.
+    const queued=this.db.prepare(`SELECT a.*,r.added_at,r.added_sequence FROM analysis_requests a JOIN replays r ON r.id=a.replay_id
+      WHERE a.state='queued' AND r.merged_into IS NULL AND a.stage<>'C'
       ${availableStages?"AND a.stage IN ("+availableStages.map(()=>"?").join(",")+")":""}
       AND EXISTS(SELECT 1 FROM locations l JOIN sources s ON s.id=l.source_id WHERE l.replay_id=a.replay_id AND s.enabled=1 AND s.configured=1)
       AND (a.stage='P' OR (?<>'off' AND (?<>'demand' OR a.reason<>'background')))
       ORDER BY CASE a.reason WHEN 'open' THEN 0 WHEN 'selection' THEN 1 WHEN 'retry' THEN 2 ELSE 3 END,
-        r.added_at DESC,r.added_sequence DESC,a.stage LIMIT ?`).all(...(availableStages??[]),settings.mode,settings.mode,limit).filter(row=>{
+        r.added_at DESC,r.added_sequence DESC,a.stage`);
+    const nonstandard=this.db.prepare(`SELECT ${libraryKnownNonstandardSql("r.id","r.metadata")} AS known FROM replays r WHERE r.id=?`);
+    const rows:Row[]=[];
+    for(const row of queued.iterate(...(availableStages??[]),settings.mode,settings.mode)){
+      if(nonstandard.get(row.replay_id)?.known)continue;
+      rows.push(row);if(rows.length>=limit)break;
+    }
+    return rows.filter(row=>{
           if(!before)return true;
           // Internal strip improvement has background priority but is never an
           // admissible preparation/public reason.

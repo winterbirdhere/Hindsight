@@ -1,9 +1,16 @@
 export type LibraryNativePhase="source-page"|"source-resolve"|"replay-decode"|"map-performance"|"timeline-performance"|"source-mutation";
 export class LibraryNativeDrainError extends Error {readonly libraryNativeOwnershipUncertain=true;}
 /** Call park only after the native map calculation is physically waiting for permission to continue. */
-export interface LibraryNativeMapLease {park():Promise<void>;resume():Promise<void>}
+export interface LibraryNativeMapLease {park():Promise<void>;resume():Promise<void>;
+  /** Map and timeline leases, before work returns: keep the idle engine outside any permit. The broker can ask for retire at any time. */
+  keep(retire:()=>Promise<void>):void}
+export interface LibraryNativeRunOptions {adopt?:true}
 export interface LibraryNativeAdmission {
-  run<T>(phase:LibraryNativePhase,work:(mapLease?:LibraryNativeMapLease)=>Promise<T>,signal?:AbortSignal,timelineCheckpoints?:true):Promise<T>;
+  run<T>(phase:LibraryNativePhase,work:(mapLease?:LibraryNativeMapLease)=>Promise<T>,signal?:AbortSignal,timelineCheckpoints?:true,options?:LibraryNativeRunOptions):Promise<T>;
+  /** Retire this helper's kept engine of that phase (every kept engine when no phase is given), if any, and confirm its exit to the broker. */
+  retireKept?(phase?:LibraryNativePhase):Promise<void>;
+  /** True while a lease (any native process this helper owns) or a mutation span is open. */
+  readonly busy?:boolean;
   runMutation?<T>(work:(signal:AbortSignal)=>Promise<T>,signal?:AbortSignal):Promise<T>;
   sourceResource?(operation:LibrarySourceResourceOperation,args:Record<string,unknown>):Promise<unknown>;
 }
@@ -11,19 +18,26 @@ export type LibrarySourceResourceOperation="inspect-stable-deletion"|"prepare-st
 export const librarySourceResourceOperations=["inspect-stable-deletion","prepare-stable-deletion","inspect-stable-stages","handoff-stable-stage","recover-stable-stages","discard-stable-stage","retire-stable-stage"] as const;
 export interface LibrarySourceMutationResources {run(operation:LibrarySourceResourceOperation,args:Record<string,unknown>,signal:AbortSignal):Promise<unknown>;close?():Promise<void>}
 export interface LibrarySourceMutationAdmission {acquire(signal:AbortSignal):Promise<()=>Promise<void>>}
-type Request={version:1;event:"native-request";id:number;phase:LibraryNativePhase;timelineCheckpoints?:true}|{version:1;event:"native-cancel";id:number}|
+type Request={version:1;event:"native-request";id:number;phase:LibraryNativePhase;timelineCheckpoints?:true;adopt?:true}|
+  {version:1;event:"native-retired";id:number;drained:boolean;error?:string}|{version:1;event:"native-cancel";id:number}|
   {version:1;event:"native-parked"|"native-resume";id:number;cycle:number}|
   {version:1;event:"native-resource";id:number;resourceId:number;operation:LibrarySourceResourceOperation;args:Record<string,unknown>}|
-  {version:1;event:"native-release";id:number;drained:boolean;error?:string};
-type Reply={version:1;nativeReply:number;state:"granted"|"cancelled"|"failed"|"revoked"|"resource"|"released"|"parked"|"resumed";error?:string;ownershipUncertain?:true;resourceId?:number;data?:unknown;cycle?:number};
+  {version:1;event:"native-release";id:number;drained:boolean;error?:string;kept?:true};
+type Reply={version:1;nativeReply:number;state:"granted"|"cancelled"|"failed"|"revoked"|"resource"|"released"|"parked"|"resumed"|"retire";error?:string;ownershipUncertain?:true;resourceId?:number;data?:unknown;cycle?:number};
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==="object"&&!Array.isArray(value);
 const id=(value:unknown):value is number=>Number.isSafeInteger(value)&&Number(value)>0;
 const phases=new Set(["source-page","source-resolve","replay-decode","map-performance","timeline-performance","source-mutation"]);
 const sourcePhase=(phase:LibraryNativePhase)=>phase==="source-page"||phase==="source-resolve";
 const checkpointPhase=(phase:LibraryNativePhase,timelineCheckpoints?:true)=>phase==="map-performance"||phase==="timeline-performance"&&timelineCheckpoints===true;
+/** Phases whose engine may be kept idle and adopted later (map leases since step 1, timeline leases since step 2). */
+const warmPhase=(phase:unknown)=>phase==="map-performance"||phase==="timeline-performance";
 const message=(error:unknown)=>(error instanceof Error?error.message:"Native admission failed").slice(0,512);
-interface Peer {send(value:Reply):void;priority:"analysis"|"artwork";held:boolean;closed:boolean;sequence:number;resourceSequence:number;retired:number;pending?:number;sourceMutation:boolean}
-interface Waiting {peer:Peer;id:number;phase:LibraryNativePhase;timelineCheckpoints?:true;map?:{cycle:number;state:"parked"|"resume-requested"|"running"}}
+interface Peer {send(value:Reply):void;priority:"analysis"|"artwork";held:boolean;closed:boolean;sequence:number;resourceSequence:number;retired:number;pending?:number;sourceMutation:boolean;
+  /** Per phase, the lease id whose idle engine this helper keeps outside any permit: at most one engine per phase, because
+   * the engine runs map and timeline work in different modes (step 2 fix, 17 December 2026). And the ids a retire request
+   * was sent for. */
+  kept:Map<LibraryNativePhase,number>;retireSent:Set<number>}
+interface Waiting {peer:Peer;id:number;phase:LibraryNativePhase;timelineCheckpoints?:true;adopt?:true;map?:{cycle:number;state:"parked"|"resume-requested"|"running"}}
 const parkedMap=(item:Waiting)=>!!item.map && item.map.state!=="running";
 interface Mutation {item:Waiting;abort:AbortController;ready:boolean;granted:boolean;finishing:boolean;release?:()=>Promise<void>;resource?:Promise<void>}
 export interface LibraryNativeEndpoint {receive(value:unknown):void;setHeld(value:boolean):Promise<void>;disconnected():void}
@@ -33,11 +47,13 @@ export interface LibraryNativeEndpoint {receive(value:unknown):void;setHeld(valu
 export class LibraryNativeBroker {
   private held=false;private closed=false;private capacity:1|2|4=1;
   private readonly active=new Map<Peer,Waiting>();private readonly queued:Waiting[]=[];
+  /** Peers keeping at least one idle engine. Kept engines use no capacity, but every drain, mutation and close waits for their confirmed exit. */
+  private readonly keeping=new Set<Peer>();
   private readonly waiters:{peer?:Peer;allowParked:boolean;promise:Promise<void>;resolve():void;reject(error:Error):void}[]=[];
   private mutation?:Mutation;
   constructor(private readonly latch:{error?:Error}={},private readonly maximumQueued=8,private readonly mutationAdmission?:LibrarySourceMutationAdmission,private readonly mutationResources?:LibrarySourceMutationResources){}
   status(){const parked=[...this.active.values()].filter(parkedMap).length;
-    return{active:this.active.size,queued:this.queued.length,held:this.held,error:this.latch.error?.message,...(parked?{parked}:{}),...(this.mutation?{sourceMutation:true}:{} )};}
+    return{active:this.active.size,queued:this.queued.length,held:this.held,error:this.latch.error?.message,...(parked?{parked}:{}),...(this.keeping.size?{kept:[...this.keeping].reduce((n,peer)=>n+peer.kept.size,0)}:{}),...(this.mutation?{sourceMutation:true}:{} )};}
   /** Trusted main policy only. Shrinking preserves existing ownership and gates subsequent grants. */
   setCapacity(value:1|2|4):void {
     if(![1,2,4].includes(value))throw new Error("Invalid library native capacity");
@@ -46,13 +62,13 @@ export class LibraryNativeBroker {
   attach(send:(value:Reply)=>void,priority:"analysis"|"artwork"="analysis",sourceMutation=false):LibraryNativeEndpoint {
     if(priority!=="analysis"&&priority!=="artwork")throw new Error("Invalid native peer priority");
     if(typeof sourceMutation!=="boolean"||sourceMutation&&(!this.mutationAdmission||priority!=="analysis"))throw new Error("Source mutation peer requires its main-owned admission policy");
-    const peer:Peer={send,priority,held:false,closed:false,sequence:0,resourceSequence:0,retired:0,sourceMutation};
-    return{receive:value=>this.receive(peer,value),setHeld:value=>{peer.held=value;if(value&&this.mutation?.item.peer===peer)this.revokeMutation("Metadata source owner is held");this.pump();return value?this.drain(peer,true):Promise.resolve();},
+    const peer:Peer={send,priority,held:false,closed:false,sequence:0,resourceSequence:0,retired:0,sourceMutation,kept:new Map(),retireSent:new Set()};
+    return{receive:value=>this.receive(peer,value),setHeld:value=>{peer.held=value;if(value&&this.mutation?.item.peer===peer)this.revokeMutation("Metadata source owner is held");if(value)this.askRetire(peer);this.pump();return value?this.drain(peer,true):Promise.resolve();},
       disconnected:()=>{if(peer.closed)return;peer.closed=true;
-        if(this.active.has(peer)||this.mutation?.item.peer===peer)this.poison(new Error("Native helper exit is unconfirmed after utility disconnected"));
+        if(this.active.has(peer)||this.mutation?.item.peer===peer||peer.kept.size>0)this.poison(new Error("Native helper exit is unconfirmed after utility disconnected"));
         this.removeQueued(peer);this.pump();}};
   }
-  setViewerDemand(value:boolean):Promise<void>{this.held=value;if(value)this.revokeMutation("Viewer requires source access");this.pump();return value?this.drain(undefined,true):Promise.resolve();}
+  setViewerDemand(value:boolean):Promise<void>{this.held=value;if(value){this.revokeMutation("Viewer requires source access");for(const peer of this.keeping)this.askRetire(peer);}this.pump();return value?this.drain(undefined,true):Promise.resolve();}
   /** Shutdown waits this span before retiring metadata, preserving its actual helper-exit owner. */
   async drainMutation():Promise<void>{if(this.mutation){this.revokeMutation("Source mutation is closing");await this.drain(this.mutation.item.peer);}if(this.latch.error)throw this.latch.error;}
   private revokeMutation(reason:string):void {
@@ -77,13 +93,16 @@ export class LibraryNativeBroker {
     if(peer.closed)return;
     if(record(value)&&value.event==="native-resource"){this.resource(peer,value);return;}
     if(record(value)&&(value.event==="native-parked"||value.event==="native-resume")){this.mapTransition(peer,value);return;}
-    if(!record(value)||value.version!==1||!id(value.id)||!Object.keys(value).every(key=>["version","event","id","phase","drained","error","timelineCheckpoints"].includes(key))||
+    if(record(value)&&value.event==="native-retired"){this.retired(peer,value);return;}
+    if(!record(value)||value.version!==1||!id(value.id)||!Object.keys(value).every(key=>["version","event","id","phase","drained","error","timelineCheckpoints","adopt","kept"].includes(key))||
+      ("adopt" in value&&(value.adopt!==true||value.event!=="native-request"||!warmPhase(value.phase)))||
+      ("kept" in value&&(value.kept!==true||value.event!=="native-release"||value.drained!==true))||
       ("timelineCheckpoints" in value&&(value.timelineCheckpoints!==true||value.event!=="native-request"||value.phase!=="timeline-performance"))||
       !["native-request","native-cancel","native-release"].includes(String(value.event))){this.poison(new Error("Invalid native admission event"));return;}
     const request=value as Exclude<Request,{event:"native-resource"}|{cycle:number}>;
     if(request.event==="native-request"){
       if(!phases.has(request.phase)||request.id!==peer.sequence+1||peer.pending!==undefined){this.poison(new Error("Invalid native acquisition sequence"));return;}
-      peer.sequence=request.id;peer.pending=request.id;const item={peer,id:request.id,phase:request.phase,timelineCheckpoints:request.timelineCheckpoints};
+      peer.sequence=request.id;peer.pending=request.id;const item:Waiting={peer,id:request.id,phase:request.phase,timelineCheckpoints:request.timelineCheckpoints,...(request.adopt?{adopt:true as const}:{})};
       if(request.phase==="source-mutation"&&(!peer.sourceMutation||!this.mutationAdmission||this.held||peer.held)){
         this.reject(item,new Error("Source mutation admission is unavailable or viewer-owned"));return;
       }
@@ -107,16 +126,37 @@ export class LibraryNativeBroker {
       void this.finishMutation(mutation);return;
     }
     if(request.event==="native-release"){
-      if(this.active.get(peer)?.id!==request.id||typeof request.drained!=="boolean"){
+      const owned=this.active.get(peer);
+      if(owned?.id!==request.id||typeof request.drained!=="boolean"||request.kept&&(!warmPhase(owned.phase)||peer.kept.has(owned.phase))){
         this.poison(new Error("Invalid native lease release"));return;}
       if(!request.drained){this.poison(new Error("Native helper drainage unconfirmed: "+String(request.error??"unknown failure").slice(0,512)));return;}
     }
     if(request.event==="native-cancel"&&this.active.get(peer)?.map){this.poison(new Error("Cannot cancel an owned native map lease before actual release"));return;}
     // Cancel is sent only while the utility still awaits its grant. Ordered messages ensure a
     // grant/cancel race cannot start a helper; a late duplicate unused release is harmless.
+    const releasedPhase=this.active.get(peer)?.phase;
     this.removeQueued(peer);this.active.delete(peer);peer.pending=undefined;peer.retired=request.id;
+    if(request.event==="native-release"&&request.kept&&releasedPhase){
+      peer.kept.set(releasedPhase,request.id);this.keeping.add(peer);
+      // A hold, mutation or close that began while the lease ran must still retire the engine it kept.
+      if(this.held||peer.held||this.closed||this.mutation||this.queued.some(item=>item.phase==="source-mutation"))this.askRetire(peer);
+    }
     if(request.event==="native-cancel")this.send(peer,{version:1,nativeReply:request.id,state:"cancelled"});
     this.acknowledge();this.pump();
+  }
+  private retired(peer:Peer,value:Record<string,unknown>):void {
+    if(value.version!==1||!id(value.id)||typeof value.drained!=="boolean"||value.error!==undefined&&typeof value.error!=="string"||
+      !Object.keys(value).every(key=>["version","event","id","drained","error"].includes(key))){this.poison(new Error("Invalid native engine retirement"));return;}
+    if(!value.drained){this.poison(new Error("Native helper drainage unconfirmed: "+String(value.error??"unknown failure").slice(0,512)));return;}
+    // A retirement that crossed an adopting grant names an engine that is already accounted for.
+    // An outstanding retire request is answered either way, so a stale one can never hold back an adopting grant.
+    peer.retireSent.delete(value.id);
+    const phase=[...peer.kept].find(([,kept])=>kept===value.id)?.[0];if(phase===undefined)return;
+    peer.kept.delete(phase);if(!peer.kept.size)this.keeping.delete(peer);this.acknowledge();this.pump();
+  }
+  private askRetire(peer:Peer):void {
+    if(peer.closed)return;
+    for(const kept of peer.kept.values())if(!peer.retireSent.has(kept)){peer.retireSent.add(kept);this.send(peer,{version:1,nativeReply:kept,state:"retire"});}
   }
   private mapTransition(peer:Peer,value:Record<string,unknown>):void {
     if(value.version!==1||!id(value.id)||!id(value.cycle)||!Object.keys(value).every(key=>["version","event","id","cycle"].includes(key))){
@@ -161,7 +201,8 @@ export class LibraryNativeBroker {
   private pump(){
     if(this.mutation){
       const mutation=this.mutation;
-      if(mutation.ready&&!mutation.granted&&!mutation.finishing&&!mutation.abort.signal.aborted&&!mutation.item.peer.held&&!this.closed&&!this.held&&!this.latch.error&&this.active.size===0){
+      for(const peer of this.keeping)this.askRetire(peer);
+      if(mutation.ready&&!mutation.granted&&!mutation.finishing&&!mutation.abort.signal.aborted&&!mutation.item.peer.held&&!this.closed&&!this.held&&!this.latch.error&&this.active.size===0&&this.keeping.size===0){
         mutation.granted=true;this.active.set(mutation.item.peer,mutation.item);
         this.send(mutation.item.peer,{version:1,nativeReply:mutation.item.id,state:"granted"});
       }
@@ -184,12 +225,15 @@ export class LibraryNativeBroker {
     while(!this.closed&&!this.held&&!this.latch.error&&this.active.size<this.capacity){
       // Keep source/Realm readers serialized; pipe-only decode/calculation helpers may overlap.
       const sourceActive=[...this.active.values()].some(item=>sourcePhase(item.phase));
-      const eligible=(item:Waiting)=>!item.peer.held&&!item.peer.closed&&!(sourceActive&&sourcePhase(item.phase));
+      // An adopting request waits for an outstanding retire, so a retire and a grant never cross.
+      const eligible=(item:Waiting)=>!item.peer.held&&!item.peer.closed&&!(sourceActive&&sourcePhase(item.phase))&&!(item.adopt&&item.peer.retireSent.size>0);
       // Main-owned passive peers may use the next free slot; active ownership and
       // all viewer/source/capacity gates remain unchanged. FIFO within each class.
       let index=this.queued.findIndex(item=>eligible(item)&&item.peer.priority==="artwork");
       if(index<0)index=this.queued.findIndex(eligible);if(index<0)return;
       const item=this.queued.splice(index,1)[0];this.active.set(item.peer,item);
+      // An adopting grant takes only the kept engine of its own phase; an engine of the other mode stays kept.
+      if(item.adopt&&item.peer.kept.has(item.phase)){item.peer.kept.delete(item.phase);if(!item.peer.kept.size)this.keeping.delete(item.peer);}
       this.send(item.peer,{version:1,nativeReply:item.id,state:"granted"});
     }
   }
@@ -216,7 +260,8 @@ export class LibraryNativeBroker {
     this.acknowledge();this.pump();
   }
   private drained(peer:Peer|undefined,allowParked:boolean):boolean {
-    const owned=[...this.active.values()].some(item=>(!peer||item.peer===peer)&&(!allowParked||!parkedMap(item)));
+    const owned=[...this.active.values()].some(item=>(!peer||item.peer===peer)&&(!allowParked||!parkedMap(item)))||
+      [...this.keeping].some(keeper=>!peer||keeper===peer);
     return !owned&&(!this.mutation||peer!==undefined&&this.mutation.item.peer!==peer);
   }
   private drain(peer?:Peer,allowParked=false):Promise<void>{
@@ -236,6 +281,7 @@ export class LibraryNativeBroker {
       this.send(item.peer,{version:1,nativeReply:item.id,state:"failed",cycle:item.map.cycle,error:error.message});
     this.revokeMutation(error.message);
     for(const item of this.queued.splice(0))this.reject(item,error);
+    for(const peer of this.keeping)this.askRetire(peer);
     return this.drain();
   }
 }
@@ -258,10 +304,22 @@ export class LibraryNativeBridge implements LibraryNativeAdmission {
   private mutation?:{id:number;abort:AbortController};
   private resourceSequence=0;private resourcePending?:{id:number;resolve(value:unknown):void;reject(error:Error):void};
   private releasePending?:{id:number;resolve():void;reject(error:Error):void};
+  /** One kept engine per phase (step 2 fix, 17 December 2026). */
+  private readonly keptEngines=new Map<LibraryNativePhase,{id:number;retire:()=>Promise<void>;retiring?:Promise<void>}>();
   constructor(private readonly send:(value:Request)=>void){}
+  /** True while this helper keeps an idle engine outside any permit. */
+  get kept():boolean{return this.keptEngines.size>0;}
+  get busy():boolean{return this.running||!!this.mutation;}
   receive(value:unknown):boolean {
     if(!record(value)||!("nativeReply"in value))return false;
     if("cycle"in value||value.state==="parked"||value.state==="resumed"){this.receiveMap(value);return true;}
+    if(value.state==="retire"){
+      if(value.version!==1||!id(value.nativeReply)||!Object.keys(value).every(key=>["version","nativeReply","state"].includes(key)))throw new Error("Invalid native retire request");
+      // Failures are reported to the broker by retireKept itself.
+      const phase=[...this.keptEngines].find(([,record])=>record.id===value.nativeReply)?.[0];
+      if(phase!==undefined)void this.retireKept(phase).catch(()=>undefined);
+      return true;
+    }
     if(value.state==="resource"){
       if(value.version!==1||value.nativeReply!==this.mutation?.id||!id(value.resourceId)||!this.resourcePending||this.resourcePending.id!==value.resourceId||
         !Object.keys(value).every(key=>["version","nativeReply","state","resourceId","data","error","ownershipUncertain"].includes(key))||
@@ -336,28 +394,62 @@ export class LibraryNativeBridge implements LibraryNativeAdmission {
     catch(error){this.failMap(map,new LibraryNativeDrainError("Native map transport failed: "+message(error)));}
     return ack.promise;
   }
-  async run<T>(phase:LibraryNativePhase,work:(mapLease?:LibraryNativeMapLease)=>Promise<T>,signal?:AbortSignal,timelineCheckpoints?:true):Promise<T>{
+  /** Retire the kept engine of that phase (every kept engine when no phase is given), each once, and report its exit
+   * (or the failure to confirm it) to the broker. */
+  async retireKept(phase?:LibraryNativePhase):Promise<void>{
+    const phases=phase===undefined?[...this.keptEngines.keys()]:[phase];
+    const results=await Promise.allSettled(phases.map(each=>this.retireKeptPhase(each)));
+    const failure=results.find(result=>result.status==="rejected");if(failure?.status==="rejected")throw failure.reason;
+  }
+  private retireKeptPhase(phase:LibraryNativePhase):Promise<void>{
+    const record=this.keptEngines.get(phase);if(!record)return Promise.resolve();
+    return record.retiring??=(async()=>{
+      try{await record.retire();}
+      catch(error){
+        if(this.keptEngines.get(phase)===record)this.keptEngines.delete(phase);
+        this.send({version:1,event:"native-retired",id:record.id,drained:false,error:message(error)});
+        throw error instanceof LibraryNativeDrainError?error:new LibraryNativeDrainError(message(error));
+      }
+      if(this.keptEngines.get(phase)===record)this.keptEngines.delete(phase);
+      this.send({version:1,event:"native-retired",id:record.id,drained:true});
+    })();
+  }
+  async run<T>(phase:LibraryNativePhase,work:(mapLease?:LibraryNativeMapLease)=>Promise<T>,signal?:AbortSignal,timelineCheckpoints?:true,options?:LibraryNativeRunOptions):Promise<T>{
     if(phase==="source-mutation"&&this.mutation?.id!==this.sequence+1)throw new Error("Use the revocable source mutation span");
+    if(options?.adopt&&!warmPhase(phase))throw new Error("Only calculation leases may adopt a kept engine");
     if(timelineCheckpoints&&phase!=="timeline-performance")throw new Error("Invalid timeline checkpoint ownership");
     signal?.throwIfAborted();if(this.closed||this.running)throw new Error("Native admission closed or busy");this.running=true;
     const current=++this.sequence;
     const abort=()=>{if(this.pending?.id===current&&!this.pending.cancelled){this.pending.cancelled=true;this.send({version:1,event:"native-cancel",id:current});}};
     try{
       await new Promise<void>((resolve,reject)=>{this.pending={id:current,resolve,reject,signal,cancelled:false};signal?.addEventListener("abort",abort,{once:true});
-        this.send({version:1,event:"native-request",id:current,phase,...(timelineCheckpoints?{timelineCheckpoints}:{})});if(signal?.aborted)abort();});
-      let uncertain=false;
+        this.send({version:1,event:"native-request",id:current,phase,...(timelineCheckpoints?{timelineCheckpoints}:{}),...(options?.adopt?{adopt:true as const}:{})});if(signal?.aborted)abort();});
+      // Granted: an adopted engine now belongs to this lease (or was already retired).
+      if(options?.adopt)this.keptEngines.delete(phase);
+      let uncertain=false,keep:(()=>Promise<void>)|undefined,succeeded=false;
       try{
         signal?.throwIfAborted();if(this.closed)throw new Error("Native admission closed");
         if(!checkpointPhase(phase,timelineCheckpoints))return await work();
         const map:MapLeaseState={id:current,cycle:0,state:"running"};this.map=map;
-        return await work({park:()=>this.mapAction(map,"park"),resume:()=>this.mapAction(map,"resume")});
+        const result=await work({park:()=>this.mapAction(map,"park"),resume:()=>this.mapAction(map,"resume"),keep:retire=>{
+          if(!warmPhase(phase))throw new Error("Only calculation leases may keep an engine");
+          // One engine per phase: a lease that did not adopt the kept one cannot keep another.
+          if(this.keptEngines.has(phase))throw new Error("This helper already keeps an engine of this kind");
+          keep=retire;
+        }});
+        succeeded=true;return result;
       }
-      catch(error){uncertain=error instanceof LibraryNativeDrainError;if(uncertain)this.send({version:1,event:"native-release",id:current,drained:false,error:message(error)});throw error;}
+      catch(caught){
+        let error=caught;
+        // A work that kept its engine and then failed still owns that engine: drain it inside this lease.
+        if(keep){const retire=keep;keep=undefined;try{await retire();}catch(failure){error=failure instanceof LibraryNativeDrainError?failure:new LibraryNativeDrainError(message(failure));}}
+        uncertain=error instanceof LibraryNativeDrainError;if(uncertain)this.send({version:1,event:"native-release",id:current,drained:false,error:message(error)});throw error;}
       finally{
         if(this.map?.id===current){this.failMap(this.map,new Error("Native map lease ended"));this.map=undefined;}
         if(!uncertain){
         if(phase==="source-mutation")await new Promise<void>((resolve,reject)=>{this.releasePending={id:current,resolve,reject};
           try{this.send({version:1,event:"native-release",id:current,drained:true});}catch(error){this.releasePending=undefined;reject(new LibraryNativeDrainError("Source release transport failed: "+message(error)));}});
+        else if(keep&&succeeded){this.send({version:1,event:"native-release",id:current,drained:true,kept:true});this.keptEngines.set(phase,{id:current,retire:keep});}
         else this.send({version:1,event:"native-release",id:current,drained:true});}}
     }finally{signal?.removeEventListener("abort",abort);this.running=false;}
   }

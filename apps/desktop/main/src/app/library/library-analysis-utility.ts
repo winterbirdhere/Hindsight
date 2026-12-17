@@ -1,8 +1,9 @@
 import { LibraryAnalysisWorkerServer } from "../../../../frontend/src/app/services/library/library-analysis-worker";
 import { isAbsolute } from "path";
 import { LibraryNativeBridge } from "./library-native-admission";
-import { calculateLibraryTimeline,calculateLibraryPerformance } from "./library-performance-native";
+import { calculateLibraryAnalysis,createLibraryAnalysisWarmEngines } from "./library-performance-native";
 import type { LibraryPerformanceSessionWorker } from "./library-performance-session-worker";
+import { LibraryAnalysisUtilityJobs } from "./library-analysis-utility-jobs";
 import { setImmediate } from "timers/promises";
 
 interface ParentPort {
@@ -26,22 +27,26 @@ const diagnostic=(event:string,value?:unknown,at=Date.now())=>{
   }catch{/* Optional observation cannot affect a worker result or control. */}
 };
 const native=new LibraryNativeBridge(value=>port.postMessage(value));
+// One idle engine per engine mode, kept for this helper's later jobs: compact for the full-combo calculation, timeline for
+// the timeline calculation (warm engines step 2, owner 2026-12-16; one per mode since the 17 December fix). The broker
+// accounts for both and can always ask for them back.
+const warm=createLibraryAnalysisWarmEngines(native);
 let executable:string|undefined,started=false;
 let timelineSession:Pick<LibraryPerformanceSessionWorker,"setHeld">|undefined,timelineHeld=false;
-const server=new LibraryAnalysisWorkerServer(value=>{
+// A fresh worker server per job: a pooled helper serves jobs one after another, each numbering its messages from 1.
+const jobs=new LibraryAnalysisUtilityJobs(value=>{
   const at=diagnostics?Date.now():0;port.postMessage(value);
-  if(diagnostics&&value.type==="control")diagnostic("control-response-sent",value,at);
-},undefined,(request,signal)=>{
+  if(diagnostics&&(value as {type?:unknown}).type==="control")diagnostic("control-response-sent",value,at);
+},reply=>new LibraryAnalysisWorkerServer(reply,undefined,(request,signal)=>{
   const path=executable;if(!path)throw new Error("Library timeline native helper is not configured");
-  return request.calculations.every(calculation=>calculation.scope==="full-map")
-    ?calculateLibraryPerformance(()=>path,native,request,signal):calculateLibraryTimeline(()=>path,native,request,signal,undefined,session=>{
-      timelineSession=session;
-      return session?.setHeld(timelineHeld);
-    });
+  return calculateLibraryAnalysis(()=>path,native,request,signal,warm,session=>{
+    timelineSession=session;
+    return session?.setHeld(timelineHeld);
+  });
 },fasterProcessing=>fasterProcessing?setImmediate():new Promise<void>(resolve=>setTimeout(resolve,0)),held=>{
   timelineHeld=held;
   return timelineSession?.setHeld(held)??Promise.resolve();
-});
+}),native,()=>{timelineSession=undefined;timelineHeld=false;});
 port.on("message",({data})=>{
   try{
     if(diagnostics){const type=(data as {type?:string}|null)?.type;if(type==="control"||type==="run"||type==="cancel")diagnostic(type+"-received",data);}
@@ -53,7 +58,7 @@ port.on("message",({data})=>{
       executable=message.executable;return;
     }
     if(message?.type==="run")started=true;
-    void server.receive(data).catch(()=>process.exit(1));
+    void jobs.receive(data).catch(()=>process.exit(1));
   }catch{process.exit(1);}
 });
 if(diagnostics)diagnostic("entry-ready");

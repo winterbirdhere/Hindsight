@@ -4,6 +4,7 @@ import type {
   LibraryQueryBandPage,
   LibraryQueryDetail,
   LibraryQueryPage,
+  LibraryQueryPageWithBands,
   LibrarySnapshotReference,
   LibrarySort,
 } from "../../../../../shared/library-query";
@@ -71,6 +72,9 @@ function selectedReturnWindow(state: LibraryViewSnapshot, id: string | null) {
 }
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+/** Rows with the bands read at their revision; bands from another revision are left out. */
+const withBands = (pair: LibraryQueryPageWithBands): LibraryViewSnapshot["page"] =>
+  pair.bands.revision !== undefined && pair.bands.revision === pair.page.revision ? { ...pair.page, joinedBands: pair.bands } : pair.page;
 /** The query with Me in place of any Player filter, other filters kept: the first-time names setup's result. */
 export function libraryMeQuery(query: LibraryQuery): LibraryQuery {
   return { ...query, filters: [...(query.filters ?? []).filter(filter => filter.field !== "player"), { field: "player", values: [], me: true }] };
@@ -365,14 +369,16 @@ export class LibraryViewState {
       query = { ...copy(this.snapshot().query), limit };
     this.patch({ loading: true, error: null });
     try {
-      const result = await this.client.reveal(query, anchor);
+      // While calculation publishes, rows above this window move it down one place at a time.
+      // Its bands come with it, so the rail and band counts never drop out in between.
+      const result = await this.client.revealWithBands(query, anchor);
       if (!this.live(sequence) || !result) return;
-      if (result.state === "not-found") {
+      if (result.anchorFound === false) {
         this.patch({ scrollTop: 0, scrollLeft: 0 });
         await this.refresh();
         return;
       }
-      this.patch({ page: result.page, pageStart: result.position, loading: false, updating: false, error: null });
+      this.patch({ page: withBands(result), pageStart: result.pageStart, loading: false, updating: false, error: null });
     } catch (error) {
       if (this.live(sequence)) this.failed(error);
     }
@@ -574,18 +580,18 @@ export class LibraryViewState {
       query = copy(this.snapshot().query);
     this.patch({ loading: true, loadingMore: false, error: null });
     try {
-      const result = await this.client.reveal(query, id);
+      const result = await this.client.revealWithBands(query, id);
       if (!this.live(sequence) || !result) return undefined;
-      if (result.state === "not-found") {
+      if (result.anchorFound === false) {
         this.patch({ loading: false });
         return false;
       }
       this.patch({
-        page: result.page,
-        pageStart: result.position,
+        page: withBands(result),
+        pageStart: result.pageStart,
         loading: false,
         updating: false,
-        revealRequest: { id, position: result.position, sequence: ++this.revealSequence },
+        revealRequest: { id, position: result.pageStart, sequence: ++this.revealSequence },
       });
       return true;
     } catch (error) {

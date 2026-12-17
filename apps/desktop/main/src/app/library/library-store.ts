@@ -1833,10 +1833,15 @@ export class LibraryStore {
   }
 
   private identityFamilyBlocked(id:string):boolean {
-    return !!this.db.prepare(`WITH RECURSIVE family(id) AS (SELECT ? UNION SELECT r.id FROM replays r JOIN family f ON r.merged_into=f.id)
-      SELECT 1 FROM deletion_intents d JOIN family f ON f.id=d.replay_id
-      WHERE d.state IN ('preview','committing','recovery-required','partial','cleanup-required','complete')
-      UNION ALL SELECT 1 FROM deleted_replays d JOIN family f ON f.id=d.replay_id LIMIT 1`).get(id);
+    // Blocked when the replay or any replay merged into it (recursively) has an active deletion
+    // intent or was deleted. Walk up from the few deletion targets through merged_into (primary-key
+    // lookups) instead of down from the replay: replays has no merged_into index, so the downward
+    // walk built a temporary index over every replay on each call.
+    return !!this.db.prepare(`WITH RECURSIVE blocked(id) AS (SELECT replay_id FROM deletion_intents
+        WHERE state IN ('preview','committing','recovery-required','partial','cleanup-required','complete')
+      UNION SELECT replay_id FROM deleted_replays
+      UNION SELECT r.merged_into FROM replays r JOIN blocked b ON r.id=b.id WHERE r.merged_into IS NOT NULL)
+      SELECT 1 FROM blocked WHERE id=? LIMIT 1`).get(id);
   }
 
   private identityEnvelopeCompatible(id:string,certificate:LibraryContentIdentityCertificate):boolean {

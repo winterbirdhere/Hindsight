@@ -12,14 +12,16 @@ import { LibraryNativeAdmission, LibraryNativeDrainError } from "./library-nativ
 import { prepareLibraryPerformanceMap } from "./library-performance-map-resource";
 import { prepareLibraryPerformanceScore } from "./library-performance-score-resource";
 import { LibraryPerformanceSessionWorker } from "./library-performance-session-worker";
+import { LibraryWarmPerformanceEngine } from "./library-warm-performance-engine";
+import type { PerformanceWorker } from "../performance-worker";
 import type { PerformanceRequest } from "@rewind/osu-performance/protocol";
 import { inspectLibraryStableDeletion, prepareLibraryStableDeletion, LibraryStableDeletionCleanupError } from "./library-stable-deletion-resource";
 import type { LibraryStableDeletionInspectionRequest, LibraryStableDeletionPreparationRequest } from "./library-stable-deletion-resource";
 import { LibraryStableStageRegistry,isLibraryStableStageOwnerProcess } from "./library-stable-deletion-stage";
 import type { LibraryStableStageRecovery,LibraryStableStageOwnerProcess } from "./library-stable-deletion-stage";
 
-export interface LibraryResourceConfiguration { nativeExecutable: string; originFile: string; background?: boolean;nativeAdmission?:boolean;deletionAppDirectory?:string;deletionStageOwnerId?:string;deletionRetiredStageOwnerIds?:string[];deletionStageOwnerProcess?:LibraryStableStageOwnerProcess }
-export type LibraryResourceOperation = "begin" | "begin-file-map" | "resolve-foreground-map" | "prepare-map" | "transfer" | "chunk" | "release" | "control" | "describe-analysis" | "begin-performance" | "calculate-performance" | "performance-score" | "probe-incident-evidence" | "resolve-passive-native" | "resolve-passive-artwork" | "resolve-passive-map-artwork" | "inspect-stable-deletion" | "prepare-stable-deletion" | "inspect-stable-stages" | "handoff-stable-stage" | "discard-stable-stage" | "recover-stable-stages" | "retire-stable-stage";
+export interface LibraryResourceConfiguration { nativeExecutable: string; originFile: string; background?: boolean;nativeAdmission?:boolean;warmEngines?:boolean;deletionAppDirectory?:string;deletionStageOwnerId?:string;deletionRetiredStageOwnerIds?:string[];deletionStageOwnerProcess?:LibraryStableStageOwnerProcess }
+export type LibraryResourceOperation = "begin" | "begin-file-map" | "resolve-foreground-map" | "prepare-map" | "transfer" | "chunk" | "release" | "control" | "describe-analysis" | "begin-performance" | "calculate-performance" | "performance-score" | "probe-incident-evidence" | "resolve-passive-native" | "resolve-passive-artwork" | "resolve-passive-map-artwork" | "inspect-stable-deletion" | "prepare-stable-deletion" | "inspect-stable-stages" | "handoff-stable-stage" | "discard-stable-stage" | "recover-stable-stages" | "retire-stable-stage" | "recycle";
 type PassiveNative = Pick<LazerSource, "resolveScore" | "resolveArtwork" | "resolveMap" | "close">;
 const stageIdentity=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -39,7 +41,24 @@ function mapTicket(value: unknown): value is LibraryOpenMap {
     (value.kind === "stable" || isIndependentLazerMap(value as unknown as LibraryOpenMap));
 }
 
+/** With warm engines a helper retires its kept engine before any other native phase, so it never holds a kept engine
+ * and a second native process at once (owner 2026-12-16). Map leases pass straight through and adopt the kept engine. */
+function warmAdmission(bridge:LibraryNativeAdmission):LibraryNativeAdmission {
+  const retireKept=()=>bridge.retireKept?.()??Promise.resolve();
+  return {
+    run:async(phase,work,signal,timelineCheckpoints,options)=>{
+      if(phase!=="map-performance")await retireKept();
+      return bridge.run(phase,work,signal,timelineCheckpoints,options);
+    },
+    retireKept,
+    get busy(){return bridge.busy;},
+    ...(bridge.runMutation?{runMutation:async(work,signal)=>{await retireKept();return bridge.runMutation!(work,signal);}}:{}),
+    ...(bridge.sourceResource?{sourceResource:(operation,args)=>bridge.sourceResource!(operation,args)}:{}),
+  } as LibraryNativeAdmission;
+}
+
 function createSessions(config: LibraryResourceConfiguration,broker?:LibraryNativeAdmission): LibraryResourceSessions {
+  const warm=config.warmEngines&&broker?new LibraryWarmPerformanceEngine<PerformanceWorker>(()=>broker.retireKept?.()??Promise.resolve()):undefined;
   const admission:LibraryNativeAdmission|undefined=broker?{run:(phase,work,signal)=>sessions.waitForNative(broker.run(phase,work,signal))}:undefined;
   const selectedAdmission: LibraryNativeAdmission | undefined = broker && config.background
     ? { run: (phase, work, signal) => broker.run(phase, () => sessions.withSelectedSourceGrant(signal, work), signal) }
@@ -75,7 +94,8 @@ function createSessions(config: LibraryResourceConfiguration,broker?:LibraryNati
     ...(config.background&&broker?{
       preparePerformanceMap:prepareLibraryPerformanceMap,
       preparePerformanceScore:(ticket:LibraryOpenLocation,signal:AbortSignal,checkpoint:()=>Promise<void>)=>prepareLibraryPerformanceScore(ticket,decoder.decode,signal,origin,checkpoint),
-      createPerformanceWorker:(beatmap:string,signal:AbortSignal)=>new LibraryPerformanceSessionWorker(()=>config.nativeExecutable,broker,beatmap,signal),
+      createPerformanceWorker:(beatmap:string,signal:AbortSignal)=>new LibraryPerformanceSessionWorker(()=>config.nativeExecutable,broker,beatmap,signal,
+        undefined,"map-performance",warm),
     }:{}),
     close: async () => {
       const results = await Promise.allSettled([native.close(), decoder.close()]);
@@ -96,6 +116,8 @@ export class LibraryResourceServer {
   private readonly pending = new Set<string>();
   private closed = false;
   private closing?: Promise<void>;
+  /** The admission this helper's work uses: the bridge, guarded when warm engines are on. */
+  private admission?: LibraryNativeAdmission;
   constructor(private readonly send: (response: LibraryUtilityResponse) => void,
     private readonly create: (config: LibraryResourceConfiguration,admission?:LibraryNativeAdmission) => LibraryResourceSessions = createSessions,
     private readonly nativeAdmission?:LibraryNativeAdmission,
@@ -122,18 +144,21 @@ export class LibraryResourceServer {
   private async dispatch(method: string, args: Record<string, unknown>): Promise<unknown> {
     if (method === "close") { await this.close(); return null; }
     if (this.closed) throw new Error("Resource utility is closed");
+    if (method === "recycle") return this.recycle();
     if (method === "initialize") {
       if (this.sessions) throw new Error("Resource utility is already initialized");
       if(args.nativeAdmission!==undefined&&typeof args.nativeAdmission!=="boolean"||args.nativeAdmission&&(!this.nativeAdmission||args.background!==true))throw new Error("Invalid native admission configuration");
+      if(args.warmEngines!==undefined&&(typeof args.warmEngines!=="boolean"||args.warmEngines&&args.nativeAdmission!==true))throw new Error("Invalid native admission configuration");
       if (!absolute(args.nativeExecutable) || !absolute(args.originFile) || (args.background !== undefined && typeof args.background !== "boolean")) throw new Error("Invalid resource initialization");
       if(args.deletionAppDirectory!==undefined&&(!absolute(args.deletionAppDirectory)||args.background!==true))throw Error("Invalid Stable deletion resource configuration");
       if(args.deletionAppDirectory!==undefined&&(!stageIdentity(args.deletionStageOwnerId)||!isLibraryStableStageOwnerProcess(args.deletionStageOwnerProcess)||args.deletionStageOwnerProcess.pid!==process.pid)||args.deletionAppDirectory===undefined&&(args.deletionStageOwnerId!==undefined||args.deletionRetiredStageOwnerIds!==undefined||args.deletionStageOwnerProcess!==undefined)||
         args.deletionRetiredStageOwnerIds!==undefined&&(!Array.isArray(args.deletionRetiredStageOwnerIds)||args.deletionRetiredStageOwnerIds.length>16||args.deletionRetiredStageOwnerIds.some(id=>!stageIdentity(id))||new Set(args.deletionRetiredStageOwnerIds).size!==args.deletionRetiredStageOwnerIds.length))throw Error("Invalid Stable stage owner authority");
       const configuration = { nativeExecutable: args.nativeExecutable, originFile: args.originFile,
-        ...(args.background !== undefined ? {background:args.background as boolean} : {}), ...(args.nativeAdmission ? { nativeAdmission: true } : {}),
+        ...(args.background !== undefined ? {background:args.background as boolean} : {}), ...(args.nativeAdmission ? { nativeAdmission: true } : {}),...(args.warmEngines ? { warmEngines: true } : {}),
         ...(args.deletionAppDirectory!==undefined?{deletionAppDirectory:args.deletionAppDirectory as string,deletionStageOwnerId:args.deletionStageOwnerId as string,deletionStageOwnerProcess:args.deletionStageOwnerProcess as unknown as LibraryStableStageOwnerProcess,
           ...(args.deletionRetiredStageOwnerIds!==undefined?{deletionRetiredStageOwnerIds:args.deletionRetiredStageOwnerIds as string[]}:{})}:{}) };
-      this.sessions = this.create(configuration,args.nativeAdmission?this.nativeAdmission:undefined); this.configuration = configuration; return null;
+      this.admission = args.nativeAdmission&&this.nativeAdmission ? (configuration.warmEngines ? warmAdmission(this.nativeAdmission) : this.nativeAdmission) : undefined;
+      this.sessions = this.create(configuration,this.admission); this.configuration = configuration; return null;
     }
     if (!this.sessions) throw new Error("Resource utility is not initialized");
     if (method === "control") {
@@ -191,7 +216,7 @@ export class LibraryResourceServer {
       const ticket = replayTicket(args.ticket) && args.ticket.kind === "lazer" && args.ticket.sha256 !== null &&
         /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(args.ticket.sourceKey) ? args.ticket : undefined;
       if (method === "resolve-passive-map-artwork" ? !candidate : !ticket) throw Error("Invalid passive native resource ticket");
-      const native = this.passiveNative ??= this.createPassiveNative(this.configuration, this.nativeAdmission);
+      const native = this.passiveNative ??= this.createPassiveNative(this.configuration, this.admission ?? this.nativeAdmission);
       const controller = new AbortController(), pending = { controller, work: Promise.resolve<unknown>(undefined) };
       const artwork=method!=="resolve-passive-native",timer=artwork?setTimeout(()=>controller.abort(Error("Passive artwork resolution timed out")),15_000):undefined;
       this.passivePending.set(sessionId, pending);
@@ -272,6 +297,13 @@ export class LibraryResourceServer {
     }
     throw new Error("Unknown resource operation");
   }
+  /** A pooled pp helper serves its next job only when nothing from the last one is left: no session, operation, native
+   * lease or other request. The kept compact engine, which the broker accounts for, stays. */
+  private recycle(): null {
+    if (!this.configuration?.warmEngines || !this.sessions?.idle() || this.pending.size !== 1 || this.admission?.busy ||
+      this.passivePending.size || this.stablePending.size) throw new Error("Resource helper is not reusable");
+    return null;
+  }
   close(): Promise<void> {
     if (!this.closing) {
       this.closed = true; for (const pending of this.passivePending.values()) pending.controller.abort();
@@ -280,6 +312,8 @@ export class LibraryResourceServer {
         const results = await Promise.allSettled([this.sessions?.close(), this.passiveNative?.close(),
           ...[...this.passivePending.values()].map(pending => pending.work.catch(error => { if (error instanceof LibraryNativeDrainError) throw error; })),
           ...[...this.stablePending.values()].map(pending=>pending.work.catch(error=>{if(error instanceof LibraryStableDeletionCleanupError)throw error;}))]);
+        // Closing sessions can end a lease that keeps its engine, so the kept engine retires last, with its exit confirmed.
+        results.push(...await Promise.allSettled([this.admission?.retireKept?.()]));
         const failure = results.find(result => result.status === "rejected"); if (failure?.status === "rejected") throw failure.reason;
       })();
     }

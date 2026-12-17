@@ -13,7 +13,8 @@ import { resolveLibraryNativeMap } from "./library-replay-opener";
 
 export interface LibraryPerformancePreparationDependencies {
   metadata(method:LibraryOperation,args?:Record<string,unknown>):Promise<unknown>;
-  resources:{request(method:LibraryResourceOperation,args?:Record<string,unknown>):Promise<unknown>;close():Promise<void>};
+  /** recycle, when present, returns a cleanly released helper to the warm pool instead of closing it (owner 2026-12-16). */
+  resources:{request(method:LibraryResourceOperation,args?:Record<string,unknown>):Promise<unknown>;close():Promise<void>;recycle?():Promise<void>};
   produce?:typeof produceLibraryPerformance;
 }
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==="object"&&!Array.isArray(value);
@@ -27,7 +28,9 @@ export function startLibraryPerformancePreparation(ticket:LibraryPreparationTick
   let pendingLocation:LibraryOpenLocation|undefined,pendingMap:LibraryOpenMap|undefined,pendingScore:LibraryOpenLocation|undefined,lastMapFailure:string|undefined;
   let sessionId:string|undefined,descriptor:LibraryPerformanceMapDescriptor|undefined;
   const lookupLifetime=new AbortController();
-  const close=()=>closing??=(async()=>{lookupLifetime.abort();await deps.resources.close();})();
+  // Only a helper whose exact session release was acknowledged is recycled. Every other ending closes it for real.
+  let reusable=false;
+  const close=()=>closing??=(async()=>{lookupLifetime.abort();await (reusable&&deps.resources.recycle?deps.resources.recycle():deps.resources.close());})();
   const check=()=>{signal.throwIfAborted();if(controlFailure)throw controlFailure;if(closing)throw new Error("Performance resources closed");};
   const cancel=()=>{void close().catch(()=>undefined);};signal.addEventListener("abort",cancel,{once:true});if(signal.aborted)cancel();
   const control:LibraryPreparedWork["control"]=async value=>{
@@ -128,9 +131,11 @@ export function startLibraryPerformancePreparation(ticket:LibraryPreparationTick
           put:async(inputKey,mode,value)=>{check();await deps.metadata("performance-scalar-put",{inputKey,mode,value});}},
         calculate:calculations=>{check();return deps.resources.request("calculate-performance",{sessionId:selectedSessionId,calculations});}};
       results=await (deps.produce??produceLibraryPerformance)(descriptor,evidence,ports,signal);check();
-      // This acknowledgement proves the exact session drained, even if utility shutdown is already moot.
+      // Publication follows the session's drained release: this acknowledgement proves the exact session ended (its
+      // engine drained, or kept under the broker's accounting), whether the helper then closes or is recycled.
       const released=await deps.resources.request("release",{sessionId:selectedSessionId});check();
       if(released!==null)throw new Error("Invalid performance resource release acknowledgement");
+      reusable=true;
     }finally{try{await close();}finally{settled=true;signal.removeEventListener("abort",cancel);}}
     signal.throwIfAborted();if(controlFailure)throw controlFailure;
     if(!context||!evidence||!results||!descriptor||!location)throw new Error("Performance preparation incomplete");

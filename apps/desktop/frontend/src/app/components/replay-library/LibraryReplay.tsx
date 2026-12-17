@@ -191,7 +191,8 @@ function ReplayArt({
         <span className="lib-spacer" />
         <LibraryReplayMods item={item} height={panel ? 26 : 22} />
       </div>
-      {item.analysis !== "analysed" && (
+      {/* Owner (2026-12-14): no mark while calculation waits or runs; the activity area shows progress. */}
+      {(item.analysis === "failed" || item.analysis === "none") && (
         <span className="lib-state" title={item.analysisError ?? undefined}>
           {(item.analysis === "failed" ? libraryPlaybackHint(item)?.label : undefined) ?? ANALYSIS_LABELS[item.analysis]}
         </span>
