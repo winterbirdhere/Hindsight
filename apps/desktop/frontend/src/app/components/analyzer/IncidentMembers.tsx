@@ -1,5 +1,5 @@
 import { Box, ButtonBase } from "@mui/material";
-import { memo, type KeyboardEvent, useEffect, useRef } from "react";
+import { memo, type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
 import type { ComponentMechanism } from "../../../../../../../libs/osu/core/src/gameplay/error-analysis/ComponentMechanisms";
 import type { ErrorNavigationState } from "../../hooks/error-navigation";
 import type { Incident } from "../../services/analysis/incidents";
@@ -18,6 +18,8 @@ interface IncidentMembersProps {
   errors: readonly ReplayError[];
   causes: ReadonlyMap<string, readonly ComponentMechanism[]>;
   displayMode: ErrorNavigationState["displayMode"];
+  primaryOnly: boolean;
+  note?: ReactNode;
   /** The inspected error index. */
   selectedIndex: number;
   /** False while Follow is on: a followed incident is shown silently. */
@@ -36,6 +38,8 @@ export const IncidentMembers = memo(function IncidentMembers({
   errors,
   causes,
   displayMode,
+  primaryOnly,
+  note,
   selectedIndex,
   announce,
   baseRate,
@@ -67,7 +71,7 @@ export const IncidentMembers = memo(function IncidentMembers({
     >
       {incident.errorIndices.map((errorIndex) => {
         const error = errors[errorIndex];
-        const presentation = presentCause(causes.get(error.id) ?? EMPTY_CAUSES, displayMode);
+        const presentation = presentCause(causes.get(error.id) ?? EMPTY_CAUSES, displayMode, primaryOnly);
         const selected = errorIndex === selectedIndex;
         const isLead = errorIndex === incident.leadIndex;
         // A member locked by a proven notelock link shows no timing, like a locked follow-up entry.
@@ -144,6 +148,7 @@ export const IncidentMembers = memo(function IncidentMembers({
                 {splitErrorTime(error.time / baseRate).join("")}
               </Box>
             </ButtonBase>
+            {selected && !isLead && note}
           </Box>
         );
       })}

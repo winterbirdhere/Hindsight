@@ -108,5 +108,45 @@ export function createRewindAnalysisApp(commonContainer: Container) {
   container.bind(GameLoop).toSelf();
 
   container.bind(AnalysisApp).toSelf();
-  return container.get(AnalysisApp);
+  const app = container.get(AnalysisApp);
+  const stage = container.get(AnalysisStage);
+  const simulator = container.get(GameSimulator);
+  stage.configureComparison(simulator, container.get(ClipExportSettingsStore), () => {
+    // Share the renderer, skin and one map clock. Mutable object pools, replays and results are per play.
+    const second = new Container({ defaultScope: "Singleton" });
+    second.parent = container;
+    second.bind(ReplayManager).toSelf();
+    second.bind(BeatmapManager).toSelf();
+    second.bind(ModSettingsService).toSelf();
+    second.bind(GameSimulator).toSelf();
+    second.bind(ErrorOutlineStore).toSelf();
+    second.bind(SliderTextureManager).toSelf();
+    second.bind(PlayfieldFactory).toSelf();
+    second.bind(ForegroundHUDPreparer).toSelf();
+    second.bind(KeyPressWithNoteSheetPreparer).toSelf();
+    second.bind(HitObjectsContainerFactory).toSelf();
+    second.bind(HitCircleFactory).toSelf();
+    second.bind(SliderFactory).toSelf();
+    second.bind(SpinnerFactory).toSelf();
+    second.bind(CursorPreparer).toSelf();
+    second.bind(JudgementPreparer).toSelf();
+    second.bind(ErrorOutlinePreparer).toSelf();
+    second.bind(FlashlightPreparer).toSelf();
+    return {
+      field: second.get(PlayfieldFactory).createPlayfield(),
+      simulator: second.get(GameSimulator), maps: second.get(BeatmapManager),
+      replays: second.get(ReplayManager), mods: second.get(ModSettingsService), primaryMods: container.get(ModSettingsService),
+      textures: second.get(SliderTextureManager),
+      hud: second.get(ForegroundHUDPreparer), keys: second.get(KeyPressWithNoteSheetPreparer),
+      performance: PerformanceTimelineService.forComparison(),
+      mapText: () => app.scenarioManager.comparisonMapText(),
+    };
+  });
+  simulator.replayComparison$.subscribe(state => {
+    if (state.status !== "READY") {
+      container.get(ReplayManager).setComparisonCursorSource(null);
+      stage.releaseComparison();
+    }
+  });
+  return app;
 }

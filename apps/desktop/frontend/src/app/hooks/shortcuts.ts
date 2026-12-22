@@ -21,7 +21,8 @@ const downKeys = ["down"];
 const generateKeyComboSimple = (keys: string[]) => keys.join(", ");
 const generateKeyCombo = (modifier = "", keys: string[]) => keys.map((k) => `${modifier}+${k}`).join(", ");
 
-const shortcutOptions = {
+/** Keys stay with a focused control or an open dialog; shared with the comparison dock's [ and ]. */
+export const shortcutOptions = {
   filter: (event: KeyboardEvent) =>
     !event.defaultPrevented &&
     !(
@@ -116,6 +117,10 @@ function usePlaybackSpace(toggleTransport: () => void, isReplayLoaded: () => boo
       if (!isSpace(event) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing)
         return;
       if (isEditingOrInDialog(event)) return;
+      // Space activates a focused settings toggle, including ButtonBase's keyup.
+      if (event.target instanceof Element && event.target.closest(
+        '[data-settings-panel] [role="checkbox"], [data-settings-panel] [role="switch"]',
+      )) return;
 
       // Run before toolbar/timeline handlers. Space always plays or pauses here,
       // and must not also activate the focused button (Enter still does).

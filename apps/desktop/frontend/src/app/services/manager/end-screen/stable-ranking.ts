@@ -9,6 +9,7 @@ import type { EndScreenPart } from "./hindsight-card";
 
 const WIDTH = 1365.333,
   SCALE = 1080 / 768;
+const SPLIT_WIDTH = 820;
 const ALLER = '"Aller", "Segoe UI", sans-serif';
 const nativeFont = (size: number) => `400 ${size}px ${ALLER}`;
 const DIGIT: Record<string, string> = { ".": "dot", "%": "percent", x: "x" };
@@ -85,6 +86,8 @@ interface Segment {
   colour: string;
 }
 export interface StableRankingLayout {
+  viewport: "solo" | "compact" | "wide";
+  backdrop?: HTMLCanvasElement;
   parts: EndScreenPart[];
   paint: Paint[];
   hp: Segment[];
@@ -115,14 +118,24 @@ export function layoutStableRanking(
   score: EndScreenScore,
   images: StableSkinImages,
   measure: FontMeasure,
+  comparison = false,
 ): StableRankingLayout {
   const parts: EndScreenPart[] = [],
     paint: Paint[] = [];
   const s = score.stable;
-  if (!s) return { parts, paint, hp: [] };
+  if (!s) return { parts, paint, hp: [], viewport: "solo" };
+  const grade = stableGrade(score);
+  // Some skins paint the entire scene into ranking-panel, including a frame
+  // for an offset letter in ranking-X. Moving either sprite breaks that pair.
+  const [panelWidth, panelHeight] = size("ranking-panel", 1);
+  const [gradeWidth, gradeHeight] = grade ? size("ranking-" + grade, 1) : [0, 0];
+  const wide = comparison && (panelWidth > 664 || panelHeight > 774 || gradeWidth > 512 || gradeHeight > 640);
+  const compact = comparison && !wide;
+  const width = compact ? SPLIT_WIDTH : WIDTH;
+  const ratio = comparison ? 960 / width : SCALE;
 
   const part = (name: string, { x, y, w, h }: Box, text?: string, font?: string) => {
-    parts.push({ name, x: x * SCALE, y: y * SCALE, w: w * SCALE, h: h * SCALE, text, font });
+    parts.push({ name, x: x * ratio, y: y * ratio, w: w * ratio, h: h * ratio, text, font });
   };
   function size(key: string, scale: number): [number, number] {
     const sprite = images.get(key);
@@ -163,7 +176,7 @@ export function layoutStableRanking(
     return { x, baseline, width: m.width };
   }
 
-  part("bar", { x: 0, y: 0, w: WIDTH, h: 96 });
+  part("bar", { x: 0, y: 0, w: width, h: 96 });
   textLine("title", score.map.artist + " - " + score.map.title + " [" + score.map.version + "]", 30, 2.5);
   textLine("mapper", "Beatmap by " + score.map.creator, 21.9, cssPx(33.6));
   const { playedAt } = score;
@@ -179,7 +192,7 @@ export function layoutStableRanking(
       tracking = 1.71,
       w = m.width + tracking * text.length;
     const line = parts[parts.length - 1];
-    line.w += w * SCALE;
+    line.w += w * ratio;
     line.text = prefix + text;
     part("date", { x, y: player.baseline - m.ascent, w, h: m.ascent + m.descent }, text, font);
     paint.push({ kind: "text", text, x, baseline: player.baseline, font, tracking });
@@ -197,9 +210,17 @@ export function layoutStableRanking(
   sprite("graph", "ranking-graph", 256, 608);
   paint.push({ kind: "hp" });
   if (s.perfect) sprite("perfect", "ranking-perfect", 416, 688, 0.5, 0.5);
-  const grade = stableGrade(score);
-  if (grade) sprite("grade", "ranking-" + grade, WIDTH - 192, 320, 0.5, 0.5);
-  sprite("replay", "pause-replay", WIDTH, 576, 1, 0.5);
+  // Keep the skin's panel, digits and HP graph together at their native
+  // proportions. Fit the right-hand artwork into the remaining column.
+  const fit = (key: string, w: number, h: number) => {
+    const [sw, sh] = size(key, 1);
+    return compact ? Math.min(1, w / sw, h / sh) : 1;
+  };
+  if (grade) {
+    const key = "ranking-" + grade;
+    sprite("grade", key, compact ? 738 : width - 192, compact ? 265 : 320, 0.5, 0.5, fit(key, 148, 240));
+  }
+  sprite("replay", "pause-replay", width, compact ? 688 : 576, 1, 0.5, fit("pause-replay", 207, 82));
   part("back", { x: 0, y: 710.5, w: 91, h: 43 });
   paint.push({ kind: "back" });
   const backFont = nativeFont(21),
@@ -207,10 +228,13 @@ export function layoutStableRanking(
   part("back-label", { x: 40, y: 739 - back.ascent, w: back.width, h: back.ascent + back.descent }, "back", backFont);
   paint.push({ kind: "text", text: "back", x: 40, baseline: 739, font: backFont, tracking: 0 });
   // The mod layer is in front of the other sprites. Each following mod overlaps to the left.
-  modsFor(score).forEach((mod, i) =>
-    sprite("mod-" + i, "selection-mod-" + MOD_FILE[mod], WIDTH - 64 - 32 * i, 416, 0.5, 0.5),
-  );
-  return { parts, paint, hp: lifeSegments(s.life) };
+  modsFor(score).forEach((mod, i) => {
+    const key = "selection-mod-" + MOD_FILE[mod];
+    const x = compact ? width - 48 - 31 * (i % 3) : width - 64 - 32 * i;
+    const y = compact ? 430 + 58 * Math.floor(i / 3) : 416;
+    sprite("mod-" + i, key, x, y, 0.5, 0.5, fit(key, 84, 54));
+  });
+  return { parts, paint, hp: lifeSegments(s.life), viewport: wide ? "wide" : compact ? "compact" : "solo" };
 }
 
 function drawBack(ctx: CanvasRenderingContext2D) {
@@ -251,6 +275,22 @@ function drawHp(ctx: CanvasRenderingContext2D, layout: StableRankingLayout, u: n
   ctx.restore();
 }
 
+// Blur the map once at reduced resolution. Only the space above and below
+// the native ranking viewport is visible, even on a tall scrollable skin.
+function mapBackdrop(score: EndScreenScore) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 480;
+  canvas.height = 270;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("The results backdrop canvas is unavailable.");
+  ctx.translate(240, 135);
+  ctx.scale(0.275, 0.275);
+  ctx.translate(-960, -540);
+  ctx.filter = "blur(4px) brightness(.45)";
+  drawEndScreenBackground(ctx, score.background);
+  return canvas;
+}
+
 export function drawStableRanking(
   ctx: CanvasRenderingContext2D,
   layout: StableRankingLayout,
@@ -263,10 +303,23 @@ export function drawStableRanking(
   ctx.save();
   try {
     ctx.globalAlpha = 1;
+    const compact = layout.viewport === "compact";
+    if (layout.viewport === "wide") {
+      layout.backdrop ??= mapBackdrop(score);
+      ctx.drawImage(layout.backdrop, 0, 0, 1920, 1080);
+      ctx.translate(480, 54 + (1080 - 54 - 540) / 2);
+      ctx.scale(0.5, 0.5);
+      ctx.beginPath();
+      ctx.rect(0, 0, 1920, 1080);
+      ctx.clip();
+    }
     drawEndScreenBackground(ctx, score.background);
-    ctx.scale(SCALE, SCALE);
+    if (compact) {
+      ctx.translate(480, 54);
+      ctx.scale(960 / SPLIT_WIDTH, 960 / SPLIT_WIDTH);
+    } else ctx.scale(SCALE, SCALE);
     ctx.fillStyle = "rgba(0,0,0,.8)";
-    ctx.fillRect(0, 0, WIDTH, 96);
+    ctx.fillRect(0, 0, compact ? SPLIT_WIDTH : WIDTH, 96);
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     for (const op of layout.paint) {
@@ -280,7 +333,8 @@ export function drawStableRanking(
           ctx.font = op.font;
           ctx.fillStyle = "#fff";
           (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = op.tracking + "px";
-          ctx.fillText(op.text, op.x, op.baseline);
+          if (layout.viewport !== "solo") ctx.fillText(op.text, op.x, op.baseline, Math.max(1, (compact ? SPLIT_WIDTH : WIDTH) - op.x - 6));
+          else ctx.fillText(op.text, op.x, op.baseline);
           break;
         case "back":
           drawBack(ctx);

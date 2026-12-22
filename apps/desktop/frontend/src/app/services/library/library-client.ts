@@ -42,6 +42,7 @@ export class LibraryClient {
   private disposed = false;
   // Startup remains the existing viewer. Library navigation explicitly changes this visibility.
   private viewer = true;
+  private readonly indexWaits = new Set<symbol>();
   private phase = "idle";
   private exporting = false;
   private leases = new Set<symbol>();
@@ -82,6 +83,14 @@ export class LibraryClient {
     this.connection$.next({ state: "error", error: error instanceof Error ? error.message : "Library operation failed" });
   }
   setViewerVisible(visible: boolean): void { this.viewer = visible; this.publishDemand(); }
+  /** The opening screen covers a retained replay. Its visibility must not pause
+   * the very index publication the navigation read is waiting for. */
+  deferRetainedViewer(): () => void {
+    const wait = Symbol();
+    this.indexWaits.add(wait);
+    this.publishDemand();
+    return () => { if (this.indexWaits.delete(wait)) this.publishDemand(); };
+  }
   acquireForeground(): () => void {
     const lease = Symbol(); this.leases.add(lease); this.publishDemand();
     return () => { if (this.leases.delete(lease)) this.publishDemand(); };
@@ -92,7 +101,8 @@ export class LibraryClient {
   }
   private publishDemand(): void {
     if (this.disposed) return;
-    const active = this.phase === "loading" || this.exporting || this.leases.size > 0 || (this.viewer && this.phase === "ready");
+    const active = this.phase === "loading" || this.exporting || this.leases.size > 0 ||
+      (this.viewer && this.phase === "ready" && !this.indexWaits.size);
     if (active === this.published) return;
     this.published = active; const sequence = ++this.demandSequence, started = performance.now();
     this.yield$.next({ requested: active });

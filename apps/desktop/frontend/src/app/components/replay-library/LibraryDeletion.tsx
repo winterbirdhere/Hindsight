@@ -5,9 +5,20 @@ import type { LibraryDeletionOperation, LibraryDeletionPendingView, LibraryDelet
 
 type Action = (action: LibraryDeletionUiAction, anchor?: HTMLElement) => void;
 const unresolved = (result?: LibraryDeletionResult) => result && ["partial", "committing", "recovery-required", "cleanup-required"].includes(result.state);
-// The backend preserves this status marker in the existing diagnostic strings.
-const nativeWriteHeld = (operation: LibraryDeletionOperation) => [operation.error, ...(operation.result?.blockers ?? []),
-  ...(operation.result?.targets.map(target => target.detail) ?? [])].some(detail => detail?.includes("[source-conversion-unqualified]"));
+// Preview failures can arrive via Electron before an intent exists, or in a retained receipt.
+// Match the strict deletion reader only. A configured Stable source is checked for every replay.
+function deletionHold(operation: LibraryDeletionOperation): string | undefined {
+  const reasons = [operation.error, ...(operation.result?.blockers ?? []), ...(operation.result?.targets.map(target => target.detail) ?? [])]
+    .map(detail => detail?.replace(/^Error invoking remote method 'library:request': Error: /, ""));
+  if (reasons.some(reason => reason?.includes("[source-conversion-unqualified]")))
+    return "Hindsight can’t remove scores from this osu!lazer installation.";
+  if (reasons.includes("Unsupported database version 20261217 (supported builds: 20150204–20261016 and 20261118)"))
+    return "Hindsight can read the osu!stable database (20261217) but can’t check for linked scores before deletion. " +
+      "This check also applies to imports and osu!lazer replays. Check for a Hindsight update with deletion support for this build.";
+  if (reasons.includes("Deletion is unavailable until Stable saves a matching score and the Library verifies it."))
+    return "Hindsight found the replay file but hasn’t verified a matching osu!stable score. Once osu!stable saves the score, use Quick refresh in the Library.";
+  return undefined;
+}
 
 export function LibraryDeletionNotice({ operation, pending, onAction }: {
   operation?: LibraryDeletionOperation; pending?: LibraryDeletionPendingView; onAction: Action;
@@ -60,10 +71,7 @@ export function LibraryDeletionNotice({ operation, pending, onAction }: {
   </section>;
 }
 
-const nativeHoldMessage = "Hindsight can’t remove scores from this osu!lazer installation.";
-
 function blockedMessage(operation: LibraryDeletionOperation): string {
-  if (nativeWriteHeld(operation)) return nativeHoldMessage;
   const reasons = [operation.error, ...(operation.result?.blockers ?? [])];
   if (reasons.includes("Local native score deletion: unsupported-schema"))
     return "This version of Hindsight can’t remove scores from this osu!lazer database.";
@@ -74,7 +82,7 @@ function blockedMessage(operation: LibraryDeletionOperation): string {
   return "Hindsight couldn’t verify which local items to remove.";
 }
 
-function outcomeText(operation: LibraryDeletionOperation, expired: boolean): string {
+function outcomeText(operation: LibraryDeletionOperation, expired: boolean, hold?: string): string {
   if (operation.phase === "preview") return "Checking local copies…";
   if (operation.phase === "continue-preview") return "Checking remaining copies…";
   if (operation.phase === "commit") return "Deleting…";
@@ -84,19 +92,20 @@ function outcomeText(operation: LibraryDeletionOperation, expired: boolean): str
   if (operation.uncertain) return operation.result?.state === "cleanup-required" ?
     (operation.result.sourceDeletionComplete ? "The selected items were removed. Cleanup is still unconfirmed." : "Deletion and cleanup are still unconfirmed. Check status before continuing.") :
     "Some items may already be gone. Check status to find out what was removed.";
+  if (hold && (!operation.result || ["preview", "blocked", "expired"].includes(operation.result.state))) return hold;
   if (expired) return operation.result?.continuation ? "Confirmation expired. Review the remaining items again." : "Confirmation expired. Review again to continue.";
   switch (operation.result?.state) {
-    case "preview": return nativeWriteHeld(operation) || operation.error || operation.result.blockers.length ? blockedMessage(operation) :
+    case "preview": return operation.error || operation.result.blockers.length ? blockedMessage(operation) :
       operation.result.token ? "" : "Review again to prepare this deletion.";
     case "blocked": return blockedMessage(operation);
-    case "expired": return nativeWriteHeld(operation) ? nativeHoldMessage : "Confirmation expired. Review again to continue.";
+    case "expired": return "Confirmation expired. Review again to continue.";
     case "cancelled": return "Deletion cancelled.";
     case "committing": return "Deletion started. Check its status before continuing.";
     case "partial": return "Deletion is incomplete.";
     case "recovery-required": return "Check the deletion status before continuing.";
     case "cleanup-required": return operation.result.sourceDeletionComplete ? "The selected items were removed. Temporary files still need cleanup." : "Deletion is incomplete. Temporary files still need cleanup.";
     case "complete": return "Deletion complete.";
-    default: return nativeWriteHeld(operation) ? nativeHoldMessage : "Hindsight couldn’t check this replay for deletion.";
+    default: return "Hindsight couldn’t check this replay for deletion.";
   }
 }
 type DeletionTarget = LibraryDeletionResult["targets"][number];
@@ -125,9 +134,9 @@ export function LibraryDeletionDialog({ operation, onAction }: {
   const focusedAction = useRef<HTMLButtonElement | null>(null);
   const [now, setNow] = useState(Date.now);
   const result = operation.result;
-  const held = nativeWriteHeld(operation);
+  const hold = deletionHold(operation);
   const continuation = result?.state === "partial" && result.continuation === true;
-  const confirmation = !held && (result?.state === "preview" || continuation);
+  const confirmation = !hold && (result?.state === "preview" || continuation);
   const expiresAt = confirmation && (result?.token || continuation) ? result?.expiresAt : undefined;
   useEffect(() => {
     if (expiresAt === undefined) return;
@@ -157,8 +166,8 @@ export function LibraryDeletionDialog({ operation, onAction }: {
     },
   };
   const checkable = operation.uncertain || unresolved(result) || !result && Boolean(operation.intentId);
-  const renewable = !held && !checkable && (!result || ["preview", "blocked", "expired", "cancelled"].includes(result.state));
-  const status = ready ? "" : outcomeText(operation, expired);
+  const renewable = !hold && !checkable && (!result || ["preview", "blocked", "expired", "cancelled"].includes(result.state));
+  const status = ready ? "" : outcomeText(operation, expired, hold);
   const removed = !ready && result?.state === "partial" && !operation.phase && !operation.uncertain ?
     affectedItems(result.targets.filter(target => target.state === "committed")) : "";
   const close = () => onAction({ type: "close" });
@@ -168,9 +177,9 @@ export function LibraryDeletionDialog({ operation, onAction }: {
         <h2 className="lib-deletion-title lib-deletion-name">{operation.title || "Delete replay"}</h2>
         {operation.description && <p className="lib-deletion-byline lib-note lib-deletion-name">{operation.description}</p>}
         {status && <p className="lib-deletion-status" role="status" aria-live="polite">{status}</p>}
-        {held && status !== nativeHoldMessage && <p className="lib-note">{nativeHoldMessage}</p>}
+        {hold && status !== hold && <p className="lib-note">{hold}</p>}
         {!hasIdentity && result && <p className="lib-note">{operation.identity?.state === "loading" ? "Loading replay details…" :
-          `Replay details are unavailable.${renewable ? " Use Review again to retry." : !held && checkable ? " Check status to retry." : ""}`}</p>}
+          `Replay details are unavailable.${renewable ? " Use Review again to retry." : !hold && checkable ? " Check status to retry." : ""}`}</p>}
         {removed && <p className="lib-note">Already removed {removed}.</p>}
         {result?.state === "cleanup-required" && !operation.uncertain && !operation.phase && <p className="lib-note">Finish cleanup removes temporary files only.</p>}
         {(operation.phase === "commit" || operation.phase === "cleanup") && <p className="lib-note">Closing this dialog won't cancel the operation.</p>}
@@ -178,7 +187,7 @@ export function LibraryDeletionDialog({ operation, onAction }: {
       <div className="lib-row lib-wrap lib-deletion-actions">
         <LibraryButton {...actionFocus} data-initial-focus onClick={close}>{confirmation && Boolean(result?.token) && !operation.phase && !operation.uncertain ? "Cancel" : "Close"}</LibraryButton>
         {checkable && !ready && <LibraryButton {...actionFocus} disabled={Boolean(operation.phase)} onClick={() => onAction({ type: "check" })}>Check status</LibraryButton>}
-        {!held && result?.state === "partial" && !operation.uncertain && (!continuation || !result.token || expired) &&
+        {!hold && result?.state === "partial" && !operation.uncertain && (!continuation || !result.token || expired) &&
           <LibraryButton {...actionFocus} disabled={Boolean(operation.phase)} onClick={() => onAction({ type: "review-remaining" })}>Review remaining</LibraryButton>}
         {result?.state === "cleanup-required" && <LibraryButton {...actionFocus} disabled={Boolean(operation.phase) || operation.uncertain} onClick={() => onAction({ type: "cleanup" })}>Finish cleanup</LibraryButton>}
         {renewable && (!ready || result?.state !== "preview") && <LibraryButton {...actionFocus} disabled={Boolean(operation.phase)} onClick={() => onAction({ type: "refresh" })}>Review again</LibraryButton>}

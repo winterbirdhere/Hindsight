@@ -134,7 +134,7 @@ export class AudioEngine {
       // Freeze the displayed position, then restart music and cues from that
       // same point on resume instead of jumping over queued audio.
       if (Math.abs(this.currentTime() - this.gameClock.timeElapsedInMs) > 0.001) {
-        this.gameClock.seekTo(this.gameClock.timeElapsedInMs);
+        this.gameClock.realignAudio();
       } else {
         this.presentationClock.reset(this.gameClock.timeElapsedInMs);
       }
@@ -230,22 +230,34 @@ export class AudioEngine {
     return (this.song?.mediaElement.duration ?? 1) * 1000;
   }
 
-  /** Owns only an extra output of the existing mix; never opens an input device. */
+  /**
+   * Owns only an extra output of the existing mix; never opens an input device. It taps the mix before the master
+   * volume, so a clip has a normal level whatever the viewer plays at, muted included.
+   */
   beginCapture(includeAudio: boolean): AudioCaptureSession {
     if (this.captureSession) throw new Error("An audio capture is already active");
     if (this.gameClock.isPlaying) throw new Error("Pause playback before preparing audio capture");
     const destination = includeAudio ? this.audioContext.createMediaStreamDestination?.() : undefined;
     if (includeAudio && !destination) throw new Error("Audio recording is unavailable in this runtime");
-    if (destination) this.masterGain.connect(destination);
+    const tap = destination && this.audioContext.createGain();
+    if (tap) {
+      // Leaves the hit sounds room on top of a song that already peaks at full scale.
+      tap.gain.value = 1 / Math.max(1, this.musicGain.gain.value + this.samplesGain.gain.value);
+      this.musicGain.connect(tap);
+      this.samplesGain.connect(tap);
+      tap.connect(destination);
+    }
     let disposed = false;
     const session: AudioCaptureSession = {
       stream: destination?.stream,
       dispose: () => {
         if (disposed) return;
         disposed = true;
-        if (destination) {
+        if (destination && tap) {
           try {
-            this.masterGain.disconnect(destination);
+            this.musicGain.disconnect(tap);
+            this.samplesGain.disconnect(tap);
+            tap.disconnect();
           } catch (error) {
             console.warn("Could not disconnect the clip audio tap", error);
           }

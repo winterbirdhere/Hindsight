@@ -8,8 +8,7 @@ import { REWIND_COLORS, REWIND_FOCUS_RING, REWIND_FONTS } from "../../styles/tok
  * a visible keyboard focus ring and an accessible name, and none keeps focus after a pointer press, so Space and the
  * arrow keys keep driving playback.
  *
- * Keyboard: Enter always activates a control. While a replay is loaded Space belongs to play/pause
- * (`usePlaybackSpace` captures it at the window), so it works on these controls only while no replay is loaded.
+ * Keyboard: Enter activates a control. Focused Settings switches and checkboxes also own Space.
  *
  * Width: the inspector is 240 to 440 px wide. Rows that hold a label and a control wrap the control onto its own line
  * (right-aligned) when both do not fit; at 340 px they stay on one line, as in the mock. Nothing here scrolls or
@@ -110,7 +109,7 @@ function CheckMark() {
 /**
  * A text toggle (`role="checkbox"`): a check when on and a hollow dot when off, or, with a `color`, a 3 × 12 px bar
  * in that colour (dimmed to 30 % when off). A disabled toggle dims as a whole (mark and label). It is a span-based
- * button: Enter toggles it, and so does Space while no replay is loaded. A label wider than the row is clipped with an
+ * button. Enter and Space toggle it in Settings. A label wider than the row is clipped with an
  * ellipsis rather than overflowing.
  */
 export function TextToggle({
@@ -179,8 +178,7 @@ export function TextToggle({
 
 /**
  * A labelled on/off switch row (`role="switch"`): the whole row is the control, the optional `hint` is its
- * description; a long label or hint wraps beside the switch. Enter toggles it, and so does Space while no replay is
- * loaded.
+ * description. A long label or hint wraps beside the switch. Enter and Space toggle it in Settings.
  */
 export function SwitchRow({
   label,

@@ -4,7 +4,7 @@ import produce from "immer";
 import { injectable, postConstruct } from "inversify";
 import { LocalStorageLoader } from "../common/local-storage";
 import { JSONSchemaType } from "ajv";
-import { debounceTime } from "rxjs/operators";
+import { queuePreference } from "./pending-preferences";
 
 @injectable()
 export abstract class StatefulService<T> {
@@ -41,8 +41,6 @@ export abstract class StatefulService<T> {
   }
 }
 
-const DEBOUNCE_TIME_IN_MS = 500;
-
 @injectable()
 export abstract class PersistentService<T> extends StatefulService<T> {
   abstract key: string;
@@ -52,9 +50,6 @@ export abstract class PersistentService<T> extends StatefulService<T> {
   init() {
     const localStorageLoader = new LocalStorageLoader<T>(this.key, this.schema, this.getDefaultValue());
     this.settings$.next(localStorageLoader.loadFromLocalStorage());
-    this.settings$.pipe(debounceTime(DEBOUNCE_TIME_IN_MS)).subscribe((s) => {
-      // Store the serialized version into the LocalStorage
-      window.localStorage.setItem(this.key, JSON.stringify(s));
-    });
+    this.settings$.subscribe((s) => queuePreference(this.key, s));
   }
 }

@@ -118,16 +118,22 @@ export function formatClipSeconds(seconds: number): string {
   return String(rounded === 0 ? 0 : rounded);
 }
 
-const CLIP_TIME_PATTERN = /^(?:(\d+):([0-5]\d)|(\d+))(?:\.(\d+))?$/;
+const CLIP_TIME_PATTERN = /^(?:(\d+):([0-5]\d)|(\d+))(?:[.,](\d+))?$/;
 
-/** Accepts `s`, `s.f`, `m:ss` and `m:ss.f` only; returns whole milliseconds, or undefined. */
-export function parseClipTime(text: string): number | undefined {
+/** Seconds or m:ss, with one optional decimal separator. Keep video lengths unrounded. */
+export function parseClipSeconds(text: string): number | undefined {
   const match = CLIP_TIME_PATTERN.exec(text.trim());
   if (!match) return undefined;
   const [, minutes, colonSeconds, bareSeconds, fraction] = match;
   const wholeSeconds = minutes !== undefined ? Number(minutes) * 60 + Number(colonSeconds) : Number(bareSeconds);
-  const ms = Math.round((wholeSeconds + (fraction ? Number(`0.${fraction}`) : 0)) * 1000);
-  return Number.isFinite(ms) ? ms : undefined;
+  const seconds = wholeSeconds + (fraction ? Number(`0.${fraction}`) : 0);
+  return Number.isSafeInteger(Math.round(seconds * 1000)) ? seconds : undefined;
+}
+
+/** Typed map timestamps commit at whole milliseconds. */
+export function parseClipTime(text: string): number | undefined {
+  const seconds = parseClipSeconds(text);
+  return seconds === undefined ? undefined : Math.round(seconds * 1000);
 }
 
 /** Position of `timeMs` along the lane, 0 … 1. */

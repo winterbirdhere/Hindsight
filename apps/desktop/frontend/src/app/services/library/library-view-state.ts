@@ -42,10 +42,12 @@ export interface LibraryViewSnapshot {
   announcement: string | null;
   focusRequest: LibraryFocusRequest | null;
   revealRequest: { id: string; position: number; sequence: number } | null;
-  navigation: LibrarySnapshotReference | null;
+  /** `passed`: the last replay a step reached but could not open; the replay on screen is still at `position`. */
+  navigation: (LibrarySnapshotReference & { passed?: { id: string; position: number } }) | null;
   nowPlayingId: string | null;
   /** Renderer presentation only; never replaces ScenarioManager's installed replay or raw load state. */
   openingId: string | null;
+  waitingForIndex?: boolean;
 }
 export interface LibraryViewStateOptions {
   width?: number;
@@ -56,6 +58,7 @@ export interface LibraryViewStateOptions {
   /** Existing app opener owns cancellation, file/resource resolution and viewer readiness. */
   openReplay: (id: string, options: { fullMap?: boolean }) => Promise<void>;
   viewerVisibility?: (visible: boolean) => void;
+  waitForIndex?: (signal: AbortSignal, delay: number, purpose?: "detail") => Promise<void>;
 }
 type PendingAppend = {
   intent: string;
@@ -128,7 +131,15 @@ export class LibraryViewState {
   private querySequence = 0;
   private interactivePage?: Promise<LibraryQueryPage | undefined>;
   private selectionSequence = 0;
+  private detailWait?: AbortController;
   private navigationSequence = 0;
+  private indexWait?: AbortController;
+  private nextNavigation(): number {
+    this.detailWait?.abort();
+    this.indexWait?.abort();
+    this.indexWait = undefined;
+    return ++this.navigationSequence;
+  }
   private focusSequence = 0;
   private revealSequence = 0;
   private openingItem: string | null = null;
@@ -183,7 +194,7 @@ export class LibraryViewState {
   private persistPreferences(): void {
     if (this.closed) return;
     const { query, view, sidebarShown, rulesBadge, rememberSelection, welcomeSkipped, failureReturnQuery } = this.snapshot();
-    const order = query.scope?.kind === "recent"
+    const order = failureReturnQuery && query.scope?.kind === "recent" ? {} : query.scope?.kind === "recent"
       ? { recentSort: query.sort, recentDirection: query.direction }
       : { sort: query.sort, direction: query.direction };
     const next = normalizeLibraryPreferences({ ...this.preferences, ...order, view, sidebarShown, rulesBadge,
@@ -198,24 +209,47 @@ export class LibraryViewState {
   }
   private failed(error: unknown): void {
     if (libraryQueryErrorCode(error) === "library-query-updating")
-      this.patch({ loading: false, detailLoading: false, updating: true, error: null });
+      this.patch({ loading: false, updating: true, error: null });
     else
       this.patch({
         loading: false,
-        detailLoading: false,
         updating: false,
         error: error instanceof Error ? error.message : "Library query failed",
       });
   }
-  async commitQuery(input: LibraryQuery, action?: "review-failures"): Promise<void> {
+  /** Undo should keep the working results and preferences if the original query cannot be read. */
+  async restoreSearch(input: LibraryQuery, failureReturnQuery?: LibraryQuery) {
+    const prior = this.snapshot(), intent = this.pageIntent();
+    if (this.closed || prior.route !== "library") return;
+    const query = normalized(input, this.preferences, prior.query);
+    const current = () => !this.closed && intent === this.pageIntent() && this.snapshot().route === "library" &&
+      this.snapshot().query === prior.query && this.snapshot().selectedId === prior.selectedId;
+    const pair = await this.client.recoveryPage(query);
+    if (!current() || !pair || pair.page.revision !== pair.bands.revision) return;
+    const match = prior.selectedId ? await this.client.reveal(query, prior.selectedId) : undefined;
+    if (!current() || (prior.selectedId && !match)) return;
+    this.cancelAppend();
+    this.querySequence++;
+    this.pageCommandSequence++;
+    if (match?.state === "not-found") this.deselect();
+    this.patch({ query, failureReturnQuery, page: withBands(pair), pageStart: pair.pageStart,
+      scrollTop: 0, scrollLeft: 0, revealRequest: null, loading: false, loadingMore: false,
+      error: null, updating: false, announcement: "Previous search and filters restored.",
+      focusRequest: { kind: "search", sequence: ++this.focusSequence } });
+    this.persistPreferences();
+    return { query, bands: pair.bands };
+  }
+  async commitQuery(input: LibraryQuery, action?: "review-failures" | "recent-stable"): Promise<void> {
     this.cancelAppend();
     this.pageCommandSequence++;
-    const before = this.snapshot(), query = normalized(input, this.preferences, before.query),
+    const before = this.snapshot();
+    const exactOrder = action === "recent-stable" || input === before.failureReturnQuery;
+    const query = normalized(input, this.preferences, exactOrder ? undefined : before.query),
       changed = matchingKey(query) !== matchingKey(before.query);
     this.patch({
       query,
       failureReturnQuery: !changed ? before.failureReturnQuery
-        : action === "review-failures" ? before.failureReturnQuery ?? before.query : undefined,
+        : action === "review-failures" || action === "recent-stable" ? before.failureReturnQuery ?? before.query : undefined,
       scrollTop: 0,
       // Sorting should keep the activated right-side column in view while the
       // page refreshes. A different matching set still starts at its left edge.
@@ -231,7 +265,7 @@ export class LibraryViewState {
       // keep it; changed filters/order must never display that page as new results.
       ...(JSON.stringify(query) !== JSON.stringify(this.snapshot().query) ? { page: null, pageStart: 0 } : {}),
     });
-    this.persistPreferences();
+    if (action !== "recent-stable") this.persistPreferences();
     await this.refresh(changed, undefined, true);
   }
   async setSort(sort: LibrarySort): Promise<void> {
@@ -512,29 +546,47 @@ export class LibraryViewState {
       return;
     }
     if (typeof id !== "string" || !id.length || id.length > 512) throw new Error("Invalid selected replay");
-    if (id === this.snapshot().selectedId && this.snapshot().selected) return;
+    if (id === this.snapshot().selectedId && (this.snapshot().selected || this.snapshot().detailLoading)) return;
     this.openingItem = id;
     this.patch({ selectedId: id, selected: null, detailLoading: true, announcement: null, focusRequest: null });
-    await this.loadDetail(id);
+    await this.loadDetail(id, true);
   }
-  private async loadDetail(id: string): Promise<void> {
+  private async loadDetail(id: string, initial = false): Promise<void> {
+    if (!initial && this.snapshot().detailLoading) return;
+    this.detailWait?.abort();
     const sequence = ++this.selectionSequence;
+    const current = () => !this.closed && sequence === this.selectionSequence && this.snapshot().selectedId === id;
+    const deadline = Date.now() + 5000;
     try {
-      const selected = await this.client.detail(id);
-      if (
-        this.closed ||
-        sequence !== this.selectionSequence ||
-        this.snapshot().selectedId !== id ||
-        selected === undefined
-      )
-        return;
-      if (selected === null) this.deselect("The selected replay is no longer available in the library.");
-      else this.patch({ selected, detailLoading: false, error: null });
+      for (let attempt = 0; current(); attempt++) {
+        try {
+          const selected = await this.client.detail(id);
+          if (!current() || selected === undefined) return;
+          if (selected === null) this.deselect("The selected replay is no longer available in the library.");
+          else this.patch({ selected, detailLoading: false, error: null });
+          return;
+        } catch (error) {
+          const code = libraryQueryErrorCode(error);
+          if (!initial || !this.options.waitForIndex || attempt >= 12 || Date.now() >= deadline ||
+              (code !== "library-query-updating" && code !== "library-query-invalidated")) throw error;
+          if (!current() || this.snapshot().route !== "library") return;
+          const wait = this.detailWait = new AbortController();
+          await this.options.waitForIndex(wait.signal, Math.min(50 * 2 ** attempt, 500), "detail");
+          if (wait.signal.aborted || this.snapshot().route !== "library") return;
+        }
+      }
     } catch (error) {
-      if (!this.closed && sequence === this.selectionSequence) this.failed(error);
+      if (current()) this.failed(error);
+    } finally {
+      if (current()) {
+        this.detailWait = undefined;
+        if (initial && this.snapshot().detailLoading) this.patch({ detailLoading: false });
+      }
     }
   }
   private deselect(announcement: string | null = null): void {
+    this.detailWait?.abort();
+    this.detailWait = undefined;
     this.selectionSequence++;
     this.patch({ selectedId: null, selected: null, detailLoading: false, announcement });
   }
@@ -600,10 +652,10 @@ export class LibraryViewState {
     }
   }
   /** Selecting/bookmarking never calls this. Only an explicit open action enters the viewer. */
-  async openInViewer(id: string, options: { fullMap?: boolean } = {}): Promise<boolean> {
+  async openInViewer(id: string, options: { fullMap?: boolean } = {}, canResume = () => true): Promise<boolean> {
     if (this.closed) return false;
     this.cancelAppend();
-    const sequence = ++this.navigationSequence,
+    const sequence = this.nextNavigation(),
       before = this.snapshot(),
       query = copy(before.query);
     // Route and presentation enter together before even the passive membership read.
@@ -611,20 +663,44 @@ export class LibraryViewState {
     this.querySequence++;
     // Fence page publications without invalidating a selected inspector read
     // that still belongs to the retained Library if preflight fails.
-    this.patch({ route: "viewer", openingId: id, loading: false, loadingMore: false, error: null, focusRequest: null, revealRequest: null });
+    this.patch({ route: "viewer", openingId: id, waitingForIndex: false, loading: false, loadingMore: false, error: null, focusRequest: null, revealRequest: null });
     this.options.viewerVisibility?.(true);
     let created: LibrarySnapshotReference | undefined;
     let opening = false;
     let installed = false;
     try {
-      const match = await this.client.reveal(query, id);
-      if (this.closed || sequence !== this.navigationSequence || !match) return false;
-      if (match.state === "found") {
-        created = await this.client.createSnapshot(query, id);
-        if (!created) return false;
-      } else if (this.snapshot().selectedId !== id)
-        throw new Error("Replay is no longer in these results; refresh before opening it.");
+      // Only the two passive reads can be retried. A publication can invalidate
+      // the frozen order between them, so repeat the membership check as well.
+      const deadline = Date.now() + 15_000;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const match = await this.client.reveal(query, id);
+          if (this.closed || sequence !== this.navigationSequence || !match) return false;
+          if (match.state === "found") {
+            created = await this.client.createSnapshot(query, id);
+            if (!created) return false;
+          } else if (this.snapshot().selectedId !== id)
+            throw new Error("Replay is no longer in these results; refresh before opening it.");
+          break;
+        } catch (error) {
+          if (this.closed || sequence !== this.navigationSequence) return false;
+          const code = libraryQueryErrorCode(error);
+          const remaining = deadline - Date.now();
+          if ((code !== "library-query-updating" && code !== "library-query-invalidated") ||
+            !this.options.waitForIndex || attempt >= 32 || remaining <= 0 || !canResume()) throw error;
+          const wait = this.indexWait = new AbortController();
+          this.patch({ waitingForIndex: true });
+          await this.options.waitForIndex(wait.signal, Math.min(remaining, 50 * 2 ** attempt, 500));
+          if (this.closed || sequence !== this.navigationSequence || wait.signal.aborted) return false;
+          this.indexWait = undefined;
+          if (!canResume()) throw new Error("The selected replay or its source changed. Select the replay again.");
+        }
+      }
       if (this.closed || sequence !== this.navigationSequence) return false;
+      if (this.snapshot().waitingForIndex) {
+        if (!canResume()) throw new Error("The selected replay or its source changed. Select the replay again.");
+        this.patch({ waitingForIndex: false });
+      }
       opening = true;
       await this.options.openReplay(id, options);
       if (this.closed || sequence !== this.navigationSequence) return false;
@@ -645,7 +721,7 @@ export class LibraryViewState {
     } finally {
       if (!installed && created) void this.client.releaseSnapshot(created.snapshotId).catch(() => undefined);
       if (!installed && !this.closed && sequence === this.navigationSequence) {
-        this.patch({ route: before.route, openingId: null, focusRequest: before.focusRequest });
+        this.patch({ route: before.route, openingId: null, waitingForIndex: false, focusRequest: before.focusRequest });
         this.options.viewerVisibility?.(before.route === "viewer");
       }
     }
@@ -654,38 +730,47 @@ export class LibraryViewState {
     if (direction !== -1 && direction !== 1) throw new Error("Invalid library navigation step");
     const navigation = this.snapshot().navigation;
     if (this.closed || !navigation) return false;
-    const position = navigation.position + direction;
-    if (position < 0 || position >= navigation.total) return false;
+    // A replay that could not be opened is stepped over. At the end of the list it is tried again.
+    const { passed, ...reference } = navigation;
+    const beyond = passed && Math.sign(passed.position - navigation.position) === direction ? passed.position : undefined;
+    let position = (beyond ?? navigation.position) + direction;
+    if (position < 0 || position >= navigation.total) {
+      if (beyond === undefined) return false;
+      position = beyond;
+    }
     this.cancelAppend();
-    const sequence = ++this.navigationSequence;
-    this.patch({ openingId: null });
+    const sequence = this.nextNavigation();
+    this.patch({ openingId: null, waitingForIndex: false });
+    let attempted: string | undefined;
     try {
       const response = await this.client.neighbors(navigation.snapshotId, { position, before: 0, after: 0 });
       if (this.closed || sequence !== this.navigationSequence || !response) return false;
       const target = response.items.find((item) => item.position === position);
       if (!target) throw new Error("Navigation snapshot no longer contains that position");
+      attempted = target.id;
       onAttempt?.(target.id);
       await this.options.openReplay(target.id, {});
       if (this.closed || sequence !== this.navigationSequence) return false;
       this.returnWindow = undefined;
-      this.patch({ navigation: { ...navigation, position }, nowPlayingId: target.id, error: null });
+      this.patch({ navigation: { ...reference, position }, nowPlayingId: target.id, error: null });
       return true;
     } catch (error) {
       if (this.closed || sequence !== this.navigationSequence) return false;
+      if (attempted !== undefined) this.patch({ navigation: { ...reference, passed: { id: attempted, position } } });
       throw error;
     }
   }
   async returnToLibrary(): Promise<void> {
     if (this.closed) return;
     this.cancelAppend();
-    this.navigationSequence++;
+    this.nextNavigation();
     const wasOpening = this.snapshot().openingId !== null;
     const firstVisit = !this.visited;
     this.visited = true;
     const id = this.snapshot().nowPlayingId;
     const savedWindow = this.returnWindow;
     this.returnWindow = undefined;
-    this.patch({ route: "library", openingId: null, error: null });
+    this.patch({ route: "library", openingId: null, waitingForIndex: false, error: null });
     this.options.viewerVisibility?.(false);
     if (firstVisit) {
       await this.refresh();
@@ -717,12 +802,12 @@ export class LibraryViewState {
   showViewer(): void {
     if (this.closed) return;
     this.cancelAppend();
-    this.navigationSequence++;
+    this.nextNavigation();
     this.querySequence++;
     this.client.invalidate();
     const state = this.snapshot();
     if (state.route === "library") this.returnWindow = selectedReturnWindow(state, state.nowPlayingId);
-    this.patch({ route: "viewer", openingId: null, loading: false, loadingMore: false, error: null, focusRequest: null, revealRequest: null });
+    this.patch({ route: "viewer", openingId: null, waitingForIndex: false, loading: false, loadingMore: false, error: null, focusRequest: null, revealRequest: null });
     this.options.viewerVisibility?.(true);
   }
   /** Called when F2/drop/current-viewer loading changes the replay outside this snapshot. */
@@ -730,8 +815,8 @@ export class LibraryViewState {
     this.cancelAppend();
     this.returnWindow = undefined;
     const prior = this.snapshot().navigation;
-    this.navigationSequence++;
-    this.patch({ nowPlayingId: id, navigation: null, openingId: null });
+    this.nextNavigation();
+    this.patch({ nowPlayingId: id, navigation: null, openingId: null, waitingForIndex: false });
     if (prior) void this.client.releaseSnapshot(prior.snapshotId).catch(() => undefined);
   }
   dispose(): void {
@@ -741,7 +826,7 @@ export class LibraryViewState {
     this.closed = true;
     this.querySequence++;
     this.selectionSequence++;
-    this.navigationSequence++;
+    this.nextNavigation();
     if (navigation) void this.client.releaseSnapshot(navigation.snapshotId).catch(() => undefined);
     this.state$.complete();
   }

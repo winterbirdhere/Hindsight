@@ -37,6 +37,8 @@ export interface ErrorNavigationState {
    * Previous / Next buttons pass `keepFollowing: true`: the step leaves Follow as it was.
    */
   selectIncident(incidentIndex: number, options?: { reveal?: boolean; keepFollowing?: boolean }): void;
+  /** Inspect nothing and turn Follow off, without pausing or seeking (the comparison stepper's stop on B's error). */
+  clearSelection(): void;
   /** The inspection follows playback by incident. It never seeks, pauses or reveals. */
   following: boolean;
   setFollowing(on: boolean): void;
@@ -208,6 +210,9 @@ export function ErrorNavigationProvider({ children }: { children: ReactNode }) {
     [errors, pause, seekTo],
   );
   const selectError = useCallback((index: number) => inspect(index, true), [inspect]);
+  const clearSelection = useCallback(() => {
+    setInspection((current) => (current.index === -1 && !current.following ? current : { ...current, index: -1, following: false }));
+  }, []);
   const selectIncident = useCallback(
     (incidentIndex: number, options?: { reveal?: boolean; keepFollowing?: boolean }) => {
       const incident = incidents[incidentIndex];
@@ -281,8 +286,8 @@ export function ErrorNavigationProvider({ children }: { children: ReactNode }) {
       clearTimeout(finishing.current);
       finishing.current = setTimeout(() => endReplay(ranToEnd), 0);
     });
-    // The replay's own seek happens before the session exists, so any seek seen here is someone else's.
-    const sought = gameClock.seeked$.subscribe(() => endReplay(false));
+    // A correction made by AudioEngine.pause realigns media without taking the review away.
+    const sought = (gameClock.navigation$ ?? gameClock.seeked$).subscribe(() => endReplay(false));
     return () => {
       stopped.unsubscribe();
       sought.unsubscribe();
@@ -347,6 +352,7 @@ export function ErrorNavigationProvider({ children }: { children: ReactNode }) {
       selectedIndex,
       selectError,
       selectIncident,
+      clearSelection,
       following,
       setFollowing,
       expanded,
@@ -366,6 +372,7 @@ export function ErrorNavigationProvider({ children }: { children: ReactNode }) {
       selectedIndex,
       selectError,
       selectIncident,
+      clearSelection,
       following,
       setFollowing,
       expanded,
@@ -399,8 +406,9 @@ function reachedIncident(incidents: readonly Incident[], errors: readonly Replay
  * The incident playback has most recently reached (-1 before the first error is reached and with no errors).
  * The caller re-renders only when that incident changes, not on every clock tick.
  */
-export function usePlayheadIncidentIndex(): number {
-  const { errors, incidents } = useErrorNavigation();
+export function usePlayheadIncidentIndex(source?: Pick<ErrorNavigationState, "errors" | "incidents">): number {
+  const primary = useErrorNavigation();
+  const { errors, incidents } = source ?? primary;
   const { gameClock } = useAnalysisApp();
   const [playhead, setPlayhead] = useState(() => ({
     incidents,

@@ -1,4 +1,5 @@
 import { mkdir, lstat } from "fs/promises";
+import { lstatSync } from "fs";
 import { join, isAbsolute, resolve } from "path";
 import type { LibrarySourceRegistration, LibraryUpdateMode, LibraryImportSummary, LibraryStatus } from "../../../../shared/replay-library";
 import { LibraryStore, LibraryLocationCursor, LibraryLocationTicket, LibraryLocationRefresh, LibraryMapTicket, LibraryAnalysisLease } from "./library-store";
@@ -6,6 +7,7 @@ import { LibraryScanCoordinator, SourceScanAdapter, SourceScanOptions } from "./
 import { ReplayImporter, ImportResult } from "./import-replays";
 import { scanReplayFolder, ReplayFolderScanOptions } from "./sources/replays-folder-source";
 import { scanStableScores } from "./sources/stable-scores-source";
+import { scanStableCache } from "./sources/stable-cache-source";
 import { indexStableMaps, scanStableMaps } from "./sources/stable-maps-source";
 import { LibraryRebuildCoordinator } from "./library-rebuild-coordinator";
 import { LibraryUpdatePolicy } from "./library-update-policy";
@@ -154,7 +156,8 @@ export class LibraryService {
     // This capability is supplied by the trusted utility/main bridge, never a renderer flag.
     // Direct/read-only service owners without the mutation and resource span stay fail-closed.
     const deletionDriver=nativeAdmission?.runMutation&&nativeAdmission.sourceResource?new LibrarySourceDeletionDriver({directory:config.directory,
-      nativeExecutable:config.nativeExecutable,admission:nativeAdmission,protectedStages:()=>this.store.deletions.protectedStages()}):undefined;
+      nativeExecutable:config.nativeExecutable,admission:nativeAdmission,protectedStages:()=>this.store.deletions.protectedStages(),
+      optionalNativeAbsent:id=>this.optionalNativeAbsent(id)}):undefined;
     this.deletionCoordinator=new LibraryDeletionCoordinator(this.store.deletions,deletionDriver,{acquire:()=>this.acquireDeletion()});
     this.deletionApi=new LibraryDeletionApi(this.deletionCoordinator);
     this.indexMaintenance=new LibraryIndexMaintenance(()=>{
@@ -223,6 +226,7 @@ export class LibraryService {
           }
           options.onProgress?.({ phase: "checking-replays", completed: 0, unit: "replay-observations" });
           yield* scanStableScores(source.directory, withScoreMetadata(options));
+          if (options.resourceIntent !== "quick") yield* scanStableCache(this.store, source.id, source.directory, options, "verify");
         }.bind(this);
         else adapters[source.id] = options => scanImportedReplays(this.importLocations(), withScoreMetadata(options));
       }
@@ -236,19 +240,27 @@ export class LibraryService {
           this.cancelNativeMapRequests();if(status.state==="complete")this.scheduleNativeMapRecovery(status.sourceId);
         }
         this.publishLibraryChange();
-      },sparseObservation);
+      }, sparseObservation, new Set(this.sources.filter(source => source.kind === "stable").map(source => source.id)),
+      new Map(this.sources.filter(source => source.kind === "stable").map(source => [source.id,
+        (options: ReplayFolderScanOptions) => scanStableCache(this.store, source.id, source.directory, options, "discover")])));
       const rebuildAdapters = { ...adapters };
       const mapAdapters: ConstructorParameters<typeof LibraryRebuildCoordinator>[2] = Object.fromEntries(this.sources
         .filter(source => source.kind === "stable").map(source => [source.id,
           (options: ReplayFolderScanOptions) => scanStableMaps(source.directory, resolve(source.songsRoot as string), options,
             this.store.stableMapRecoveryInputs(source.id))]));
-      for (const source of this.sources) if (source.kind === "stable") rebuildAdapters[source.id] = options => scanStableScores(source.directory, withScoreMetadata(options));
+      for (const source of this.sources) if (source.kind === "stable") {
+        const store = this.store;
+        rebuildAdapters[source.id] = async function* (options) {
+          yield* scanStableScores(source.directory, withScoreMetadata(options));
+          yield* scanStableCache(store, source.id, source.directory, options, "rebuild");
+        };
+      }
       this.rebuilds = new LibraryRebuildCoordinator(this.store, rebuildAdapters, mapAdapters, async () => {
         for (const source of this.sources) this.scans.stop(source.id);
         await Promise.all([this.scans.idle(),this.drainNativeMapRequests()]);
       });
       this.updates = new LibraryUpdatePolicy(this.sources.map(source => source.id), this.store.updateMode(), {
-        enabled: id => this.store.sourceEnabled(id), held: () => this.rebuilds.busy||this.deletionHeld,
+        enabled: id => this.store.sourceEnabled(id), held: id => this.rebuilds.busy||this.deletionHeld||this.store.deletions.awaitingOutcome(id),
         scan: async (id, resourceIntent) => { await this.scans.scan(id, resourceIntent); return this.scans.status(id).state === "complete"; },
         quickSettled: (id, success, error) => {
           const scan = this.scans.status(id);
@@ -265,7 +277,10 @@ export class LibraryService {
           // The policy records watchError without starting work. Publish that
           // status even when Off/idle leaves no later semantic event to carry it.
           this.publishLibraryChange(true);
-        }, this.sourceWatch.factory),
+        }, this.sourceWatch.factory, undefined, () => {
+          if (this.updates.mode === "auto" && !this.updates.status(id).stopped &&
+              !this.deletionHeld && !this.rebuilds.busy) this.scans.cacheChanged(id);
+        }),
       });
       this.store.onMaintenanceNeeded(()=>this.indexMaintenance.wake());
       this.store.onLibraryChanged(() => this.publishLibraryChange());
@@ -295,6 +310,21 @@ export class LibraryService {
     }
   }
   private checkOpen(): void { if (this.closing) throw new Error("Library service is closed"); }
+  private optionalNativeAbsent(id:string):boolean {
+    const source=this.sources.find(value=>value.id===id);
+    if(source?.kind!=="lazer"||source.configuration!=="automatic"||this.store.sourceHasIndexHistory(id))return false;
+    const scan=this.scans.status(id);
+    if(scan.state==="error"&&scan.failureReason!=="source-missing")return false;
+    // The probe has no authority to dismiss access errors, links or malformed roots.
+    try{
+      const root=lstatSync(source.directory);
+      if(!root.isDirectory()||root.isSymbolicLink())return false;
+      lstatSync(join(source.directory,"client.realm"));return false;
+    }catch(error){return (error as NodeJS.ErrnoException).code==="ENOENT";}
+  }
+  private checkSourceOutcome(id:string):void {
+    if(this.store.deletions.awaitingOutcome(id))throw Error("Check the unfinished deletion outcome before updating this source.");
+  }
   private checkDeletionConflicts(): void {
     this.checkOpen(); this.checkRecovered();
     if (this.viewerDemand) throw new Error("Library sources are busy while the replay viewer is active");
@@ -558,6 +588,7 @@ export class LibraryService {
   setUpdateMode(mode: LibraryUpdateMode): void { this.checkOpen(); this.updates.setMode(mode); }
   scan(id: string, quick = false): void {
     if(this.deletionHeld)throw new Error("Source deletion is active");
+    this.checkSourceOutcome(id);
     this.checkRecovered();
     const source = this.source(id); if (!this.store.sourceEnabled(id)) throw new Error("Source is disabled");
     if (this.rebuilds.busy) throw new Error("Library rebuild is active");
@@ -572,10 +603,13 @@ export class LibraryService {
   stop(id: string): void { if(this.source(id).kind==="lazer")this.cancelNativeMapRequests(); this.updates.stop(id); this.rebuilds.stop(); }
   rebuild(): void {
     if(this.deletionHeld)throw new Error("Source deletion is active");
-    this.checkOpen(); this.checkRecovered(); this.cancelNativeMapRequests(); this.rebuilds.start(this.sources.filter(source => this.store.sourceEnabled(source.id)).map(source => source.id));
+    this.checkOpen(); this.checkRecovered();
+    const ids=this.sources.filter(source=>this.store.sourceEnabled(source.id)&&!this.optionalNativeAbsent(source.id)).map(source=>source.id);
+    for(const id of ids)this.checkSourceOutcome(id);
+    this.cancelNativeMapRequests(); this.rebuilds.start(ids);
     void this.rebuilds.idle().then(() => { if (!this.closing) {
       const native=this.sources.find(source=>source.kind==="lazer");
-      if(this.rebuilds.status().state==="complete"&&native&&this.store.sourceEnabled(native.id))this.scheduleNativeMapRecovery(native.id);
+      if(this.rebuilds.status().state==="complete"&&native&&ids.includes(native.id)&&this.store.sourceEnabled(native.id))this.scheduleNativeMapRecovery(native.id);
       this.origins.refresh(); this.updates.resumePending(); } });
   }
   stopRebuild(): void { this.checkOpen(); this.rebuilds.stop(); }
@@ -583,6 +617,7 @@ export class LibraryService {
     if(this.deletionHeld)throw new Error("Source deletion is active");
     if (this.source(id).kind === "imported") throw new Error("Explicit imports remain enabled");
     if(this.store.sourceEnabled(id)===enabled)return;
+    this.checkSourceOutcome(id);
     if(this.source(id).kind==="lazer")this.cancelNativeMapRequests();
     this.updates.stop(id); this.rebuilds.stop(); this.store.setSourceEnabled(id, enabled); this.updates.sourceChanged(id);
     if(enabled&&this.source(id).kind==="lazer")this.scheduleNativeMapRecovery(id);

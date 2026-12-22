@@ -297,6 +297,7 @@ export function BaseGameTimeSlider(props: BaseGameTimeSliderProps) {
       </Box>
       <PlaybarEventsCanvas ref={eventsCanvas} />
       <ReplaySeekSlider
+        comparisonDescription={props.comparisonDescription}
         duration={duration}
         currentTime={currentTime}
         playback={playback}
@@ -324,10 +325,10 @@ export function BaseGameTimeSlider(props: BaseGameTimeSliderProps) {
       {section && (
         <>
           <Box component="span" data-testid="timeline-section-start" sx={{ ...sectionLabel, left: 0 }}>
-            {formatGameTime(section.startMs)}
+            {formatGameTime(section.startMs / playbackRate)}
           </Box>
           <Box component="span" data-testid="timeline-section-end" sx={{ ...sectionLabel, right: 0 }}>
-            {formatGameTime(section.endMs)}
+            {formatGameTime(section.endMs / playbackRate)}
           </Box>
           {/* The whole map as a line along the lane's bottom edge, with the stretch the lane shows lit. */}
           <Box

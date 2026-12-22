@@ -17,7 +17,9 @@ export function sliderCheckpointVisualHit(
   checkpoint: SliderCheckPoint,
   currentTime: number,
   currentState: GameState | undefined,
+  autoplay = false,
 ): boolean | null {
+  if (autoplay) return currentTime < checkpoint.hitTime ? null : true;
   const judgement = currentState?.checkPointVerdict[checkpoint.id];
   if (currentTime < (judgement?.judgementTime ?? checkpoint.hitTime)) return null;
   return judgement?.hit ?? null;

@@ -1,3 +1,5 @@
+import type { PerformanceTimelineService } from "../../analysis/performance/PerformanceTimelineService";
+import { perfectPerformanceInput } from "../../analysis/performance/perfect-performance-input";
 import {
   advanceStableSpinnerToTime,
   Beatmap,
@@ -38,7 +40,7 @@ import { startMissAnalysis } from "../../analysis/miss-explanation/MissAnalysisC
 import type { MissAnalysisPhase } from "../../analysis/miss-explanation/MissAnalysisRunner";
 import { injectable } from "inversify";
 import { isLazerReplay, OsuReplay } from "../../../model/OsuReplay";
-import { BehaviorSubject } from "rxjs";
+import { BehaviorSubject, Subject } from "rxjs";
 import { parser, std_diff } from "ojsama";
 import { Queue } from "typescript-collections";
 import { max } from "simple-statistics";
@@ -120,11 +122,12 @@ export type ReplayComparisonState =
   | {
       status: "READY";
       sourceKind: "replay" | "autoplay-reference";
-      /** Ruleset which produced this immutable comparison snapshot. */
+      /** A's selected analysis rules. B's independent rules are on result.secondaryRuleset. */
       ruleset: ReplayAnalysisRuleset;
       primary: ReplayComparisonParticipant;
       secondary: ReplayComparisonParticipant;
       result: ReplayComparisonResult;
+      playback?: { beatmap: Beatmap; replay?: OsuReplay };
       validations: {
         primary: ReplaySimulationValidation;
         /** Analytic references are disclosed by participant limitations instead. */
@@ -518,6 +521,8 @@ export class GameSimulator {
     index: TimingHitIndex;
   };
   private performanceInputs: readonly ReplayPerformanceInput[] = [];
+  /** Autoplay's inputs, built on first use and kept while `performanceInputs` is the same array. */
+  private perfectInputs?: { source: readonly ReplayPerformanceInput[]; inputs: readonly ReplayPerformanceInput[] };
   private libraryReplayGeneration = 0;
   private libraryReplayCapture?: { context: CurrentReplayCaptureContext; beatmap: Beatmap; replay: OsuReplay;
     scoring: PreparedScoringReplay; state: GameState; completed?: CurrentReplayProjectedNumericalSnapshot };
@@ -539,6 +544,19 @@ export class GameSimulator {
   public validation$: BehaviorSubject<ReplaySimulationValidation>;
   public lazerAvailable$: BehaviorSubject<boolean>;
   public rulesetFocus$: BehaviorSubject<ReplayAnalysisRuleset>;
+  /** B's live readout. An Autoplay lane carries only Autoplay's pp timeline; its simulator never runs. */
+  readonly comparisonReadout$ = new BehaviorSubject<{
+    kind: "replay" | "autoplay";
+    simulator: GameSimulator;
+    performance: PerformanceTimelineService;
+    result: ReplayComparisonResult;
+  } | null>(null);
+  /** A summary jump selects a specific change, even when several share the same map time. */
+  readonly comparisonJump$ = new Subject<{ result: ReplayComparisonResult; id: string }>();
+  /** "focus" shows A alone and "secondary" shows B alone, each laid out as single view. */
+  readonly comparisonLayout$ = new BehaviorSubject<{ mode: "split" | "overlay" | "focus" | "secondary"; swapped: boolean }>({
+    mode: "split", swapped: false,
+  });
   public replayComparison$: BehaviorSubject<ReplayComparisonState>;
   public judgements: HitObjectJudgement[] = [];
   /** Complete sorted snapshot: replace on load, ruleset switch or clear; never mutate published tuples. */
@@ -879,6 +897,13 @@ export class GameSimulator {
     this.judgements = events.filter(isHitObjectJudgement).filter((event) => event.affectsAccuracy !== false);
     this.hits = [...(focus === "stable" ? this.stableHits : this.lazerHits)];
     this.simulate(this.currentPlaybackTime);
+    const previous = this.replayComparison$.value;
+    if (previous.status === "READY" && previous.ruleset !== focus) {
+      const next = previous.playback?.replay
+        ? this.compareReplay(previous.playback.beatmap, previous.playback.replay, focus)
+        : this.compareAutoplayReference();
+      if (next.status !== "READY") this.replayComparison$.next(next);
+    }
     return true;
   }
 
@@ -908,7 +933,7 @@ export class GameSimulator {
   }
 
   setReplayComparisonLoading(sourceKind: "replay" | "autoplay-reference") {
-    this.replayComparison$.next({ status: "LOADING", sourceKind });
+    if (this.replayComparison$.value.status !== "READY") this.replayComparison$.next({ status: "LOADING", sourceKind });
   }
 
   setReplayComparisonError(
@@ -917,7 +942,7 @@ export class GameSimulator {
     issues?: ReplayComparisonCompatibilityIssue[],
   ) {
     const state: ReplayComparisonState = { status: "ERROR", sourceKind, message, issues };
-    this.replayComparison$.next(state);
+    if (this.replayComparison$.value.status !== "READY") this.replayComparison$.next(state);
     return state;
   }
 
@@ -934,87 +959,52 @@ export class GameSimulator {
       if (replay.gameMode !== 0) throw Error("The comparison replay must be an osu!standard replay");
       assertSupportedNativeReplayMods(beatmap, replay);
       const { frames: scoringFrames } = scoringReplayFrames(beatmap, replay);
-      let primaryValidation: ReplaySimulationValidation;
-      let secondaryValidation: ReplaySimulationValidation;
-      let primary: ReplayComparisonParticipant;
-      let secondary: ReplayComparisonParticipant;
+      const primaryInfo = this.getFinalInfoForRuleset(ruleset);
+      if (!primaryInfo) throw Error("Native Lazer reconstruction is unavailable for the primary replay");
+      const primaryValidation = ruleset === "lazer" ? this.lazerValidation : this.stableValidation;
+      const primary = createReplayComparisonParticipant({
+        id: "primary-replay",
+        replay: this.primaryReplay,
+        events: this.getEventsForRuleset(ruleset),
+        verdictCountsInput: primaryInfo.verdictCounts,
+        accuracyInput: primaryInfo.accuracy,
+        maxComboInput: primaryInfo.maxComboSoFar,
+        limitations: ruleset === "lazer"
+          ? lazerComparisonLimitations(this.primaryBeatmap, primaryValidation, "Primary reconstruction")
+          : replayComparisonLimitations(primaryValidation, "Primary reconstruction"),
+      });
 
-      if (ruleset === "lazer") {
-        if (!this.lazerLastState) throw Error("Native Lazer reconstruction is unavailable for the primary replay");
+      // A's analysis switch is local to A. Use the same origin check as opening B on its own,
+      // including confirmed lazer recordings in a legacy container and lazer Classic.
+      const secondaryRuleset = isLazerReplay(replay) ? "lazer" : "stable";
+      const secondaryState = secondaryRuleset === "lazer"
+        ? new LazerGameStateTimeMachine(scoringFrames, beatmap, undefined, { legacyReplay: false }).gameStateAt(1e9)
+        : new BucketedGameStateTimeMachine(scoringFrames, beatmap, {
+            hitWindowStyle: "OSU_STABLE",
+            noteLockStyle: "STABLE",
+            replayGameVersion: replay.gameVersion,
+            replayTimestamp: replay.timestamp,
+          }).gameStateAt(1e9);
+      const secondaryInfo = secondaryRuleset === "lazer"
+        ? new LazerGameplayInfoEvaluator().evaluateReplayState(secondaryState)
+        : new GameplayInfoEvaluator(beatmap, {}).evaluateReplayState(secondaryState);
+      const secondaryValidation = this.validateSimulation(
+        replay, secondaryInfo.verdictCounts, secondaryInfo.maxComboSoFar,
+        { beatmap, scoringFrames, ruleset: secondaryRuleset },
+      );
+      const secondary = createReplayComparisonParticipant({
+        id: `comparison-replay:${replay.md5hash}`,
+        replay,
+        events: retrieveEvents(secondaryState, beatmap.hitObjects, secondaryRuleset),
+        verdictCountsInput: secondaryInfo.verdictCounts,
+        accuracyInput: secondaryInfo.accuracy,
+        maxComboInput: secondaryInfo.maxComboSoFar,
+        limitations: secondaryRuleset === "lazer"
+          ? lazerComparisonLimitations(beatmap, secondaryValidation, "Comparison reconstruction")
+          : replayComparisonLimitations(secondaryValidation, "Comparison reconstruction"),
+      });
 
-        const primaryInfo = new LazerGameplayInfoEvaluator().evaluateReplayState(this.lazerLastState);
-        primaryValidation = this.lazerValidation;
-        const secondaryState = new LazerGameStateTimeMachine(scoringFrames, beatmap, undefined, {
-          legacyReplay: !isLazerReplay(replay),
-        }).gameStateAt(1e9);
-        const secondaryInfo = new LazerGameplayInfoEvaluator().evaluateReplayState(secondaryState);
-        const secondaryEvents = retrieveEvents(secondaryState, beatmap.hitObjects, "lazer");
-        secondaryValidation = this.validateSimulation(
-          replay,
-          secondaryInfo.verdictCounts,
-          secondaryInfo.maxComboSoFar,
-          {
-            beatmap,
-            scoringFrames,
-            ruleset,
-          },
-        );
-        primary = createReplayComparisonParticipant({
-          id: "primary-replay",
-          replay: this.primaryReplay,
-          events: this.primaryLazerEvents,
-          verdictCountsInput: primaryInfo.verdictCounts,
-          accuracyInput: primaryInfo.accuracy,
-          maxComboInput: primaryInfo.maxComboSoFar,
-          limitations: lazerComparisonLimitations(this.primaryBeatmap, primaryValidation, "Primary reconstruction"),
-        });
-        secondary = createReplayComparisonParticipant({
-          id: `comparison-replay:${replay.md5hash}`,
-          replay,
-          events: secondaryEvents,
-          verdictCountsInput: secondaryInfo.verdictCounts,
-          accuracyInput: secondaryInfo.accuracy,
-          maxComboInput: secondaryInfo.maxComboSoFar,
-          limitations: lazerComparisonLimitations(beatmap, secondaryValidation, "Comparison reconstruction"),
-        });
-      } else {
-        const timeMachine = new BucketedGameStateTimeMachine(scoringFrames, beatmap, {
-          hitWindowStyle: "OSU_STABLE",
-          noteLockStyle: "STABLE",
-          replayGameVersion: replay.gameVersion,
-          replayTimestamp: replay.timestamp,
-        });
-        const rawFinalState = timeMachine.gameStateAt(1e9);
-        const rawFinalInfo = new GameplayInfoEvaluator(beatmap, {}).evaluateReplayState(rawFinalState);
-        const events = retrieveEvents(rawFinalState, beatmap.hitObjects, "stable");
-        const primaryInfo = new GameplayInfoEvaluator(this.primaryBeatmap, {}).evaluateReplayState(this.lastState);
-        primaryValidation = this.stableValidation;
-        secondaryValidation = this.validateSimulation(replay, rawFinalInfo.verdictCounts, rawFinalInfo.maxComboSoFar, {
-          beatmap,
-          scoringFrames,
-          ruleset,
-        });
-        primary = createReplayComparisonParticipant({
-          id: "primary-replay",
-          replay: this.primaryReplay,
-          events: this.primaryStableEvents,
-          verdictCountsInput: primaryInfo.verdictCounts,
-          accuracyInput: primaryInfo.accuracy,
-          maxComboInput: primaryInfo.maxComboSoFar,
-          limitations: replayComparisonLimitations(primaryValidation, "Primary reconstruction"),
-        });
-        secondary = createReplayComparisonParticipant({
-          id: `comparison-replay:${replay.md5hash}`,
-          replay,
-          events,
-          verdictCountsInput: rawFinalInfo.verdictCounts,
-          accuracyInput: rawFinalInfo.accuracy,
-          maxComboInput: rawFinalInfo.maxComboSoFar,
-          limitations: replayComparisonLimitations(secondaryValidation, "Comparison reconstruction"),
-        });
-      }
-
-      const result = compareReplayParticipants(primary, secondary, { ruleset });
+      const result = compareReplayParticipants(primary, secondary, { ruleset, secondaryRuleset });
       if (!result.compatibility.canCompare) {
         return this.setReplayComparisonError(
           "replay",
@@ -1029,6 +1019,7 @@ export class GameSimulator {
       const state: ReplayComparisonState = {
         status: "READY",
         sourceKind: "replay",
+        playback: { beatmap, replay },
         ruleset,
         primary,
         secondary,
@@ -1046,6 +1037,9 @@ export class GameSimulator {
   }
 
   compareAutoplayReference(): ReplayComparisonState {
+    if (this.getRulesetFocus() !== "stable") {
+      return this.setReplayComparisonError("autoplay-reference", "Autoplay currently requires Stable analysis. Switch to Stable to compare.");
+    }
     if (!this.primaryBeatmap || !this.primaryReplay || !this.lastState) {
       return this.setReplayComparisonError(
         "autoplay-reference",
@@ -1070,6 +1064,7 @@ export class GameSimulator {
         beatmapMd5: this.primaryReplay.beatmapMd5,
         maxComboInput: theoreticalMaxCombo(this.primaryBeatmap),
       });
+      reference.participant.lazerMods = primary.lazerMods;
       const result = compareReplayParticipants(primary, reference.participant, { ruleset: "stable" });
       if (!result.compatibility.canCompare) {
         return this.setReplayComparisonError(
@@ -1084,6 +1079,7 @@ export class GameSimulator {
       const state: ReplayComparisonState = {
         status: "READY",
         sourceKind: "autoplay-reference",
+        playback: { beatmap: this.primaryBeatmap },
         ruleset: "stable",
         primary,
         secondary: reference.participant,
@@ -1101,6 +1097,7 @@ export class GameSimulator {
   }
 
   clearReplayComparison() {
+    this.comparisonLayout$.next({ mode: "split", swapped: false });
     this.replayComparison$.next(EMPTY_REPLAY_COMPARISON);
   }
 
@@ -1119,6 +1116,8 @@ export class GameSimulator {
       this.currentInfo = this.gameplayEvaluator.evaluateReplayState(currentState);
     }
   }
+
+  get simulatedTimeMs(): number { return this.currentPlaybackTime; }
 
   getCurrentState() {
     return this.currentState;
@@ -1287,6 +1286,23 @@ export class GameSimulator {
   /** Immutable cumulative inputs built once when the primary replay is loaded. */
   getPerformanceInputs(): readonly ReplayPerformanceInput[] {
     return this.performanceInputs;
+  }
+
+  /**
+   * A perfect play of this map, mode by mode, for an Autoplay comparison's pp. Only modes whose play completed every
+   * object have one (`perfectPerformanceInput`).
+   */
+  getPerfectPerformanceInputs(): readonly ReplayPerformanceInput[] {
+    const source = this.performanceInputs;
+    if (this.perfectInputs?.source === source) return this.perfectInputs.inputs;
+    const beatmap = this.primaryBeatmap;
+    const inputs = beatmap ? source.flatMap((input) => {
+      const state = input.mode === "stable" ? this.lastState : this.lazerLastState;
+      const perfect = state && perfectPerformanceInput(input, performanceJudgements(beatmap, state, input.mode), beatmap);
+      return perfect ? [perfect] : [];
+    }) : [];
+    this.perfectInputs = { source, inputs };
+    return inputs;
   }
 
   getLibraryReplayContext(): CurrentReplayCaptureContext | undefined {

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "crypto";
+import { ARTWORK_HINTS, type ArtworkReason } from "../../../../../shared/library-artwork-reasons";
 import { LibraryErrorStrip, validateLibraryErrorStrip } from "../../../../../shared/library-error-strip";
 import { LIBRARY_PASSIVE_ART_MAX_BYTES, LIBRARY_PASSIVE_CHUNK_BYTES } from "../../../../../shared/library-passive-resources";
 import type { LibraryPassiveResourceRequest } from "../../../../../shared/library-passive-resources";
@@ -95,11 +96,19 @@ export class LibraryPassiveResourceClient {
     try { await this.call({ method: "release", requestId }, undefined, 5000); }
     catch { this.cleanupFailed = true; throw Error("Passive resource cleanup did not complete"); }
   }
-  private async readArtwork(replayId: string, signal: AbortSignal): Promise<Uint8Array | undefined> {
+  private async readArtwork(replayId: string, signal: AbortSignal): Promise<{ bytes?: Uint8Array; artworkError?: string }> {
     const requestId = randomUUID();
     try {
       const descriptor = await this.call({ method: "artwork", requestId, replayId }, signal);
-      if (object(descriptor) && descriptor.state === "unavailable" && Object.keys(descriptor).length === 1) return;
+      if (object(descriptor) && descriptor.state === "unavailable") {
+        const { reason } = descriptor;
+        if (Object.keys(descriptor).length === 1 && reason === undefined) return {};
+        if (Object.keys(descriptor).length === 2 && typeof reason === "string" &&
+            Object.prototype.hasOwnProperty.call(ARTWORK_HINTS, reason)) {
+          return { artworkError: ARTWORK_HINTS[reason as ArtworkReason] };
+        }
+        throw Error("Invalid artwork reason");
+      }
       if (!object(descriptor) || descriptor.state !== "ready" || descriptor.mime !== "image/png" || !Number.isSafeInteger(descriptor.bytes) || Number(descriptor.bytes) < 1 || Number(descriptor.bytes) > LIBRARY_PASSIVE_ART_MAX_BYTES) throw Error("Invalid passive artwork reply");
       const bytes = new Uint8Array(Number(descriptor.bytes)); let offset = 0;
       while (offset < bytes.length) {
@@ -107,7 +116,7 @@ export class LibraryPassiveResourceClient {
         if (!object(chunk) || !(chunk.bytes instanceof Uint8Array) || chunk.bytes.length < 1 || chunk.bytes.length > LIBRARY_PASSIVE_CHUNK_BYTES || offset + chunk.bytes.length > bytes.length || chunk.done !== (offset + chunk.bytes.length === bytes.length)) throw Error("Invalid passive artwork chunk");
         bytes.set(chunk.bytes, offset); offset += chunk.bytes.length;
       }
-      signal.throwIfAborted(); return bytes;
+      signal.throwIfAborted(); return { bytes };
     } finally { await this.release(requestId); }
   }
   private async readStrip(replayId: string, signal: AbortSignal): Promise<LibraryPassiveDisplayResource> {
@@ -232,14 +241,15 @@ export class LibraryPassiveResourceClient {
           let entry: ArtworkEntry;
           this.readingArtworkIds.add(id);
           try {
-            const bytes = await this.readArtwork(id, artworkRun.controller.signal); if (!fresh()) continue;
+            const { bytes, artworkError } = await this.readArtwork(id, artworkRun.controller.signal); if (!fresh()) continue;
             const digest = bytes ? createHash("sha256").update(bytes).digest("hex") : undefined;
             const previous = this.artwork.get(id);
             if (digest && previous?.digest === digest) {
               previous.generation = generation; previous.epoch = epoch; previous.staleVisible = false;
               this.run?.publish?.(); continue;
             }
-            entry = { ...(bytes && digest ? this.shareArtwork(bytes, digest) : { value: {}, lease: resourceLease(noRelease) }), digest, generation, epoch };
+            entry = { ...(bytes && digest ? this.shareArtwork(bytes, digest) :
+              { value: artworkError ? { artworkError } : {}, lease: resourceLease(noRelease) }), digest, generation, epoch };
           } catch {
             if (!fresh()) continue;
             entry = { value: { artworkError: "Artwork could not be verified" }, generation, epoch, lease: resourceLease(noRelease) };

@@ -2,6 +2,9 @@ import type { ReadoutModel } from "../analysis/readout-model";
 import { REWIND_COLORS, REWIND_FONTS, REWIND_TABULAR_FAMILY } from "../../styles/tokens";
 import { STATS_TEXT_SHADOWS } from "../../styles/stats-text-shadow";
 
+// Autoplay supplies performance only. Identity is drawn by the stage for both plays.
+type ClipColumn = Omit<ReadoutModel, "identity"> & Partial<Pick<ReadoutModel, "identity">>;
+
 /** The design height the live stats column is laid out for; an exported frame scales it by `height / 696`. */
 export const CLIP_STATS_DESIGN_HEIGHT = 696;
 
@@ -49,7 +52,7 @@ interface GroupItem {
  * Empty `lines` when the model shows nothing. `measure` gives a font's ascent, descent and text widths in px.
  * The judgement counts share one column as wide as the widest count, ending at the column's right edge (the live `1fr auto` grid).
  */
-export function layoutClipStatsColumn(model: ReadoutModel, scale: number, measure: FontMeasure): ColumnLayout {
+export function layoutClipStatsColumn(model: ClipColumn, scale: number, measure: FontMeasure, top = COLUMN_TOP): ColumnLayout {
   const px = (design: number) => design * scale;
   const ui = (weight: number, size: number) => `${weight} ${px(size)}px ${REWIND_FONTS.ui}`;
   const tabular = (weight: number, size: number) => `${weight} ${px(size)}px "${REWIND_TABULAR_FAMILY}", ${REWIND_FONTS.ui}`;
@@ -161,7 +164,7 @@ export function layoutClipStatsColumn(model: ReadoutModel, scale: number, measur
 
   const lines: ColumnLine[] = [];
   const dividers: ColumnLayout["dividers"] = [];
-  let y = px(COLUMN_TOP);
+  let y = px(top);
   groups.forEach((items, index) => {
     if (index > 0) {
       y += px(GROUP_GAP);
@@ -191,12 +194,12 @@ const fontSize = (font: string) => Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ??
  */
 export function drawSidePanel(
   ctx: CanvasRenderingContext2D,
-  model: ReadoutModel,
+  model: ClipColumn,
   frame: { width: number; height: number },
-  options: { shade?: boolean } = {},
+  options: { shade?: boolean; scaleFactor?: number; top?: number; shadeTop?: number } = {},
 ): boolean {
   const shade = options.shade !== false;
-  const scale = frame.height / CLIP_STATS_DESIGN_HEIGHT;
+  const scale = (frame.height / CLIP_STATS_DESIGN_HEIGHT) * (options.scaleFactor ?? 1);
   ctx.save();
   try {
     ctx.textBaseline = "alphabetic";
@@ -225,7 +228,7 @@ export function drawSidePanel(
       if (text === undefined) fontMetrics.set(font, measured);
       return measured;
     };
-    const layout = layoutClipStatsColumn(model, scale, measure);
+    const layout = layoutClipStatsColumn(model, scale, measure, options.top);
     if (layout.lines.length === 0) return false;
 
     if (shade) {
@@ -234,12 +237,28 @@ export function drawSidePanel(
       scrim.addColorStop(0.72, "rgba(12,12,14,0.55)");
       scrim.addColorStop(1, "rgba(12,12,14,0)");
       ctx.fillStyle = scrim;
-      ctx.fillRect(0, 0, SCRIM_WIDTH * scale, frame.height);
+      const width = SCRIM_WIDTH * scale;
+      if (options.shadeTop === undefined) ctx.fillRect(0, 0, width, frame.height);
+      else {
+        // Split: below the stage label, fading in down to the column's top, a canvas pixel per step.
+        const from = options.shadeTop * scale;
+        const to = Math.max(from, (options.top ?? COLUMN_TOP) * scale);
+        const steps = Math.ceil(to - from);
+        for (let i = 0; i < steps; i++) {
+          ctx.globalAlpha = (i + 0.5) / steps;
+          ctx.fillRect(0, from + ((to - from) * i) / steps, width, (to - from) / steps);
+        }
+        ctx.globalAlpha = 1;
+        ctx.fillRect(0, to, width, frame.height - to);
+      }
     }
 
     ctx.fillStyle = REWIND_COLORS.statDivider;
     for (const divider of layout.dividers) ctx.fillRect(divider.x, divider.y, divider.width, divider.height);
 
+    // In a split export frame.width is one lane. Place shadow sources beyond
+    // the backing canvas so the glyphs never appear on the other playfield.
+    const offscreenX = Math.max(frame.width, ctx.canvas?.width ?? 0);
     const shadows = shade ? STATS_TEXT_SHADOWS.shaded : STATS_TEXT_SHADOWS.unshaded;
     const widthOf = (run: ColumnRun) => {
       ctx.font = run.font;
@@ -254,7 +273,7 @@ export function drawSidePanel(
         const shadow = shadows[i];
         // Put the extra source glyphs past the right edge; only their shadows land in the frame.
         // The front layer paints the visible glyph once, preserving its antialiased edges.
-        const shift = i === 0 ? 0 : frame.width;
+        const shift = i === 0 ? 0 : offscreenX;
         ctx.shadowOffsetX = -shift;
         ctx.shadowOffsetY = shadow.y * scale;
         ctx.shadowBlur = shadow.blur * scale;

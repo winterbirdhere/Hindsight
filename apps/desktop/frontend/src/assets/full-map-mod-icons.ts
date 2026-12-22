@@ -119,8 +119,8 @@ const MOD_COLORS: Readonly<Record<FullMapModIconKey, ModColor>> = {
   DIFFICULTY_ADJUST: CONVERSION,
 };
 
-export function fullMapModColor(mod: FullMapModIconKey): string {
-  return `rgb(${MOD_COLORS[mod].join(", ")})`;
+export function fullMapModColor(mod: FullMapModIconKey | "DAYCORE"): string {
+  return `rgb(${(mod === "DAYCORE" ? REDUCTION : MOD_COLORS[mod]).join(", ")})`;
 }
 
 function darkenChannel(channel: number): number {
@@ -171,3 +171,13 @@ export const LAZER_RULES_SYMBOL_SVG = `<svg xmlns="http://www.w3.org/2000/svg" w
 </svg>`;
 
 export const LAZER_RULES_BADGE_ICON = modBadge(`data:image/svg+xml,${encodeURIComponent(LAZER_RULES_SYMBOL_SVG)}`, CONVERSION);
+
+// An original letter badge, separate from the bundled PNG symbols.
+const daycoreSymbol = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 84" width="120" height="84">
+<path fill="#fff" fill-rule="evenodd" d="M24 25H39A17 17 0 0 1 39 59H24ZM33 33V51H39A9 9 0 0 0 39 33Z
+M94 30L88 36A9 9 0 1 0 88 48L94 54A17.5 17.5 0 1 1 94 30Z"/></svg>`;
+export const DAYCORE_BADGE_ICON = modBadge(`data:image/svg+xml,${encodeURIComponent(daycoreSymbol)}`, REDUCTION);
+
+export function fullMapModIcon(mod: FullMapModIconKey | "DAYCORE"): string {
+  return mod === "DAYCORE" ? DAYCORE_BADGE_ICON : FULL_MAP_MOD_ICONS[mod];
+}

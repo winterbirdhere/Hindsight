@@ -44,6 +44,10 @@ export class LibraryQueryClient {
     // An option count must never cancel the visible Library page, or vice versa.
     return this.read("filter-date-options", { method: "query-page", query });
   }
+  recoveryPage(query: LibraryQuery): Promise<LibraryQueryPageWithBands | undefined> {
+    validateLibraryQuery(query);
+    return this.read("recovery-page", { method: "query-page-bands", query });
+  }
   pageWithBands(query: LibraryQuery, anchorId?: string): Promise<LibraryQueryPageWithBands | undefined> {
     validateLibraryQuery(query);
     return this.read("page-bands", { method: "query-page-bands", query, ...(anchorId ? { anchorId } : {}) });

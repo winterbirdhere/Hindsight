@@ -47,12 +47,18 @@ export function librarySourceProblems(source: LibraryStatus["sources"][number]) 
             raw: source.error,
           },
     );
-  if (source.mapError)
-    problems.push({
+  if (source.mapError) {
+    const version = /Unsupported database version (\d+)/i.exec(source.mapError)?.[1];
+    problems.push(version ? {
+      title: `Unsupported beatmap database version ${version}`,
+      detail: "Use a Hindsight build that supports this osu!.db version. Scanning the same database again won’t fix this.",
+      raw: source.mapError,
+    } : {
       title: "Beatmaps couldn't be matched",
       detail: "Some replay beatmaps couldn't be matched. Scan this source again to retry.",
       raw: source.mapError,
     });
+  }
   if (source.update.watchError)
     problems.push({
       title: "New replays won't appear automatically",

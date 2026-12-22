@@ -105,6 +105,9 @@ export interface HitErrorHistogramBin {
   startMs: number;
   endMs: number;
   count: number;
+  /** Actual distance range before binning, in the same clock as the hit windows. */
+  minAbsMs?: number;
+  maxAbsMs?: number;
 }
 
 export interface HitErrorHistogram {
@@ -502,7 +505,11 @@ function hitErrorHistogram(hits: readonly FullMapTimingSample[]): HitErrorHistog
     const scaled = hit.offsetMs / binWidthMs;
     const centeredIndex = scaled < 0 ? -Math.round(-scaled) : Math.round(scaled);
     const binIndex = Math.max(0, Math.min(bins.length - 1, centeredIndex + halfBinCount));
-    bins[binIndex].count++;
+    const bin = bins[binIndex];
+    const distance = Math.abs(hit.offsetMs);
+    bin.count++;
+    bin.minAbsMs = Math.min(bin.minAbsMs ?? distance, distance);
+    bin.maxAbsMs = Math.max(bin.maxAbsMs ?? distance, distance);
   }
 
   return { binWidthMs, extentMs, bins };

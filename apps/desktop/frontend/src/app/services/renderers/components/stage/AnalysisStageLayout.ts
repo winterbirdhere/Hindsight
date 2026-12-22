@@ -43,13 +43,15 @@ export interface AnalysisStageLayout {
 export function calculateAnalysisStageLayout(
   overlayBounds: LocalBounds,
   frame: StageFrame = EXPORT_STAGE_FRAME,
+  minimumKeysLeft = 0,
 ): AnalysisStageLayout {
   const regionWidth = frame.width - frame.regionLeft;
+  const sideMargin = frame.playfieldSideMargin ?? PLAYFIELD_SIDE_MARGIN;
   const playfieldScale = Math.max(
     0,
     Math.min(
       (frame.height * frame.playfieldHeightRatio) / OSU_PLAYFIELD_HEIGHT,
-      (regionWidth - PLAYFIELD_SIDE_MARGIN * 2) / OSU_PLAYFIELD_WIDTH,
+      (regionWidth - sideMargin * 2) / OSU_PLAYFIELD_WIDTH,
     ),
   );
   const playfieldWidth = OSU_PLAYFIELD_WIDTH * playfieldScale;
@@ -82,8 +84,10 @@ export function calculateAnalysisStageLayout(
   const accuracyRowHeight = 75;
   // A narrow, tall frame has room for two rows above its playfield. Keep the full key panel and put accuracy below it.
   const stacked = playfieldTop > frame.overlayTopMargin + overlayBounds.height + hudGap + accuracyRowHeight;
-  const sideInset = stacked ? PLAYFIELD_SIDE_MARGIN : frame.overlaySideInset;
-  const availableOverlayWidth = Math.max(0, Math.min(playfieldWidth, regionWidth - sideInset * 2));
+  const sideInset = stacked ? sideMargin : frame.overlaySideInset;
+  // A split label can occupy more than the normal left margin. Keep the right margin for accuracy.
+  const leftInset = Math.max(sideInset, minimumKeysLeft - frame.regionLeft);
+  const availableOverlayWidth = Math.max(0, Math.min(playfieldWidth, regionWidth - leftInset - sideInset));
   const availableOverlayHeight = Math.max(0, playfieldTop - frame.overlayTopMargin - frame.overlayPlayfieldGap);
   const overlayScale = Math.min(
     availableOverlayWidth / overlayBounds.width,
@@ -91,7 +95,7 @@ export function calculateAnalysisStageLayout(
   );
   const overlayWidth = overlayBounds.width * overlayScale;
   const overlayHeight = overlayBounds.height * overlayScale;
-  const overlayLeft = frame.regionLeft + (regionWidth - overlayWidth) / 2;
+  const overlayLeft = Math.max(minimumKeysLeft, frame.regionLeft + (regionWidth - overlayWidth) / 2);
   const overlayTop = frame.overlayTopMargin;
   if (stacked) {
     const y = overlayTop + overlayHeight + hudGap;

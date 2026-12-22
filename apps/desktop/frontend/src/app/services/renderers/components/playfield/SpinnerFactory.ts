@@ -1,5 +1,5 @@
 import { injectable } from "inversify";
-import { Spinner, spinnerBonusProgress } from "@osujs/core";
+import { Spinner, spinnerBonusProgress, spinnerProgressForState, spunOutSpinnerState } from "@osujs/core";
 import { GameplayClock } from "../../../common/game/GameplayClock";
 import { OsuClassicSpinner } from "@rewind/osu-pixi/classic-components";
 import { GameSimulator } from "../../../common/game/GameSimulator";
@@ -16,7 +16,7 @@ export class SpinnerFactory {
     private readonly stageSkinService: SkinHolder,
   ) {}
 
-  create(spinner: Spinner) {
+  create(spinner: Spinner, autoplay = false) {
     const skin = this.stageSkinService.getSkin();
     const time = this.gameClock.timeElapsedInMs;
     const { hidden } = this.modSettingsService.modSettings;
@@ -25,8 +25,13 @@ export class SpinnerFactory {
       spinner.startTime - spinner.fadeInDuration <= time &&
       time <= spinner.endTime + OsuClassicSpinner.FADE_OUT_DURATION
     ) {
-      const visualState = this.gameSimulator.getCurrentSpinnerVisualState(spinner);
-      const spinnerState = this.gameSimulator.getCurrentState()?.spinnerState.get(spinner.id);
+      // Reuse the map-time rotation model for the animation, never for a bonus or score.
+      const spin = autoplay ? spunOutSpinnerState(spinner, time) : undefined;
+      const visualState = spin ? {
+        rotationDegrees: spin.totalSpunAngle,
+        progress: Math.min(1, spinnerProgressForState(spinner, spin)),
+      } : this.gameSimulator.getCurrentSpinnerVisualState(spinner);
+      const spinnerState = autoplay ? undefined : this.gameSimulator.getCurrentState()?.spinnerState.get(spinner.id);
       const bonus = spinnerBonusProgress(spinner, spinnerState, this.gameSimulator.getRulesetFocus());
       const gSpinner = new OsuClassicSpinner();
       gSpinner.prepare({

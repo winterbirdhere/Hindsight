@@ -28,7 +28,13 @@ interface HistoricalSourceGuard {
 const hash=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
 export interface LibrarySourceDeletionOptions {
   directory:string;nativeExecutable:string;admission:LibraryNativeAdmission;
+  optionalNativeAbsent?(sourceId:string):boolean;
   protectedStages():{stageId:string;intentId:string;intentFingerprint:string}[];
+}
+function guardSources(snapshot:LibraryDeletionSnapshot,targets:LibraryDeletionPlannedTarget[],absent:unknown){
+  return snapshot.sources.filter(source=>source.id!==absent&&
+    (source.kind==="lazer"||source.kind==="stable"||!!snapshot.contentIdentity?.historical?.headers.length)&&
+    !targets.some(target=>target.target.sourceId===source.id));
 }
 function blocked(snapshot:LibraryDeletionSnapshot,reason:string):LibraryDeletionPrepared{return{blockers:[reason],targets:snapshot.locations.map(location=>({
   target:{id:location.id,sourceId:location.sourceId,sourceKind:location.kind,action:location.kind==="stable"?"remove-stable-scores":location.kind==="lazer"?"mark-native-score-deleted":"quarantine-replay",
@@ -43,6 +49,8 @@ export class LibrarySourceDeletionDriver implements LibraryDeletionDriver {
     await this.resource("recover-stable-stages",{complete:true,retiredOwnerIds:inventory.retiredOwnerIds,protectedStages:this.options.protectedStages()});}
   async prepare(snapshot:LibraryDeletionSnapshot,context?:LibraryDeletionPreparationContext):Promise<LibraryDeletionPrepared>{
     if(!context)throw Error("Source preparation requires its durable journal owner");
+    if (snapshot.locations.some(location => location.kind === "stable" && location.sourceKey.startsWith("stable-cache:")))
+      throw new Error("Deletion is unavailable until Stable saves a matching score and the Library verifies it.");
     return this.options.admission.runMutation!(async signal=>{
       const stages:NonNullable<LibraryDeletionPrepared["stages"]>=[];let persisted=false;
       try{
@@ -58,8 +66,13 @@ export class LibrarySourceDeletionDriver implements LibraryDeletionDriver {
         // Inspect every native source before creating/recovering staged files. Source order
         // must not allow a mixed-source preview to stage Stable work before native admission.
         const nativeDatabases=new Set<string>();
+        let absentNative:string|undefined;
         for(const source of snapshot.sources.filter(value=>value.kind==="lazer")){
           signal.throwIfAborted();const locations=snapshot.locations.filter(location=>location.sourceId===source.id);
+          if(!locations.length&&this.options.optionalNativeAbsent?.(source.id)){
+            if(absentNative!==undefined)throw Error("Ambiguous automatic native source");
+            absentNative=source.id;continue;
+          }
           const association=await inspectNativeDeletion(this.options.nativeExecutable,source.directory,snapshot.contents,locations.map(location=>location.sourceKey));
           if(nativeDatabases.has(association.databaseIdentity))throw Error("Multiple configured native roots refer to one database; source alias write coordination is unsupported");
           nativeDatabases.add(association.databaseIdentity);evidence.push(association);
@@ -79,7 +92,10 @@ export class LibrarySourceDeletionDriver implements LibraryDeletionDriver {
         const historical=proof?.historical?.headers??[],rootIdentities=new Map<string,string>();
         if(historical.length>128||new Set(historical.map(value=>value.sha256)).size!==historical.length||historical.some(value=>
           !snapshot.contents.includes(value.sha256)||snapshot.locations.some(location=>location.sha256===value.sha256)||!Array.isArray(value.locations)||!value.locations.length||value.locations.length>128))throw Error("Historical header inventory is incomplete");
-        if(multiple)for(const source of snapshot.sources){signal.throwIfAborted();rootIdentities.set(source.id,await headerRootIdentity(source.directory));}
+        for(const source of snapshot.sources){
+          if(source.id===absentNative||!multiple&&(source.kind!=="stable"&&source.kind!=="lazer"||snapshot.locations.some(location=>location.sourceId===source.id)))continue;
+          signal.throwIfAborted();rootIdentities.set(source.id,await headerRootIdentity(source.directory));
+        }
         for(const witness of historical)for(const location of witness.locations){
           const source=snapshot.sources.find(value=>value.id===location.sourceId);
           if(!source||source.kind!==location.kind||source.directory!==location.directory||source.revision!==location.sourceConfigRevision||rootIdentities.get(source.id)!==location.rootIdentity)
@@ -162,8 +178,10 @@ export class LibrarySourceDeletionDriver implements LibraryDeletionDriver {
         if(files.length){const ids=new Set(files.map(file=>file.sourceId)),plan=await prepareFileDeletion(this.options.nativeExecutable,{appDirectory:this.options.directory,sources:snapshot.sources.filter(source=>ids.has(source.id)).map(source=>({id:source.id,directory:source.directory}))},files);
           let first=true;for(const target of targets.filter(target=>target.plan.kind==="file")){target.fingerprint=plan.fingerprint;target.plan={kind:"file",filePlanFingerprint:plan.fingerprint,...(first?{file:plan}:{})};first=false;}}
         if(targets.length)targets[0].plan.associations=evidence;
-        if(historical.length&&targets.length){
-          const guards:HistoricalSourceGuard[]=snapshot.sources.filter(source=>!targets.some(target=>target.target.sourceId===source.id)).map(source=>{
+        if(targets.length&&absentNative!==undefined)targets[0].plan.absentNative=absentNative;
+        const guarded=guardSources(snapshot,targets,absentNative);
+        if(guarded.length&&targets.length){
+          const guards:HistoricalSourceGuard[]=guarded.map(source=>{
             const base={sourceId:source.id,sourceKind:source.kind,sourceDirectory:source.directory,sourceRevision:source.revision,rootIdentity:rootIdentities.get(source.id) as string};
             if(source.kind==="lazer"){
               const association=evidence.find(value=>typeof value.sourceDirectory==="string"&&samePath(value.sourceDirectory,source.directory));
@@ -180,7 +198,7 @@ export class LibrarySourceDeletionDriver implements LibraryDeletionDriver {
           targets[0].plan.historicalSourceGuards={version:1,identityKey:proof?.identityKey,intentId:proof?.historical?.intentId,guards};
         }
         if(multiple&&targets.length){
-          for(const source of snapshot.sources)if(await headerRootIdentity(source.directory)!==rootIdentities.get(source.id))throw Error("Certified header source root changed during preparation");
+          for(const source of snapshot.sources)if(source.id!==absentNative&&await headerRootIdentity(source.directory)!==rootIdentities.get(source.id))throw Error("Certified header source root changed during preparation");
           const witnesses:LibraryDeletionHeaderWitness[]=snapshot.contents.map(sha256=>{
             const value=headers.get(sha256);if(!value)throw Error("Certified header inventory changed");
             return{sha256,header:value,locations:historical.find(item=>item.sha256===sha256)?.locations??snapshot.locations.filter(location=>location.sha256===sha256).map(location=>({
@@ -204,7 +222,14 @@ export class LibrarySourceDeletionDriver implements LibraryDeletionDriver {
     const nativeTargets=context.targets.filter(target=>target.plan.kind==="native"),nativePlans=nativeTargets.map(target=>target.plan.native as LibraryNativeDeletionPlan);
     if(new Set(nativePlans.map(plan=>plan.databaseIdentity)).size!==nativePlans.length)throw Error("Native database aliases require one transaction");
     if(filePlan&&(!samePath(filePlan.app.directory,this.options.directory)||filePlan.sources.some(source=>!snapshot.sources.some(known=>known.configured&&known.id===source.id&&samePath(known.directory,source.directory)))))throw Error("File plan source authority changed");
-    const guardedSources=snapshot.contentIdentity?.historical?.headers.length?snapshot.sources.filter(source=>!context.targets.some(target=>target.target.sourceId===source.id)):[];
+    const absent=context.targets[0]?.plan.absentNative;
+    const verifyAbsent=()=>{
+      if(absent===undefined)return;
+      if(typeof absent!=="string"||!snapshot.sources.some(source=>source.id===absent&&source.kind==="lazer"&&source.configured)||
+        snapshot.locations.some(location=>location.sourceId===absent)||!this.options.optionalNativeAbsent?.(absent))
+        throw Error("The automatic native source changed. Run Source Check and review a fresh deletion.");
+    };
+    const guardedSources=guardSources(snapshot,context.targets,absent);
     let readGuards:HistoricalSourceGuard[]=[];
     if(guardedSources.length&&(context.mode==="commit"||context.mode==="continue")){
       const proof=context.targets.find(target=>target.plan.historicalSourceGuards)?.plan.historicalSourceGuards as {version?:number;identityKey?:string;intentId?:string;guards?:HistoricalSourceGuard[]}|undefined;
@@ -242,6 +267,7 @@ export class LibrarySourceDeletionDriver implements LibraryDeletionDriver {
       };
       try{
         if(context.mode==="commit"||context.mode==="continue"){
+          verifyAbsent();
           if(filePlan?.targets.some(target=>target.staged))await this.recoverStages();
           if(filePlan){const helper=await guardedHelper("--library-file-mutation");file=new LibraryFileDeletionSession(helper,filePlan);unattachedHelpers.delete(helper);
             const selected=context.targets.filter(target=>target.plan.kind==="file");
@@ -256,7 +282,7 @@ export class LibrarySourceDeletionDriver implements LibraryDeletionDriver {
             const helper=await guardedHelper("--library-source-deletion"),session=new LibraryNativeDeletionSession(helper,plan);nativeSessions.set(nativeTargets[index].target.id,session);unattachedHelpers.delete(helper);await session.acquire();}
         }
         const lease:LibraryDeletionLease={signal,verify:async target=>{if(closed)throw Error("Source sessions closed");if(target.plan.kind==="native")await nativeSessions.get(target.target.id)!.verify();else if(file)await file.verify(target.target.id);else throw Error("Missing exact file session");},
-          commit:async(target,intentId)=>{if(closed||intentId!==context.intentId)throw Error("Source intent/session changed");return target.plan.kind==="native"?nativeSessions.get(target.target.id)!.commit():file!.commit(target.target.id,intentId);},
+          commit:async(target,intentId)=>{if(closed||intentId!==context.intentId)throw Error("Source intent/session changed");verifyAbsent();return target.plan.kind==="native"?nativeSessions.get(target.target.id)!.commit():file!.commit(target.target.id,intentId);},
           reconcile:async(target,intentId)=>target.plan.kind==="native"?reconcileNativeDeletion(this.options.nativeExecutable,target.plan.native as LibraryNativeDeletionPlan):
             filePlan?reconcileFileDeletion(this.options.nativeExecutable,filePlan,target.target.id,intentId):Promise.reject(Error("Missing durable file batch")),
           cleanup:async(intent,write)=>{

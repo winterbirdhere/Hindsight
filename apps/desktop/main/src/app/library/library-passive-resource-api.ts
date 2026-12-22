@@ -1,10 +1,34 @@
 import type { LibraryPassiveResources } from "./library-passive-resources";
+import type { ArtworkReason } from "../../../../shared/library-artwork-reasons";
 import { LIBRARY_PASSIVE_ART_MAX_BYTES, LIBRARY_PASSIVE_CHUNK_BYTES } from "../../../../shared/library-passive-resources";
 import type { LibraryPassiveResourceRequest } from "../../../../shared/library-passive-resources";
 import { LibraryNativeDrainError } from "./library-native-admission";
 import { createHash } from "crypto";
 type Entry = { controller: AbortController; work: Promise<unknown>; bytes?: Buffer; offset: number };
 class PassiveDocumentExpiredError extends Error {}
+function artworkReason(error: unknown): ArtworkReason | undefined {
+  if (!(error instanceof Error) || error.name === "AbortError") return;
+  switch (error.message) {
+    case "Library resource exceeds size limit": return "size";
+    case "Artwork dimensions exceed resource limit": return "dimensions";
+    case "Unsupported artwork format": return "format";
+    case "Invalid artwork JPEG":
+    case "Truncated artwork JPEG":
+    case "Invalid artwork JPEG dimensions":
+    case "Invalid artwork image": return "decode";
+    case "Artwork thumbnail exceeds resource limit": return "thumbnail";
+    case "Invalid passive map format":
+    case "Passive map line exceeds resource limit": return "map";
+    case "Library resource changed during reading":
+    case "Library resource digest disagrees with selected source evidence": return "changed";
+  }
+  switch ((error as NodeJS.ErrnoException).code) {
+    case "ENOENT": return "missing";
+    case "EACCES":
+    case "EPERM":
+    case "EIO": return "read";
+  }
+}
 const diagnosticId = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 16);
 function request(value: unknown): LibraryPassiveResourceRequest {
   if (!value || typeof value !== "object" || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw Error("Invalid passive resource request");
@@ -45,7 +69,16 @@ export class LibraryPassiveResourceApi {
     entry.work = Promise.resolve().then(async () => {
       current();
       if (input.method === "artwork") {
-        const bytes = await this.reader.artwork(input.replayId, entry.controller.signal); current();
+        let bytes: Buffer | undefined;
+        try { bytes = await this.reader.artwork(input.replayId, entry.controller.signal); }
+        catch (error) {
+          const reason = artworkReason(error);
+          // Cancellation and uncertain native cleanup still go through the normal failure path.
+          if (!reason || entry.controller.signal.aborted || this.recordDrainFailure(error)) throw error;
+          current();
+          return { state: "unavailable", reason };
+        }
+        current();
         if (!bytes) return { state: "unavailable" };
         if (!Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > LIBRARY_PASSIVE_ART_MAX_BYTES) throw Error("Invalid passive artwork output");
         entry.bytes = bytes; return { state: "ready", bytes: bytes.length, mime: "image/png" };

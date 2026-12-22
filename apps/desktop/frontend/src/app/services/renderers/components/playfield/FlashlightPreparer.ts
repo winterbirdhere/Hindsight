@@ -6,7 +6,8 @@ import { ModSettingsService } from "../../../analysis/mod-settings";
 import { GameplayClock } from "../../../common/game/GameplayClock";
 import { GameSimulator } from "../../../common/game/GameSimulator";
 import { ReplayManager } from "../../../manager/ReplayManager";
-import { flashlightOpacity, flashlightPosition, flashlightRadiusAt } from "./flashlight";
+import type { AutoplayVisuals } from "./PlayfieldFactory";
+import { autoplayLightEvents, flashlightOpacity, flashlightPosition, flashlightRadiusAt } from "./flashlight";
 import { sliderBallVisibleAt } from "./SliderVisualState";
 
 function maskTexture() {
@@ -27,7 +28,7 @@ export class FlashlightPreparer {
   private mask?: Sprite;
   private panels: Sprite[] = [];
   private bounds = { left: 0, top: 0, right: 512, bottom: 384 };
-  private cached?: { map: Beatmap; replay: OsuReplay; focus: string; radius: (time: number) => number };
+  private cached?: { map: Beatmap; replay: OsuReplay | AutoplayVisuals; focus: string; radius: (time: number) => number };
 
   constructor(
     private readonly clock: GameplayClock,
@@ -46,20 +47,22 @@ export class FlashlightPreparer {
     this.bounds = { left, top, right: left + width, bottom: top + height };
   }
 
-  update() {
-    const map = this.simulator.getPrimaryBeatmap();
-    const replay = this.replays.getMainReplay();
+  update(autoplay?: AutoplayVisuals, tracking = false, spinning = false) {
+    const map = autoplay?.map ?? this.simulator.getPrimaryBeatmap();
+    const replay = autoplay ?? this.replays.getMainReplay();
     if (!this.mods.modSettings.flashlight || !map || !replay) {
       this.container.visible = false;
       return;
     }
-    const focus = this.simulator.getRulesetFocus();
+    const focus = autoplay?.ruleset ?? this.simulator.getRulesetFocus();
     if (this.cached?.map !== map || this.cached.replay !== replay || this.cached.focus !== focus) {
       this.cached = {
         map,
         replay,
         focus,
-        radius: flashlightRadiusAt(map, this.simulator.getComboJudgements(), isLazerReplay(replay)),
+        radius: "map" in replay
+          ? flashlightRadiusAt(map, autoplayLightEvents(replay), replay.native)
+          : flashlightRadiusAt(map, this.simulator.getComboJudgements(), isLazerReplay(replay)),
       };
     }
     if (!this.mask) {
@@ -72,8 +75,9 @@ export class FlashlightPreparer {
     }
     const time = this.clock.timeElapsedInMs;
     const radius = this.cached.radius(time);
-    const frames = this.replays.getMainCursorFrames(time) ?? [];
-    const { x, y } = flashlightPosition(frames, time, map.lazerModSettings.flashlight?.followDelay ?? 120);
+    const frames = autoplay?.frames ?? this.replays.getMainCursorFrames(time) ?? [];
+    const { x, y } = spinning ? { x: 256, y: 192 } :
+      flashlightPosition(frames, time, map.lazerModSettings.flashlight?.followDelay ?? 120);
     const edge = 1.4 * radius;
     const { left, top, right, bottom } = this.bounds;
     const rect = (sprite: Sprite, l: number, t: number, r: number, b: number) => {
@@ -87,8 +91,7 @@ export class FlashlightPreparer {
     rect(this.panels[1], x + edge - 0.5, top, right, bottom);
     rect(this.panels[2], left, top, right, y - edge + 0.5);
     rect(this.panels[3], left, y + edge - 0.5, right, bottom);
-    const state = this.simulator.getCurrentState();
-    let tracking = false;
+    const state = autoplay ? undefined : this.simulator.getCurrentState();
     if (state)
       for (const id of state.aliveSliderIds) {
         if (state.sliderBodyState.get(id)?.isTracking && sliderBallVisibleAt(map.getSlider(id), time)) {

@@ -11,6 +11,7 @@ import { readOptionalSavedScore, savedScoreFileIdentity } from "../saved-score-s
 import { readVerifiedLibraryResource } from "./library-resource-reader";
 import { assertSourceUnchanged } from "./sources/source-file";
 import { matchesSavedScore } from "./sources/stable-scores-source";
+import { CACHE_PREFIX, checkCachePath, matchesCacheFile } from "./sources/stable-cache-binding";
 import { projectLibraryIncidentEvidence } from "./library-incidents-evidence";
 
 export interface LibraryIncidentEvidenceProbe {
@@ -57,9 +58,14 @@ export async function probeLibraryIncidentEvidence(ticket: LibraryOpenLocation, 
   if (!ticket || typeof ticket.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(ticket.sha256) ||
     !isAbsolute(ticket.locator) || !isAbsolute(ticket.directory) || !record(ticket.metadata))
     throw new Error("Incident evidence requires an exact replay identity and location");
+  const cacheOnly = ticket.kind === "stable" && ticket.sourceKey.startsWith(CACHE_PREFIX);
+  if (cacheOnly) await checkCachePath(ticket);
   const resource = await readVerifiedLibraryResource(ticket.locator, { sha256: ticket.sha256, maxBytes: 128 * 1024 * 1024 }, signal, check);
   const header = parseReplayHeader(resource.bytes);
-  if (ticket.kind === "stable") {
+  if (cacheOnly) {
+    if (!matchesCacheFile(ticket, header, resource.bytes.length)) throw new Error("Stable cache filename does not match the replay");
+    await checkCachePath(ticket);
+  } else if (ticket.kind === "stable") {
     const saved = ticket.metadata.savedScore;
     if (!record(saved) || saved.sourceKey !== ticket.sourceKey || !matchesSavedScore(saved.header, header))
       throw new Error("Stable saved score does not establish incident evidence binding");

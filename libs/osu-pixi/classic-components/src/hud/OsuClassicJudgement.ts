@@ -134,8 +134,7 @@ export class OsuClassicJudgement implements PrepareSetting<OsuClassicJudgementsS
 
     // Last one will be taken in case there are none left...
     if (textures.length > 0) {
-      const idx = Math.min(textures.length - 1, animationIndex(time, animationFrameRate));
-      this.sprite.texture = textures[idx];
+      this.sprite.texture = textures[animationIndex(time, textures.length, animationFrameRate)];
     } else {
       this.sprite.texture = Texture.EMPTY;
     }

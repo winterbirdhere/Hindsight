@@ -8,6 +8,16 @@ import { FlashlightPreparer } from "./FlashlightPreparer";
 import { ErrorOutlinePreparer } from "./ErrorOutlinePreparer";
 import { PlayfieldBorder } from "@rewind/osu-pixi/classic-components";
 import type { ClipExportOptions } from "../../../manager/clip-export-types";
+import type { Beatmap, ReplayAnalysisRuleset, ReplayFrame } from "@osujs/core";
+
+/** Render-only reference data. Never installed as a replay or fed back into scoring. */
+export interface AutoplayVisuals {
+  map: Beatmap;
+  frames: readonly ReplayFrame[];
+  ruleset: ReplayAnalysisRuleset;
+  comboTimes: readonly number[];
+  native: boolean;
+}
 
 export class Playfield {
   public readonly container: PIXI.Container;
@@ -42,12 +52,13 @@ export class Playfield {
     this.flashlight.setBounds(left, top, width, height);
   }
 
-  updatePlayfield() {
+  updatePlayfield(preview?: Pick<ClipExportOptions, "showReplayCursor" | "showAnalysisCursor" | "showComparisonCursor"> &
+    { autoplay?: AutoplayVisuals }) {
     // playfieldBorder is push-based, therefore no .update()
-    this.hitObjectsContainer.updateHitObjects();
-    this.flashlight.update();
+    const active = this.hitObjectsContainer.updateHitObjects(preview?.autoplay?.map);
+    this.flashlight.update(preview?.autoplay, active?.tracking, !!active?.spinner);
     this.errorOutlinePreparer.update();
-    this.cursorPreparer.updateCursors();
+    this.cursorPreparer.updateCursors(preview, active?.spinner);
     this.judgementPreparer.updateJudgements();
   }
 

@@ -12,6 +12,8 @@ export interface ReplayDisplaySettings {
   /** "compact" is the saved key for the display style named Minimal. */
   statsStyle: "classic" | "compact";
   errorCauseDisplay: "concise" | "brief";
+  /** Viewer preference. Does not change the analysis or its counts. */
+  primaryCauseOnly: boolean;
   /** Viewer only: an exported clip never draws the outline. */
   errorOutline: ErrorOutlineMode;
   /** Viewer only: with a ring, the cursor's path and the taps the analysis attributes to the object. */
@@ -58,6 +60,7 @@ export type ReplayDisplayToggleKey = {
 export const DEFAULT_REPLAY_DISPLAY_SETTINGS: ReplayDisplaySettings = Object.freeze({
   statsStyle: "classic",
   errorCauseDisplay: "concise",
+  primaryCauseOnly: false,
   errorOutline: "off",
   missTrailEnabled: true,
   tapNumbersEnabled: false,
@@ -108,6 +111,7 @@ export const ReplayDisplaySettingsSchema: JSONSchemaType<ReplayDisplaySettings> 
       enum: ["concise", "brief"],
       default: DEFAULT_REPLAY_DISPLAY_SETTINGS.errorCauseDisplay,
     },
+    primaryCauseOnly: { type: "boolean", default: DEFAULT_REPLAY_DISPLAY_SETTINGS.primaryCauseOnly },
     errorOutline: {
       type: "string",
       enum: ["off", "selected", "all"],

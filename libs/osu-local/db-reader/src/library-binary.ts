@@ -37,9 +37,15 @@ export class LibraryBinaryReader {
 }
 
 /** Project support fence for the documented layout, not an asserted upstream format transition. */
-export function libraryDatabaseVersion(reader: LibraryBinaryReader): number {
+export function libraryDatabaseVersion(reader: LibraryBinaryReader, database: "maps" | "scores-index" | "scores"): number {
   const version = reader.int();
   const historical = version >= 20150204 && version <= 20261016;
-  if (!historical && version !== 20261118) throw new Error(`Unsupported database version ${version} (supported builds: 20150204–20261016 and 20261118)`);
+  // The December map catalogue and read-only score scans are qualified independently.
+  // Keep the score reader used for deletion planning and rewrites on its existing builds.
+  const readDecember = database === "maps" || database === "scores-index";
+  if (!historical && version !== 20261118 && !(readDecember && version === 20261217)) {
+    const builds = readDecember ? "20150204–20261016, 20261118 and 20261217" : "20150204–20261016 and 20261118";
+    throw new Error(`Unsupported database version ${version} (supported builds: ${builds})`);
+  }
   return version;
 }

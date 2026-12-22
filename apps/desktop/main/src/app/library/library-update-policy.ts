@@ -11,7 +11,7 @@ interface SourceState {
 }
 export interface LibraryUpdateDependencies {
   enabled(id: string): boolean;
-  held(): boolean;
+  held(id:string): boolean;
   scan(id: string, resourceIntent: LibraryResourceScanIntent): Promise<boolean>;
   quickSettled?(id: string, success: boolean | undefined, error?: unknown): void;
   stop(id: string): void;
@@ -39,7 +39,7 @@ export class LibraryUpdatePolicy {
   showStopped(id: string): boolean { const state = this.source(id); return state.stopped && !state.quickAfterStop; }
   canQuickScan(id: string): boolean {
     const state = this.source(id);
-    return !this.closed && !this.deps.held() && this.deps.enabled(id) && !state.running && !state.timer && !state.request &&
+    return !this.closed && !this.deps.held(id) && this.deps.enabled(id) && !state.running && !state.timer && !state.request &&
       (this.selectedMode !== "auto" || state.stopped || state.observed === state.covered);
   }
   start(): void {
@@ -86,14 +86,14 @@ export class LibraryUpdatePolicy {
   }
   private schedule(id: string): void {
     const state = this.source(id);
-    if (this.closed || (!this.started && !state.request) || state.stopped || state.running || state.timer || !this.deps.enabled(id) || this.deps.held()) return;
+    if (this.closed || (!this.started && !state.request) || state.stopped || state.running || state.timer || !this.deps.enabled(id) || this.deps.held(id)) return;
     if (!state.request && (this.selectedMode !== "auto" || state.observed <= Math.max(state.covered, state.blocked))) return;
     state.scheduled = new Promise(resolve => { state.timerDone = resolve; });
     state.timer = setTimeout(() => { this.clearTimer(state); this.run(id); }, 300);
   }
   private run(id: string, quick = false): void {
     const state = this.source(id);
-    if (this.closed || (state.stopped && !quick) || state.running || !this.deps.enabled(id) || this.deps.held()) return;
+    if (this.closed || (state.stopped && !quick) || state.running || !this.deps.enabled(id) || this.deps.held(id)) return;
     const observed = state.observed;
     const run: SourceRun = { done: Promise.resolve(), epoch: state.epoch, request: quick ? "manual" : state.request, yielded: false };
     state.quickAfterStop = quick && state.stopped;
@@ -101,7 +101,7 @@ export class LibraryUpdatePolicy {
     let quickResult: boolean | undefined, quickError: unknown;
     run.done = Promise.resolve().then(() => {
       if (this.closed || (state.stopped && !quick) || run.yielded || state.epoch !== run.epoch || !this.deps.enabled(id)) return;
-      if (this.deps.held()) { if (!quick) state.request ??= run.request; return; }
+      if (this.deps.held(id)) { if (!quick) state.request ??= run.request; return; }
       if (quick) return this.deps.scan(id, "quick");
       return this.deps.scan(id, state.refreshObserved > state.covered ? "refresh" : "check");
     }).then(success => {
@@ -109,10 +109,10 @@ export class LibraryUpdatePolicy {
       if (quick) { quickResult = success; return; }
       if (state.epoch !== run.epoch || run.yielded || success === undefined) return;
       if (success) state.covered = Math.max(state.covered, observed);
-      else state.blocked = state.observed;
+      else state.blocked = observed;
     }, error => {
       if (quick) { quickResult = false; quickError = error; }
-      else if (state.epoch === run.epoch && !run.yielded) state.blocked = state.observed;
+      else if (state.epoch === run.epoch && !run.yielded) state.blocked = observed;
     }).finally(() => {
       state.running = undefined; this.schedule(id);
       // A cancelled admission never called scan(). A queued full check cannot replace

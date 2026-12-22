@@ -1,10 +1,11 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { readReplayWithSource, REPLAY_SOURCE_FILE } from "./replay-source";
 import { lookupBeatmap } from "./beatmap-lookup";
-import { join } from "path";
+import { randomUUID } from "crypto";
+import { dirname, extname, join } from "path";
 import { PerformanceWorker } from "./performance-worker";
 import { PERFORMANCE_CALCULATE_CHANNEL, PERFORMANCE_CANCEL_CHANNEL } from "@rewind/osu-performance/protocol";
-import { stat } from "fs/promises";
+import { open, rename, stat, unlink } from "fs/promises";
 import { ClipExportManager } from "./clip-export";
 import { FFmpegClipFinalizer } from "./clip-finalizer";
 import { FFmpegClipFrameEncoder } from "./clip-frame-encoder";
@@ -103,27 +104,37 @@ export function setupEventListeners(currentOsuFolder: () => string | null = () =
   const replayWindows = new Set<number>();
   const library = registerLibraryRuntime(nativeExecutable);
   const observedWindows = new Set<number>();
-  ipcMain.handle(PERFORMANCE_CALCULATE_CHANNEL, (event, request) => {
+  // Electron webContents IDs are positive. Reserve the negative counterpart
+  // for this same window's secondary replay, never a caller-supplied owner ID.
+  const comparisonOwners = new Set<number>();
+  ipcMain.handle(PERFORMANCE_CALCULATE_CHANNEL, (event, request, lane?: unknown) => {
     const owner = event.sender.id;
     if (!observedWindows.has(owner)) {
       observedWindows.add(owner);
       const sender = event.sender;
-      const cancel = () => performanceWorker.cancel(owner);
+      const cancel = () => {
+        if (comparisonOwners.delete(owner)) performanceWorker.cancel(-owner);
+        performanceWorker.cancel(owner);
+      };
       const cancelOnNavigation = (_event: Electron.Event, _url: string, isInPlace: boolean, isMainFrame: boolean) => {
         if (isMainFrame && !isInPlace) cancel();
       };
       sender.on("did-start-navigation", cancelOnNavigation);
       sender.on("render-process-gone", cancel);
       sender.once("destroyed", () => {
-        performanceWorker.cancel(owner);
+        cancel();
         sender.removeListener("did-start-navigation", cancelOnNavigation);
         sender.removeListener("render-process-gone", cancel);
         observedWindows.delete(owner);
       });
     }
-    return performanceWorker.calculate(owner, request);
+    if (lane === "comparison") comparisonOwners.add(owner);
+    return performanceWorker.calculate(lane === "comparison" ? -owner : owner, request);
   });
-  ipcMain.on(PERFORMANCE_CANCEL_CHANNEL, (event) => performanceWorker.cancel(event.sender.id));
+  ipcMain.on(PERFORMANCE_CANCEL_CHANNEL, (event, lane?: unknown) => {
+    if (lane === "comparison") comparisonOwners.delete(event.sender.id);
+    performanceWorker.cancel(lane === "comparison" ? -event.sender.id : event.sender.id);
+  });
   const clipEncoderExecutable = () =>
     join(
       app.isPackaged ? process.resourcesPath : join(process.cwd(), "resources"),
@@ -167,13 +178,47 @@ export function setupEventListeners(currentOsuFolder: () => string | null = () =
   app.on("before-quit", createQuitBarrier(() => performanceWorker.dispose(),
     () => [clipExports.dispose(), library.close(), replayReads.close()], () => app.quit(),
     error => console.error("Could not finish application cleanup", error)));
-  ipcMain.handle("captureScreenshot", async (event) => {
+  ipcMain.handle("captureScreenshot", async (event, mode?: unknown) => {
     const sender = event.sender;
     if (sender.isDestroyed()) throw new Error("The replay window is closed.");
     // Capture the compositor, including both the WebGL playfield and the DOM HUD.
     const image = await sender.capturePage();
     if (sender.isDestroyed() || image.isEmpty()) throw new Error("Could not capture the replay window.");
-    return image.toPNG();
+    const png = image.toPNG();
+    if (!png.length) throw new Error("Could not capture the replay window.");
+    // Existing renderers and screenshot tooling still request the bytes.
+    if (mode !== "save-png") return png;
+    try {
+      const parent = BrowserWindow.fromWebContents(sender);
+      if (!parent || parent.isDestroyed()) return "cancelled";
+      const name = `Hindsight Screenshot ${new Date().toISOString().replace(/:/g, "-")}.png`;
+      const { canceled, filePath } = await dialog.showSaveDialog(parent, {
+        title: "Save screenshot",
+        defaultPath: join(app.getPath("downloads"), name),
+        filters: [{ name: "PNG image", extensions: ["png"] }],
+        properties: ["createDirectory", "showOverwriteConfirmation"],
+      });
+      if (canceled || sender.isDestroyed()) return "cancelled";
+      if (!filePath || extname(filePath).toLowerCase() !== ".png") return "save-failed";
+      // A failed write must leave an existing destination intact.
+      const temporary = join(dirname(filePath), `.hindsight-${randomUUID()}.part`);
+      const file = await open(temporary, "wx", 0o600);
+      try {
+        try {
+          await file.writeFile(png);
+          await file.sync();
+        } finally {
+          await file.close();
+        }
+        await rename(temporary, filePath);
+      } catch (error) {
+        await unlink(temporary).catch(() => undefined);
+        throw error;
+      }
+      return "saved";
+    } catch {
+      return "save-failed";
+    }
   });
   ipcMain.handle("getPath", (event, type) => getPath(type));
   ipcMain.handle("selectDirectory", (event, defaultPath) => userSelectDirectory(defaultPath));

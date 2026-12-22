@@ -3,6 +3,7 @@ import type { LibraryQueryDetail, LibraryQueryItem, LibrarySort } from "../../..
 import type { LibraryErrorStrip } from "../../../../../shared/library-error-strip";
 import type { ReplayReview } from "../../../../../shared/replay-library";
 import { REWIND_COLORS as c } from "../../styles/tokens";
+import { formatStarRating } from "../../utils/format-star-rating";
 import { libraryModDisplay, LibraryRulesBadgeContext } from "./library-rules-badge";
 import { ReplayModIcons } from "../analyzer/ReplayModIcons";
 import type { LibraryViewResources, ReplayLibraryViewProps } from "./library-view-types";
@@ -10,13 +11,14 @@ import { ANALYSIS_LABELS, REVIEW_LABELS, SOURCE_LABELS } from "./library-view-ty
 import { LibraryButton, LibraryIcon, LibraryPopover, useLibraryFocusTrap } from "./library-view-controls";
 import { LibrarySameMapPlays } from "./LibrarySameMapPlays";
 import {
-  libraryComboTier, libraryConfirmedFC, libraryFailedLabel, libraryGrade, libraryGradeColor, libraryNumber,
+  libraryAccuracy, libraryComboTier, libraryConfirmedFC, libraryFailedLabel, libraryGrade, libraryGradeColor, libraryNumber,
   libraryPlaybackHint, libraryPlayResult, libraryPrimaryPp, libraryRelativeDate, libraryResultDescription,
 } from "./library-score-format";
 export { libraryConfirmedFC, libraryGradeColor, libraryNumber, libraryRelativeDate } from "./library-score-format";
 
 export function libraryLength(value: number | null) {
-  return value === null ? "—" : `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
+  return value === null || !Number.isFinite(value) || value < 0
+    ? "—" : `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
 }
 
 function libraryComboExplanation(item: LibraryQueryItem, mapMaxCombo?: number | null, sliderEndMisses?: number) {
@@ -111,9 +113,12 @@ function LibraryArtworkAttempt({ resource, compact }: { resource?: LibraryViewRe
   const uri = resource?.artUrl;
   const [shownBefore] = useState(() => uri !== undefined && shownArtwork.has(uri));
   const [loaded, setLoaded] = useState(shownBefore);
-  const [failure, setFailure] = useState(resource?.artworkError);
-  if (resource?.artworkError && resource.artworkError !== failure) setFailure(resource.artworkError);
+  // A failed URI stays failed until replaced. Requests without a URI share a
+  // placeholder, so their diagnostics must never carry over to another selection.
+  const [failure, setFailure] = useState(uri ? resource?.artworkError : undefined);
+  if (uri && resource?.artworkError && resource.artworkError !== failure) setFailure(resource.artworkError);
   const error = resource?.artworkError ?? failure;
+  const hint = error ?? "Check the map and its background in Sources.";
   return (
     <>
       {resource?.artUrl && !error && (
@@ -143,14 +148,15 @@ function LibraryArtworkAttempt({ resource, compact }: { resource?: LibraryViewRe
           role="img"
           aria-label="Artwork unavailable"
           className="lib-note"
-          title={error}
+          title={hint}
           style={
             compact
               ? { position: "absolute", inset: 0 }
-              : { position: "absolute", inset: "45% 14px auto", textAlign: "center" }
+              : { position: "absolute", inset: "42% 18px auto", transform: "translateY(-50%)",
+                  lineHeight: 1.35, fontSize: 12, textAlign: "center", textWrap: "balance" }
           }
         >
-          {compact ? null : "Artwork unavailable"}
+          {compact ? null : hint}
         </span>
       )}
     </>
@@ -290,7 +296,7 @@ export function LibraryReplayCard({ item, resource, selected, onSelect, onOpen, 
             {primary.value !== null && <span className="lib-pp-unit">{primary.peak ? "pp peak" : "pp"}</span>}
           </div>
             <div className="lib-card-accuracy">
-              {libraryNumber(item.values.acc, 2)}
+              {libraryAccuracy(item)}
               {item.values.acc !== null ? "%" : ""}
             </div>
           <div className={`lib-card-secondary${sort === "peak" || sort === "fc" || sort === "ur" ? " lib-sort-stat" : ""}`}>
@@ -304,9 +310,11 @@ export function LibraryReplayCard({ item, resource, selected, onSelect, onOpen, 
           </div>
         </div>
         <div className="lib-card-footer">
-          <span style={{ color: c.star }}>★ {libraryNumber(item.values.sr, 2)}</span>
+          <span style={{ color: c.star }}>★ {formatStarRating(item.values.sr)}</span>
           <span>{libraryNumber(item.values.bpm)} <span className="lib-footer-unit">bpm</span></span>
-          <span>{libraryLength(item.values.len)}</span>
+          <span title="Length in minutes and seconds" style={sort === "len" ? { color: c.textPrimary, fontWeight: 700 } : undefined}>
+            {libraryLength(item.values.len)}
+          </span>
           <span className="lib-card-date" title={item.values.date === null ? undefined : new Date(item.values.date).toLocaleString()}>
             {libraryRelativeDate(item.values.date)}
           </span>
@@ -346,6 +354,7 @@ export function LibraryReplayDetails({
   memberships,
   onLoadMoreMemberships,
   onOpen,
+  onCompare,
   onRevealFile,
   onReview,
   onRetryAnalysis,
@@ -367,6 +376,7 @@ export function LibraryReplayDetails({
   | "memberships"
   | "onLoadMoreMemberships"
   | "onOpen"
+  | "onCompare"
   | "openError"
   | "onRevealFile"
   | "onReview"
@@ -392,6 +402,7 @@ export function LibraryReplayDetails({
   const [reviewAnchor, setReviewAnchor] = useState<HTMLElement | null>(null);
   useLibraryFocusTrap(ref, modal);
   const item = selected.item;
+  const cacheOnly = "stableCacheOnly" in selected && selected.stableCacheOnly === true;
   const confirmedFC = libraryConfirmedFC(item);
   const outcome = libraryResultDescription(item);
   const failed = outcome.result === "failed";
@@ -513,6 +524,11 @@ export function LibraryReplayDetails({
               {item.values.date === null ? "Date unavailable" : new Date(item.values.date).toLocaleString()}
             </span>
           </div>
+          {cacheOnly && <p className="lib-note" role="status">
+            {"stableCacheConflict" in selected && selected.stableCacheConflict === true
+              ? "The cached replay disagrees with the local score. Hindsight kept them separate."
+              : "Replay found in the Stable cache. No matching local score yet."}
+          </p>}
           <section className="lib-section lib-panel-score">
             <div className="lib-panel-pp">
               <div className="lib-panel-earned">
@@ -521,8 +537,8 @@ export function LibraryReplayDetails({
               </div>
               {!failed && !confirmedFC && (!primary.peak || item.values.fc !== null) && (
                 <div className="lib-panel-estimates">
-                  {!primary.peak && <span><span className="lib-label">Peak{" "}</span>{libraryNumber(item.values.peak)}</span>}
-                  <span><span className="lib-label">If FC{" "}</span>{libraryNumber(item.values.fc)}</span>
+                  {!primary.peak && <span title="Highest PP reached during this replay"><span className="lib-label">Peak{" "}</span>{libraryNumber(item.values.peak)}</span>}
+                  <span title="Estimated PP for a full combo"><span className="lib-label">If FC{" "}</span>{libraryNumber(item.values.fc)}</span>
                 </div>
               )}
             </div>
@@ -542,7 +558,7 @@ export function LibraryReplayDetails({
               <div>
                 <span className="lib-note">Accuracy</span>
                 <div className="lib-mono lib-stat-value">
-                  {libraryNumber(item.values.acc, 2)}
+                  {libraryAccuracy(item)}
                   {item.values.acc !== null ? "%" : ""}
                 </div>
               </div>
@@ -585,9 +601,9 @@ export function LibraryReplayDetails({
               </span>
             </div>
             <div className="lib-map-metadata">
-              <span style={{ color: c.star }}>★ {libraryNumber(item.values.sr, 2)}</span>
+              <span style={{ color: c.star }}>★ {formatStarRating(item.values.sr)}</span>
               <span>{libraryNumber(item.values.bpm)} bpm</span>
-              <span>{libraryLength(item.values.len)}</span>
+              <span title="Length in minutes and seconds">Length {libraryLength(item.values.len)}</span>
             </div>
           </section>
           <section className="lib-section">
@@ -650,7 +666,7 @@ export function LibraryReplayDetails({
                 <LibraryIcon name="folder" />
                 Show in folder
               </LibraryButton>
-              {onDelete && (
+              {onDelete && !cacheOnly && (
                 <LibraryButton className="lib-danger" onClick={event => onDelete(event.currentTarget)}>
                   Delete replay…
                 </LibraryButton>
@@ -699,6 +715,7 @@ export function LibraryReplayDetails({
             </div>
           </section>
           <LibrarySameMapPlays key={item.id} selected={item} sameMap={sameMap} sameMapError={sameMapError} onSelect={onSelect}
+            onCompare={onCompare} mapUnavailable={mapUnavailable || !selected.mapIdentity}
             onShowAllPlays={onShowAllPlays} onLoadMorePlays={onLoadMorePlays} />
           <section className="lib-section">
             <h3 className="lib-label">Analysis</h3>

@@ -1,6 +1,6 @@
 import { Box, Button, IconButton, Popover, Tooltip, useMediaQuery, useTheme } from "@mui/material";
 import { SettingsOutlined } from "@mui/icons-material";
-import { useCallback, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { BaseAudioSettingsPanel } from "./BaseAudioSettingsPanel";
 import { useAudioSettings, useAudioSettingsService } from "../../hooks/audio";
 import { useModControls } from "../../hooks/mods";
@@ -47,10 +47,8 @@ export const dockTextButton = {
   color: REWIND_COLORS.textBright,
   "&:hover": { color: REWIND_COLORS.white, backgroundColor: "rgba(255,255,255,0.07)" },
   "&.Mui-disabled": { color: REWIND_COLORS.textQuaternary },
-  // Without the label (narrow window) the icon needs no gap after it.
   "& .MuiButton-startIcon": {
     m: 0,
-    mr: { xs: 0, md: "6px" },
     color: REWIND_COLORS.textSecondary,
     "& svg": { fontSize: 16 },
   },
@@ -58,15 +56,21 @@ export const dockTextButton = {
   "&.Mui-disabled .MuiButton-startIcon": { color: "inherit" },
 };
 
-/** True below the `md` breakpoint, where `DockButtonLabel` is hidden and only the icon remains. */
+/** A side-by-side comparison adds the stepper and view switch to the normal transport. */
+export const CompactComparisonDock = createContext(false);
+
 export function useDockLabelsHidden(): boolean {
-  return useMediaQuery(useTheme().breakpoints.down("md"));
+  const compact = useContext(CompactComparisonDock);
+  const narrow = useMediaQuery(useTheme().breakpoints.down("md"));
+  return compact || narrow;
 }
 
-/** The label of a dock text button: hidden below the `md` breakpoint, where only the icon (and its title) remains. */
+/** Keep the gap on the label so a hidden label consumes no space. */
 export function DockButtonLabel({ children }: { children: ReactNode }) {
+  const compact = useContext(CompactComparisonDock);
+  if (compact) return null;
   return (
-    <Box component="span" sx={{ display: { xs: "none", md: "inline" } }}>
+    <Box component="span" sx={{ display: { xs: "none", md: "inline" }, ml: "6px" }}>
       {children}
     </Box>
   );
@@ -92,6 +96,7 @@ export function AudioButton() {
         <IconButton
           size="small"
           aria-label="Audio settings"
+          onMouseDown={preventPointerFocus}
           onClick={(event) => setAnchorEl(event.currentTarget)}
           sx={dockIconButton}
         >

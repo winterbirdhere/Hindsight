@@ -21,7 +21,7 @@ export interface LibraryMapMetadata {
  */
 export function* parseLibraryMaps(bytes: Buffer): Generator<LibraryMapMetadata> {
   const r = new LibraryBinaryReader(bytes);
-  const databaseVersion = libraryDatabaseVersion(r);
+  const databaseVersion = libraryDatabaseVersion(r, "maps");
   r.count(1_000_000); r.bool(); r.long(); r.string();
   const count = r.count(1_000_000);
   const stars = () => {

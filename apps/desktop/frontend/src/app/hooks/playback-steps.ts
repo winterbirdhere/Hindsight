@@ -55,7 +55,8 @@ function stepMapOf({ beatmap, frames }: StepSource, durationMs: number): StepMap
  * stands and nothing resumes. Stepping out of an incident replay or a clip preview leaves it paused.
  */
 export function usePlaybackSteps() {
-  const { gameSimulator, gameClock, clipRecorder } = useAnalysisApp();
+  const app = useAnalysisApp();
+  const { gameSimulator, gameClock, clipRecorder } = app;
   const { playbarSettingsStore } = useCommonManagers();
   // Built once for a beatmap and replay, and again when either or the length changes.
   const cached = useRef<{ source: StepSource; map: StepMap } | undefined>(undefined);
@@ -81,7 +82,8 @@ export function usePlaybackSteps() {
           };
           // The viewer plays or seeks some other way: theirs to decide from here.
           subscription.add(gameClock.isPlaying$.pipe(skip(1)).subscribe(release));
-          subscription.add(gameClock.seeked$.subscribe(() => void (ownSeek.current || release())));
+          subscription.add((gameClock.navigation$ ?? gameClock.seeked$).subscribe(() => void (ownSeek.current || release())));
+          subscription.add(app.viewerHidden$?.subscribe(release));
           held.current = { timer: setTimeout(() => undefined, 0), release };
         }
       }
@@ -101,18 +103,22 @@ export function usePlaybackSteps() {
               ? barStep(time, direction, map)
               : noteStep(time, direction, playbarSettingsStore.settings.scrollStep, map);
       ownSeek.current = true;
-      gameClock.seekTo(target);
+      const start = gameClock.previewStartMs;
+      gameClock.seekTo(start === undefined ? target : Math.max(start, Math.min(target, gameClock.playbackBoundaryInMs ?? durationMs)));
       ownSeek.current = false;
       const hold = held.current;
       if (hold) {
         clearTimeout(hold.timer);
         hold.timer = setTimeout(() => {
           hold.release();
+          if (app.isViewerVisible?.() === false || gameClock.controlsLocked || clipRecorder?.isBusy ||
+            gameClock.playbackBoundaryInMs !== undefined || source.frames !== gameSimulator.getPrimaryReplay()?.frames ||
+            source.beatmap !== gameSimulator.getPrimaryBeatmap()) return;
           gameClock.start();
         }, STEP_RESUME_MS);
       }
     },
-    [gameSimulator, gameClock, clipRecorder, playbarSettingsStore],
+    [app, gameSimulator, gameClock, clipRecorder, playbarSettingsStore],
   );
   return { step };
 }

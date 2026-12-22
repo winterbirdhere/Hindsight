@@ -1,6 +1,7 @@
 import { Box, ButtonBase, type ButtonBaseProps } from "@mui/material";
 import { KeyboardEvent, MouseEvent, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { frontendAPI } from "../../api";
+import { clearLocalPreferences } from "../../services/core/pending-preferences";
 import { useAppInfo } from "../../hooks/app-info";
 import { useInspector } from "../../providers/InspectorProvider";
 import { REWIND_COLORS, REWIND_FOCUS_RING, REWIND_FONTS } from "../../styles/tokens";
@@ -15,7 +16,7 @@ const RESET_HOVER = "rgba(255,84,104,0.1)";
 /** How far, in px and per axis, a click may be from the one that opened the question and still count as the same spot. */
 const POINTER_SLOP = 4;
 
-const QUESTION = "Clear every preference, including the osu! folder?";
+const QUESTION = "Clear viewer preferences, Library layout and setup? The lazer folder, analysis settings and Library data will stay.";
 const RESTART_FAILED = "Settings were cleared. Hindsight could not restart; close and reopen it.";
 const CLEAR_FAILED = "Could not clear the saved settings. Try again.";
 
@@ -166,7 +167,7 @@ function ResetRow() {
     setRestartStage("restarting");
     if (!retryingRestart) {
       try {
-        localStorage.clear();
+        clearLocalPreferences();
       } catch {
         // Nothing was cleared: ask again, with the safe button focused. The view does not change in this batch, so
         // the focus effect would not run: move focus now, off the destructive button the keyboard just used.
@@ -221,7 +222,7 @@ function ResetRow() {
             component="span"
             sx={{ fontFamily: REWIND_FONTS.ui, fontSize: 13, lineHeight: "18px", color: REWIND_COLORS.textBright }}
           >
-            Reset all settings
+            Reset local preferences
           </Box>
           <Box
             component="span"
@@ -233,7 +234,7 @@ function ResetRow() {
               textWrap: "pretty",
             }}
           >
-            Clears every preference and restarts Hindsight.
+            Clears viewer preferences, Library layout and setup. Keeps the lazer folder, analysis settings and Library data.
           </Box>
         </Box>
         <ResetButton ref={resetRef} tone="danger" onClick={ask} sx={{ marginLeft: "auto" }}>

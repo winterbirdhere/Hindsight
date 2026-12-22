@@ -69,7 +69,7 @@ export class OsuLazerSliderMissJudgement {
     const { time, position, scale, textures, animationFrameRate } = settings;
 
     if (textures.length > 0) {
-      const index = Math.min(textures.length - 1, animationIndex(time, animationFrameRate));
+      const index = animationIndex(time, textures.length, animationFrameRate);
       this.sprite.texture = textures[index];
     } else {
       this.sprite.texture = Texture.EMPTY;

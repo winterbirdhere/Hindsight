@@ -1,13 +1,16 @@
-# Hindsight 0.9.6
+# Hindsight 0.9.7
 
-This archive contains the source for Hindsight 0.9.6. The desktop build targets Windows x64.
+This archive contains the source for Hindsight 0.9.7. The desktop build targets Windows x64.
 
-## What's new since 0.9.5
+## What's new since 0.9.6
 
-- **Faster Library calculations.** Hindsight reuses calculation engines between replays. Library calculation was about **1.6× faster** in our tests on a large library. Scanning and choosing the next replay to calculate are also faster.
-- **Higher memory use while calculating.** With four threads, Hindsight used about **3.5 GiB** during calculation, dropping to about **0.7 GiB** roughly 30 seconds after the work finished. Speed and memory use vary with your computer and library.
-- **Results stay visible.** While Hindsight recalculates a play, its previous PP, Peak PP, If FC and map values stay visible until the new results are ready. Replay cards still flag failed analysis and plays that haven’t been analysed.
-- **Steadier scrolling.** The jump bar and group counts stay visible as results update, including the **Failed** and **No PP gained** groups.
+- **Compare two plays side by side.** Pick another replay of the same map or use Autoplay as a perfect reference. Swap sides and step through either player's mistakes. Each recording keeps its own Stable or lazer scoring rules.
+- **Export a comparison.** Put both playfields in one MP4 using the first replay's audio and playback rate. When both recorded plays finish, choose **Client** to show each player's Stable or lazer results side by side, or **Hindsight** for one shared card. Swapping sides also swaps the results. Failed plays or missing artwork use the shared card. Autoplay supports the shared card only. Solo and paired Hindsight cards no longer show a logo. Exports keep your music and effects balance even when Hindsight is muted or turned down.
+- **Find recent Stable plays sooner.** The Library can show recent replay files before Stable saves their scores. Quick refresh retries files that were still being written. Compare can open while indexing continues, and returning to the Library preserves your place. If an osu! folder is unavailable, the Library keeps the saved path and identifies the missing folder.
+- **Review plays more accurately.** Native lazer slider-end tracking is closer to recorded results. Accuracy, timing and bias displays are more consistent, and Full-map analysis selects the intended miss. Reconstructed results can still differ from the recording.
+- **Playback and controls.** Arrow keys work after a timeline click. The bracket keys step through incidents, and Next, Previous and Esc respond more reliably. Skin hit images, combo colours and spinners render more consistently.
+
+Stable score database version 20261217 is supported for reading only. Hindsight blocks deletion when it cannot safely check every score source, which can also affect replays from other sources.
 
 ## Changes since 0.1.1
 

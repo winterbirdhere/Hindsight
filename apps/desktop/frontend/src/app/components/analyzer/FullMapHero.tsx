@@ -9,6 +9,7 @@ import { FullMapPerformanceSummary } from "./FullMapPerformanceSummary";
 import { canCompareSavedScore } from "./FullMapJudgements";
 import { ReplayModIcons } from "./ReplayModIcons";
 import { finite, formatDifficulty, formatDuration } from "./full-map-format";
+import { accuracyText } from "../../utils/client-accuracy";
 import { fullMapFigure, fullMapFigureLabel, fullMapFigureUnit, fullMapStat, inSmallWindow } from "./full-map-styles";
 
 const textShadow = "0 1px 8px rgba(0,0,0,0.7)";
@@ -24,6 +25,7 @@ function MapFacts({ footer }: Pick<FullMapAnalysisViewModel, "footer">) {
     ["Length", formatDuration(footer.durationMs)],
     ["Circles", footer.hitCircleCount ?? "—"],
     ["Sliders", footer.sliderCount ?? "—"],
+    ["Spinners", footer.spinnerCount ?? "—"],
   ] as const;
   return (
     <Box
@@ -55,7 +57,7 @@ function MapFacts({ footer }: Pick<FullMapAnalysisViewModel, "footer">) {
             />
           )}
           <Box sx={{ display: "flex", gap: "6px", alignItems: "baseline" }}>
-            <dt>{label}</dt>
+            <dt title={label === "Length" ? "Drain time at replay speed, excluding breaks" : undefined}>{label}</dt>
             <dd>{value}</dd>
           </Box>
         </Fragment>
@@ -83,7 +85,7 @@ export function FullMapHero({
     typeof savedMaxCombo === "number" &&
     Number.isFinite(savedMaxCombo) &&
     savedMaxCombo !== summary.maxComboObtained;
-  const accuracy = finite(summary.accuracy) ? (summary.accuracy * 100).toFixed(2) : undefined;
+  const accuracy = finite(summary.accuracy) ? accuracyText(summary.accuracy, summary.ruleset) : undefined;
   const failed = viewModel.completionStatus === "failed";
   const grade = viewModel.grade ?? "—";
   // Failed grades need a readable foreground on the neutral dark surface.
@@ -92,6 +94,7 @@ export function FullMapHero({
   const mapMaxCombo = finite(summary.mapMaxCombo) ? summary.mapMaxCombo : undefined;
   const sameScore =
     !failed &&
+    !viewModel.completionConflict &&
     !comparing &&
     summary.ruleset === viewModel.sourceRuleset &&
     replayValidation?.maxComboMatch !== false &&
@@ -227,6 +230,7 @@ export function FullMapHero({
           )}
           <ReplayModIcons mods={viewModel.mods} height={20} />
           {failed && <span>Failed</span>}
+          {viewModel.completionConflict && <span>Saved rank and health disagree</span>}
         </Box>
         <MapFacts footer={footer} />
       </Box>

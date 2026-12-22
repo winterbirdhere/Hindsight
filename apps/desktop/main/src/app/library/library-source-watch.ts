@@ -10,7 +10,8 @@ export type LibraryEvidenceChange = { kind: "adjacent"; replayLocator: string } 
 /** Windows native recursive notifications: at most two handles/source, no recursive JS directory
  * cache or event-path queue. A notification only dirties metadata; it never reads a replay. */
 export function watchLibrarySource(source: LibrarySourceRegistration, changed: () => void, failed: (error: Error) => void,
-  factory: WatchFactory = nativeWatch, _evidenceChanged: (change: LibraryEvidenceChange) => void = () => undefined): () => void {
+  factory: WatchFactory = nativeWatch, _evidenceChanged: (change: LibraryEvidenceChange) => void = () => undefined,
+  cacheChanged?: () => void): () => void {
   const replayChange = (event: string, filename: string) => event === "rename" || extname(filename).toLowerCase() === ".osr";
   const requests: { path: string; recursive: boolean; filter: WatchFilter; relevant: (event: string, filename: string) => boolean }[] = [];
   if (source.kind === "stable") {
@@ -25,9 +26,9 @@ export function watchLibrarySource(source: LibrarySourceRegistration, changed: (
     try {
       const watcher = factory(request.path, request.recursive, (event, filename) => {
         if (closed) return;
-        if (!filename) { changed(); return; }
-        if (extname(filename).toLowerCase() === ".osg") return;
-        if (request.relevant(event, filename)) changed();
+        if (filename && (extname(filename).toLowerCase() === ".osg" || !request.relevant(event, filename))) return;
+        if (source.kind === "stable" && request.filter === "replay") cacheChanged?.();
+        changed();
       }, request.filter);
       watcher.on("error", error => { if (!closed) { failed(error); } }); watchers.push(watcher);
     } catch (error) { failed(error instanceof Error ? error : new Error("Source watcher unavailable")); }

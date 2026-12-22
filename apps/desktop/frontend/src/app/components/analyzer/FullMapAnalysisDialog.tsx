@@ -351,6 +351,7 @@ export function FullMapAnalysisDialog({
                 points={summary.timing.urOverTime}
                 startTime={summary.startTime}
                 duration={viewModel.chartEndTimeMs}
+                rate={summary.baseRate}
                 overallUr={summary.timing.unstableRate}
                 mode="current"
                 peak={summary.timing.peakUr}
@@ -364,6 +365,7 @@ export function FullMapAnalysisDialog({
                 samples={summary.timing.samples}
                 startTime={summary.startTime}
                 duration={viewModel.chartEndTimeMs}
+                rate={summary.baseRate}
                 hitWindows={hitWindowLines}
                 marks={viewModel.marks}
                 onActivate={onOpenReplayAt}

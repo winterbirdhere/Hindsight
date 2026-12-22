@@ -87,6 +87,7 @@ export function SettingsPanel() {
     <Box
       component="section"
       aria-label="Settings"
+      data-settings-panel=""
       sx={{
         height: "100%",
         minHeight: 0,

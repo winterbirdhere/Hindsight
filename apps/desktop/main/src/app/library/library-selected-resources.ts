@@ -10,6 +10,7 @@ import type { LazerResource, LazerSource, LazerSourceScore } from "./sources/laz
 import { isIndependentLazerMap, readManagedLibraryResource, readVerifiedLibraryResource } from "./library-resource-reader";
 import { readOptionalSavedScore } from "../saved-score-source";
 import { matchesSavedScore } from "./sources/stable-scores-source";
+import { CACHE_PREFIX, checkCachePath, matchesCacheFile } from "./sources/stable-cache-binding";
 import { LibraryAssetUnavailableError } from "./library-resource-errors";
 import { setImmediate } from "timers/promises";
 
@@ -69,9 +70,14 @@ export async function prepareLibraryReplay(ticket: LibraryOpenLocation, native: 
     locator = nativeScore.replay.path; expected = nativeScore.replay.sha256;
   }
   if (!isAbsolute(locator)) throw new Error("Invalid selected replay locator");
+  const cacheOnly = ticket.kind === "stable" && ticket.sourceKey.startsWith(CACHE_PREFIX);
+  if (cacheOnly) await checkCachePath(ticket);
   const resource = await readVerifiedLibraryResource(locator, { sha256: expected, maxBytes: 128 * 1024 * 1024 }, signal, checkpoint);
   const header = parseReplayHeader(resource.bytes);
-  if (ticket.kind === "stable") {
+  if (cacheOnly) {
+    if (!matchesCacheFile(ticket, header, resource.bytes.length)) throw new Error("Stable cache filename does not match the replay");
+    await checkCachePath(ticket);
+  } else if (ticket.kind === "stable") {
     const saved = ticket.metadata.savedScore as { sourceKey?: string; header?: unknown } | undefined;
     if (!saved || saved.sourceKey !== ticket.sourceKey || !matchesSavedScore(saved.header, header))
       throw new Error("Stable saved score does not establish the selected replay cache binding");

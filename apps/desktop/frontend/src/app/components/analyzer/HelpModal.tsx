@@ -1,4 +1,5 @@
 import { Box, IconButton, Modal } from "@mui/material";
+import { ipcRenderer } from "electron";
 import { forwardRef, Fragment, useEffect, useReducer, useRef, useState, type CSSProperties, type HTMLAttributes } from "react";
 import { useObservable } from "rxjs-hooks";
 import { useCommonManagers } from "../../providers/TheaterProvider";
@@ -177,6 +178,7 @@ export const HelpBox = forwardRef<HTMLDivElement, BoxProps>(function HelpBox({ o
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
+    ipcRenderer.send("previewingShortcuts", true);
     const flash = (code: string) => {
       clearTimeout(flashTimer.current);
       dispatch({ type: "flash", code });
@@ -203,6 +205,7 @@ export const HelpBox = forwardRef<HTMLDivElement, BoxProps>(function HelpBox({ o
     window.addEventListener("mousedown", onMouseDown);
     window.addEventListener("resize", onResize);
     return () => {
+      ipcRenderer.send("previewingShortcuts", false);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", onBlur);

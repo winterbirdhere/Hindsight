@@ -30,6 +30,7 @@ export function useTimelineSection(options: { enabled: boolean; escape: boolean;
 
   useEffect(() => {
     if (!section) return;
+    if (section.endMs >= gameClock.durationInMs - 1) gameClock.sectionRestartMs = section.startMs;
     const page = () => setSection((current) => current && pageSection(current, gameClock.timeElapsedInMs, gameClock.durationInMs));
     // An incident replay or a clip preview plays to an end of its own; the section does not take it back.
     const playsToItsOwnEnd = () => gameClock.playbackBoundaryInMs !== undefined;
@@ -50,6 +51,7 @@ export function useTimelineSection(options: { enabled: boolean; escape: boolean;
         const atMapEnd = section.endMs >= gameClock.durationInMs - 1 && gameClock.timeElapsedInMs >= section.endMs - 1;
         if (playing || !atMapEnd || playsToItsOwnEnd()) return;
         restart = setTimeout(() => {
+          if (analyzer.isViewerVisible?.() === false || gameClock.controlsLocked || playsToItsOwnEnd()) return;
           seekTo(section.startMs);
           gameClock.start();
         }, 0);
@@ -58,6 +60,7 @@ export function useTimelineSection(options: { enabled: boolean; escape: boolean;
     // A seek to somewhere else takes the section along, by pages.
     subscription.add(gameClock.seeked$.subscribe(page));
     return () => {
+      gameClock.sectionRestartMs = undefined;
       subscription.unsubscribe();
       clearTimeout(restart);
     };
@@ -67,7 +70,7 @@ export function useTimelineSection(options: { enabled: boolean; escape: boolean;
   useEffect(() => {
     if (!zoomed || !escape) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (analyzer.isViewerVisible?.() === false || event.key !== "Escape" || event.defaultPrevented) return;
       if (event.target instanceof Element && event.target.closest(ESC_TAKEN_BY_TARGET)) return;
       if (document.querySelector(ESC_TAKEN_BY_OPEN)) return;
       setSection(undefined);
@@ -76,7 +79,7 @@ export function useTimelineSection(options: { enabled: boolean; escape: boolean;
     // incident rows keep their keys to themselves, and the focus is on one of them after any click.
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [zoomed, escape]);
+  }, [analyzer, zoomed, escape]);
 
   const showAt = useCallback(
     (timeMs: number, nearMs: number) => {

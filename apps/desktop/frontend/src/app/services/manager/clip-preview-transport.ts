@@ -13,7 +13,7 @@ export type PreviewClock = Pick<
   | "seekTo"
   | "setPlaybackBoundary"
   | "setSpeed"
->;
+> & Partial<Pick<GameplayClock, "navigation$" | "viewerSpeed" | "previewStartMs">>;
 
 /** What the viewer had before the clip preview took the transport. */
 export interface TransportSnapshot {
@@ -29,11 +29,13 @@ export interface TransportSnapshot {
  * given back to `leaveClipPreview`.
  */
 export function enterClipPreview(clock: PreviewClock, range: ClipRange, clipSpeed: number): TransportSnapshot {
+  clock.navigation$?.next();
+  clock.previewStartMs = range.startMs;
   const snapshot: TransportSnapshot = {
     time: clock.timeElapsedInMs,
     playing: clock.isPlaying,
     boundary: clock.playbackBoundaryInMs,
-    speed: clock.speed,
+    speed: clock.viewerSpeed ?? clock.speed,
   };
   clock.pause();
   clock.setSpeed(clipSpeed);
@@ -45,6 +47,7 @@ export function enterClipPreview(clock: PreviewClock, range: ClipRange, clipSpee
 /** The range was edited while previewing: stop, move the bound, and show the bound that moved. */
 export function followClipRange(clock: PreviewClock, previous: ClipRange, next: ClipRange): void {
   clock.pause();
+  clock.previewStartMs = next.startMs;
   clock.setPlaybackBoundary(next.endMs);
   if (next.startMs !== previous.startMs) clock.seekTo(next.startMs);
   else if (next.endMs !== previous.endMs) clock.seekTo(next.endMs);
@@ -67,6 +70,7 @@ export function toggleClipPreview(clock: PreviewClock, range: ClipRange): void {
  */
 export function leaveClipPreview(clock: PreviewClock, snapshot: TransportSnapshot, resume: boolean): void {
   clock.pause();
+  clock.previewStartMs = undefined;
   clock.setPlaybackBoundary(snapshot.boundary);
   clock.setSpeed(snapshot.speed);
   if (resume && snapshot.playing) clock.start();

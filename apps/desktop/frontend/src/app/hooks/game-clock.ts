@@ -1,8 +1,8 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useObservable } from "rxjs-hooks";
 import { useAnalysisApp } from "../providers/TheaterProvider";
 import { ALLOWED_SPEEDS } from "../utils/constants";
-import { useInterval } from "./interval";
+import { Subscription } from "rxjs";
 
 export function useGameClock() {
   const analyzer = useAnalysisApp();
@@ -86,10 +86,27 @@ export function useGameClockControls() {
 
 // 60FPS by default
 export function useGameClockTime(fps = 60) {
-  const gameClock = useGameClock();
-  const [time, setTime] = useState(0);
-  useInterval(() => {
-    setTime(gameClock.timeElapsedInMs);
-  }, 1000 / fps);
-  return time;
+  const app = useAnalysisApp();
+  const { gameClock } = app;
+  const [sample, setSample] = useState(() => ({ time: gameClock.timeElapsedInMs }));
+  useEffect(() => {
+    // A seek changes the clock before the simulator. Publish on the first completed
+    // frame even when paused or when we seek back to the last sampled timestamp.
+    let dirty = true;
+    let lastTime = NaN;
+    let lastSample = -Infinity;
+    const subscription = new Subscription();
+    subscription.add(gameClock.seeked$?.subscribe(() => { dirty = true; }));
+    subscription.add(app.frameRendered$?.subscribe(() => {
+      const time = gameClock.timeElapsedInMs;
+      const now = performance.now();
+      if (!dirty && (time === lastTime || (gameClock.isPlaying && now - lastSample < 1000 / fps))) return;
+      dirty = false;
+      lastTime = time;
+      lastSample = now;
+      setSample({ time });
+    }));
+    return () => subscription.unsubscribe();
+  }, [app, gameClock, fps]);
+  return sample.time;
 }

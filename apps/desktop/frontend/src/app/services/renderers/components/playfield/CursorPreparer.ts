@@ -8,7 +8,7 @@ import {
   COMPARISON_ANALYSIS_CURSOR_TRAIL_STYLE,
   DEFAULT_ANALYSIS_CURSOR_TRAIL_STYLE,
 } from "@rewind/osu-pixi/rewind";
-import { OsuAction } from "@osujs/core";
+import { OsuAction, type Spinner, spunOutSpinnerState } from "@osujs/core";
 import { injectable } from "inversify";
 import { GameplayClock } from "../../../common/game/GameplayClock";
 import { ComparisonCursorSource, ReplayManager } from "../../../manager/ReplayManager";
@@ -127,6 +127,7 @@ export function comparisonCursorGeometryAt(
 export class CursorPreparer {
   private readonly container: Container;
   private readonly osuClassicCursor: OsuClassicCursor;
+  private referenceCursor?: OsuClassicCursor;
   private readonly analysisCursor: AnalysisCursor;
   private readonly comparisonCursor: Graphics;
   private readonly comparisonTrail: Graphics;
@@ -169,15 +170,12 @@ export class CursorPreparer {
     if (!frames) return;
 
     const pi = findIndexInReplayAtTime(frames, time);
-    // we are either before the beginning or after the end of the replay
-    if (pi === -1 || pi + 1 >= frames.length) return;
-
-    // console.log(pi);
-    const position = interpolateReplayPosition(frames[pi], frames[pi + 1], time);
+    if (pi < 0 || (!frames[pi + 1] && frames[pi].time !== time)) return;
+    const position = frames[pi + 1] ? interpolateReplayPosition(frames[pi], frames[pi + 1], time) : frames[pi].position;
 
     const trailPositions: Position[] = [];
     const numberOfTrailSprites = 8;
-    if (showTrail) {
+    if (showTrail && frames[pi + 1]) {
       if (smoothCursorTrail) {
         const fps = 144;
         const deltaCursorSmoothingTime = Math.floor(1000 / fps);
@@ -273,14 +271,56 @@ export class CursorPreparer {
     this.container.addChild(cursor.container);
   }
 
-  updateComparisonCursor(enabled = true) {
+  updateComparisonCursor(enabled = true, spinner?: Spinner) {
     if (!enabled) return;
     const source = this.replayManager.getComparisonCursorSource(this.time);
     if (!source || !source.coordinateComparable) return;
+    if (source.kind === "autoplay-reference") {
+      // Keep the reference separate from A, including in Overlay. A missing
+      // span has no observed movement, so never draw a trail across it.
+      const { frames, excludedRanges } = source;
+      const now = this.time;
+      if ((!frames.length && !spinner) || !Number.isFinite(now)) return;
+      // Spinner movement is a display effect confined to the reference field.
+      // Keep the analytic path and its excluded ranges intact for comparisons.
+      const orbit = (time: number) => {
+        if (!spinner || time < spinner.startTime) return undefined;
+        const angle = spunOutSpinnerState(spinner, time).totalSpunAngle * Math.PI / 180;
+        return { x: 256 + 60 * Math.cos(angle), y: 192 + 60 * Math.sin(angle) };
+      };
+      const sampled = orbit(now) ?? comparisonCursorPositionAt(source, now);
+      const index = findIndexInReplayAtTime(frames, now);
+      const position = sampled ?? frames[Math.max(0, index)].position;
+      if (!isFinitePosition(position)) return;
+      const { scale, showTrail, smoothCursorTrail } = this.replayCursorSettingsStore.settings;
+      const trailPositions: Position[] = [];
+      if (spinner && showTrail) {
+        for (let step = 1; step <= 8; step++) {
+          const point = orbit(now - 6 * step);
+          if (!point) break;
+          trailPositions.push(point);
+        }
+      } else if (sampled && showTrail && now <= frames[frames.length - 1].time) {
+        for (let step = 1; step <= 8; step++) {
+          const time = smoothCursorTrail ? now - 6 * step : frames[index - step]?.time;
+          if (time === undefined || cursorIntervalCrossesExcludedTime(time, now, excludedRanges)) break;
+          const point = comparisonCursorPositionAt(source, time);
+          if (!point) break;
+          trailPositions.push(point);
+        }
+      }
+      const skin = this.skinManager.getSkin();
+      const reference = this.referenceCursor ??= new OsuClassicCursor();
+      reference.prepare({ position, trailPositions, cursorScale: scale,
+        cursorTexture: skin.getTexture("CURSOR"), cursorTrailTexture: skin.getTexture("CURSOR_TRAIL"),
+        cursorMiddleTexture: skin.getTexture("CURSOR_MIDDLE") });
+      this.container.addChild(reference.container);
+      return;
+    }
     const geometry = comparisonCursorGeometryAt(source, this.time);
     if (!geometry) return;
     const { position, trailSegments } = geometry;
-    const color = source.kind === "autoplay-reference" ? 0xffd166 : 0x59d9ff;
+    const color = 0x59d9ff;
     const cursor = this.comparisonCursor;
     const trail = this.comparisonTrail;
     cursor.clear();
@@ -311,14 +351,14 @@ export class CursorPreparer {
     this.container.addChild(cursor);
   }
 
-  updateCursors(options?: Pick<ClipExportOptions, "showReplayCursor" | "showAnalysisCursor" | "showComparisonCursor">) {
+  updateCursors(options?: Pick<ClipExportOptions, "showReplayCursor" | "showAnalysisCursor" | "showComparisonCursor">, spinner?: Spinner) {
     this.container.removeChildren();
     this.updateOsuCursor(options?.showReplayCursor);
     this.updateAnalysisCursor({
       ...this.analysisCursorSettings,
       enabled: options?.showAnalysisCursor ?? this.analysisCursorSettings.enabled,
     });
-    this.updateComparisonCursor(options?.showComparisonCursor ?? true);
+    this.updateComparisonCursor(options?.showComparisonCursor ?? true, spinner);
   }
 
   /** Rebuild only this frame's cursor composition; never persist clip visibility into the viewer. */

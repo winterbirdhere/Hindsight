@@ -24,7 +24,16 @@ export function libraryModDisplay(
     : recorded;
   const showStable = rulesBadge === "stable" && item.recordingClient === "stable";
   const showLazer = rulesBadge === "lazer" && item.recordingClient === "lazer";
-  const acronyms = showStable ? [...selected, "CL"] : selected;
+  // Collapse aliases before reserving compact slots, keeping the original list for the accessible description.
+  const daycore = selected.some((mod) => /^(DC|DAYCORE)$/i.test(mod.trim()));
+  const seen = new Set<string>();
+  const visibleMods = selected.filter((mod) => {
+    const key = mod.trim().toUpperCase().replace(/^(SV2|SCORE_V2)$/, "V2");
+    if (seen.has(key) || (daycore && (key === "HT" || key === "HALF_TIME"))) return false;
+    seen.add(key);
+    return true;
+  });
+  const acronyms = showStable ? [...visibleMods, "CL"] : visibleMods;
   const total = acronyms.length + (showLazer ? 1 : 0);
   const overflow = compact && total > 3;
   let visible = acronyms;

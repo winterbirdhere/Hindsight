@@ -166,6 +166,9 @@ export class LazerGameStateEvaluator {
   private readonly policyOrderedCircles: HitCircle[];
   private gameState!: GameState;
   private frame!: ReplayFrame;
+  private sourceFrame!: ReplayFrame;
+  private previousSourceTime = 0;
+  private readonly nativeCursorInterval: number;
   private deferTimeDrivenEventsAtCurrentTime = false;
   private readonly classicSliderBehaviour: boolean;
   private readonly classicNoteLock: boolean;
@@ -179,6 +182,10 @@ export class LazerGameStateEvaluator {
       (beatmap.appliedMods.includes("RELAX") || beatmap.lazerMods.some((mod) => mod.acronym === "RX"));
     this.spunOut = beatmap.appliedMods.includes("SPUN_OUT") || beatmap.lazerMods.some((mod) => mod.acronym === "SO");
     this.classicSliderBehaviour = beatmap.lazerModSettings.classic?.noSliderHeadAccuracy ?? false;
+    // ReplayRecorder samples motion at 60 Hz in real time. Key transitions
+    // and judgements force extra samples. Legacy and Classic keep their model.
+    this.nativeCursorInterval =
+      options.legacyReplay || this.classicSliderBehaviour ? Infinity : Math.floor((1000 / 60) * beatmap.gameClockRate);
     this.classicNoteLock = beatmap.lazerModSettings.classic?.classicNoteLock ?? false;
     this.hitWindows = hitWindowsForOD(beatmap.difficulty.overallDifficulty, true);
     this.events = generateEvents(beatmap, this.hitWindows[2], this.reconstructRelax);
@@ -467,11 +474,53 @@ export class LazerGameStateEvaluator {
     return slider.checkPoints.filter((point) => point.type !== "LAST_LEGACY_TICK");
   }
 
+  private canResolveTail(slider: Slider, lastCheckpoint?: SliderCheckPoint): boolean {
+    const time = this.gameState.currentTime;
+    if (this.nativeCursorInterval === Infinity) return !this.deferTimeDrivenEventsAtCurrentTime;
+    // A batch owns its exact timestamp, never events strictly before it.
+    if (this.deferTimeDrivenEventsAtCurrentTime && time >= this.frame.time) return false;
+    const next = this.sourceFrame;
+    if (time >= slider.endTime || time === next.time || next.time > slider.endTime) return true;
+    // A tick/repeat inside the leniency window supplies its own judgement
+    // update. Don't postpone the tail past that checkpoint.
+    const eligible = slider.endTime + TAIL_LENIENCY;
+    if (lastCheckpoint && lastCheckpoint.hitTime >= eligible && time === lastCheckpoint.hitTime) return true;
+    if (next.sourceFramesAtSameTime?.length || next.time - this.previousSourceTime < this.nativeCursorInterval)
+      return true;
+
+    // A key transition has a known time. Only ordinary held motion can
+    // otherwise turn a purely interpolated position into an early hit.
+    const held = this.gameState.sliderBodyState.get(slider.id)?.lastPressedActions;
+    if (!held || held.length !== next.actions.length || held.some((action) => !next.actions.includes(action)))
+      return true;
+
+    // Native OSR times are rounded to milliseconds. A sample just before
+    // eligibility can represent the judgement itself. In that ambiguous
+    // bin require support through one timestamp quantum, then fall back
+    // to the next real update if the cursor is already leaving the ball.
+    if (Math.round(eligible) !== this.previousSourceTime || time !== eligible) return false;
+    // Float slider distances can put an integral boundary a few
+    // millionths of a millisecond after a matching recorded timestamp.
+    if (eligible - this.previousSourceTime < 0.0001) return true;
+    const checkTime = Math.min(eligible + 1, next.time);
+    const cursor = Vec2.interpolate(
+      this.gameState.cursorPosition,
+      next.position,
+      (checkTime - time) / (next.time - time),
+    );
+    return Vec2.withinDistance(
+      slider.ballPositionAt(sliderProgressAt(slider, checkTime)),
+      cursor,
+      Math.fround(slider.radius * 2.4),
+    );
+  }
+
   private processDueSliderComponents(slider: Slider): void {
     if (this.gameState.hitCircleVerdict[slider.head.id] === undefined) return;
     const tracking = this.gameState.sliderBodyState.get(slider.id)?.isTracking ?? false;
 
-    for (const checkpoint of this.scoringCheckpoints(slider)) {
+    const checkpoints = this.scoringCheckpoints(slider);
+    for (const checkpoint of checkpoints) {
       if (
         checkpoint.hitTime > this.gameState.currentTime ||
         (this.deferTimeDrivenEventsAtCurrentTime && checkpoint.hitTime >= this.gameState.currentTime)
@@ -481,14 +530,15 @@ export class LazerGameStateEvaluator {
       this.judgeCheckpoint(checkpoint, tracking);
     }
 
-    const checkpointsJudged = this.scoringCheckpoints(slider).every(
+    const checkpointsJudged = checkpoints.every(
       (checkpoint) => this.gameState.checkPointVerdict[checkpoint.id] !== undefined,
     );
     if (
-      !this.deferTimeDrivenEventsAtCurrentTime &&
+      this.gameState.sliderTailVerdict[slider.id] === undefined &&
       checkpointsJudged &&
       this.gameState.currentTime >= slider.endTime + TAIL_LENIENCY &&
-      (tracking || this.gameState.currentTime >= slider.endTime)
+      (tracking || this.gameState.currentTime >= slider.endTime) &&
+      this.canResolveTail(slider, checkpoints[checkpoints.length - 1])
     ) {
       this.judgeTail(slider, tracking);
     }
@@ -958,7 +1008,15 @@ export class LazerGameStateEvaluator {
     }
   }
 
-  evaluate(gameState: GameState, frame: ReplayFrame, transient = false, trace?: ReplayTraceObserver): void {
+  evaluate(
+    gameState: GameState,
+    frame: ReplayFrame,
+    transient = false,
+    trace?: ReplayTraceObserver,
+    nextSource: ReplayFrame = frame,
+  ): void {
+    this.previousSourceTime = gameState.currentTime;
+    this.sourceFrame = nextSource;
     this.trace = transient ? undefined : trace;
     if (frame.sourceFramesAtSameTime?.length) {
       const sources = frame.sourceFramesAtSameTime;

@@ -1,6 +1,6 @@
 import { Slider } from "@mui/material";
 import { formatGameTime } from "@osujs/math";
-import { useCallback, useLayoutEffect, useState } from "react";
+import { type SyntheticEvent, useCallback, useLayoutEffect, useState } from "react";
 import { observeTimelinePlayback, type TimelinePlayback } from "./timeline-playback";
 import { REWIND_COLORS } from "../../styles/tokens";
 
@@ -12,9 +12,12 @@ export interface ReplaySeekSliderProps {
   playbackRate?: number;
   onChange: (value: number) => void;
   disabled?: boolean;
+  comparisonDescription?: string;
   /** The stretch of the map the slider spans; the whole map when absent. */
   range?: { startMs: number; endMs: number };
 }
+
+const TIMELINE_INPUT = "replay-timeline";
 
 const sliderStyle = {
   position: "absolute",
@@ -43,6 +46,16 @@ const sliderStyle = {
 };
 const valueLabelFormat = (value: number) => formatGameTime(value);
 
+/**
+ * MUI focuses the thumb of a pressed slider, which would keep the arrow keys (speed, nudge) from the viewer after
+ * every mouse seek. Keyboard changes commit with a `change` event and keep the focus they were made with.
+ */
+function releasePointerFocus(event: Event | SyntheticEvent) {
+  if (event.type === "change") return;
+  const focused = document.activeElement;
+  if (focused instanceof HTMLInputElement && focused.name === TIMELINE_INPUT) focused.blur();
+}
+
 /** Only the moving slider re-renders per frame; charts and surrounding controls stay outside it. */
 export function ReplaySeekSlider({
   currentTime,
@@ -51,6 +64,7 @@ export function ReplaySeekSlider({
   playbackRate = 1,
   onChange,
   disabled,
+  comparisonDescription,
   range,
 }: ReplaySeekSliderProps) {
   const [frameTime, setFrameTime] = useState(() => playback?.gameClock.timeElapsedInMs ?? currentTime);
@@ -63,14 +77,16 @@ export function ReplaySeekSlider({
   return (
     <Slider
       aria-label="Replay timeline"
-      name="replay-timeline"
+      name={TIMELINE_INPUT}
       disabled={disabled}
-      onKeyDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => { if (event.key !== "Escape") event.stopPropagation(); }}
       size="small"
-      sx={sliderStyle}
+      componentsProps={{ input: { "aria-description": comparisonDescription } }}
+      sx={comparisonDescription ? { ...sliderStyle, padding: "21px 0" } : sliderStyle}
       value={playback ? frameTime : currentTime}
       scale={scale}
       onChange={(_, value) => onChange(value as number)}
+      onChangeCommitted={releasePointerFocus}
       getAriaValueText={valueLabelFormat}
       valueLabelFormat={valueLabelFormat}
       valueLabelDisplay="auto"

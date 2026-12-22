@@ -59,7 +59,7 @@ const ANNOUNCE_MS = 3000;
 const HIT_MS = 400;
 const LOGO = 150;
 const fmt = (value: number) => value.toLocaleString("en-US");
-const same = (a: string, b: string) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const reveal = (index: number) => ({ "--i": index }) as CSSProperties;
 
 /** "Checking replays · 3,100 / 7,624": the producer's own unit, a total only when the status gives one. */
@@ -169,7 +169,10 @@ export function LibraryWelcome(props: LibraryWelcomeProps) {
   const settled = useRef(false);
   const lookups = useRef<Promise<void>>(Promise.resolve());
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const rows = useMemo<WelcomeNameSuggestion[]>(() => [...suggestions, ...extras
     .filter(extra => !suggestions.some(row => same(row.value, extra.value)))
@@ -268,10 +271,11 @@ export function LibraryWelcome(props: LibraryWelcomeProps) {
     setExtras(previous => [...previous, { value: text }]);
     pick(text);
     // Count its replays; one lookup at a time so none is superseded.
-    lookups.current = lookups.current.then(() => latest.current.readNameCount(text)).then(count => {
-      if (mounted.current) setExtras(previous => previous.map(extra => (extra.value === text ? { ...extra, count: count ?? 0 } : extra)));
-    }, () => {
-      if (mounted.current) setExtras(previous => previous.map(extra => (extra.value === text ? { ...extra, count: 0 } : extra)));
+    lookups.current = lookups.current.then(async () => {
+      if (!mounted.current || latest.current.mode !== "names") return;
+      const count = await latest.current.readNameCount(text).catch(() => undefined);
+      if (mounted.current && count !== undefined)
+        setExtras(previous => previous.map(extra => extra.value === text ? { ...extra, count } : extra));
     });
   };
 
@@ -329,8 +333,13 @@ export function LibraryWelcome(props: LibraryWelcomeProps) {
 
   const className = ["wl-stage", intro >= 1 && "wl-bg-in", intro >= 1 && "wl-glow-on", columnIn && "wl-in", leaving && "wl-leave",
     reducedMotion && "wl-reduced"].filter(Boolean).join(" ");
-  // Pending: the empty stage.
-  if (!ready) return <Box ref={rootRef} sx={welcomeStageSx} className={className} />;
+  if (!ready) return (
+    <Box ref={rootRef} sx={welcomeStageSx} className={className}>
+      <Box role="status" sx={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "text.secondary" }}>
+        Opening your Library…
+      </Box>
+    </Box>
+  );
 
   const stage = size ?? { width: 1456, height: 786 };
   const logoAt = intro >= 2

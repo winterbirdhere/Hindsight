@@ -1,13 +1,14 @@
 import { MSAA_QUALITY, Renderer, RenderTexture, type Matrix } from "pixi.js";
 import { AnalysisStage } from "../renderers/components/stage/AnalysisStage";
-import { EXPORT_STAGE_FRAME } from "../renderers/components/stage/stage-frame";
+import { EXPORT_STAGE_FRAME, SPLIT_LABEL_BOTTOM_PX, SPLIT_STATS_TOP_PX } from "../renderers/components/stage/stage-frame";
 import { GameSimulator } from "../common/game/GameSimulator";
 import { GameplayClock } from "../common/game/GameplayClock";
 import { PerformanceTimelineService } from "../analysis/performance/PerformanceTimelineService";
 import type { ReplayDisplaySettings } from "../analysis/replay-display-settings";
 import type { ClipExportOptions } from "./clip-export-types";
+import { autoplayPerformance, secondaryReadout } from "../analysis/readout-source";
 import { drawSidePanel } from "./clip-side-panel-canvas";
-import type { ReadoutModel, ReadoutSettings } from "../analysis/readout-model";
+import { autoplayColumn, type ReadoutModel, type ReadoutSettings } from "../analysis/readout-model";
 import { rewindFontsReady } from "../../styles/fonts";
 import type { EndScreenRenderer } from "./end-screen/EndScreenRenderer";
 
@@ -198,7 +199,30 @@ export class ClipExportRenderer {
   /** Draws the stats column over the composed frame. Returns whether it drew anything. */
   private drawStats(): boolean {
     if (!this.showsColumn) return false;
-    const model = this.readout?.(clipReadoutSettings(this.options, this.settings));
+    const settings = clipReadoutSettings(this.options, this.settings);
+    const secondary = () => {
+      const replay = secondaryReadout(this.simulator, settings);
+      if (replay) return replay;
+      const performance = autoplayColumn(autoplayPerformance(this.simulator, settings), !!this.options.splitComparison);
+      return performance && { performance, rows: [], judgements: [] };
+    };
+    const model = this.options.secondaryComparison ? secondary() : this.readout?.(settings);
+    if (this.options.splitComparison) {
+      const width = this.canvas.width / 2;
+      let drawn = false;
+      [model, secondary()].forEach((lane, i) => {
+        if (!lane) return;
+        this.output.save();
+        try {
+          if (Boolean(i) !== !!this.options.swapComparison) this.output.translate(width, 0);
+          drawn = drawSidePanel(this.output, lane, { width, height: this.canvas.height },
+            { shade: this.statsShade, scaleFactor: 696 / 900, top: SPLIT_STATS_TOP_PX, shadeTop: SPLIT_LABEL_BOTTOM_PX }) || drawn;
+        } finally {
+          this.output.restore();
+        }
+      });
+      return drawn;
+    }
     if (!model) return false;
     return drawSidePanel(
       this.output,

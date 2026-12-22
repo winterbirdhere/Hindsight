@@ -248,7 +248,9 @@ export class LazerGameStateTimeMachine implements GameStateTimeMachine {
     trace?.finish();
     if (time > this.currentGameState.currentTime && this.currentIndex + 1 < this.frames.length) {
       const transientState = cloneGameState(this.currentGameState);
-      this.evaluator.evaluate(transientState, this.interpolatedFrameAt(time), true);
+      // A seek between recorded inputs must not itself supply a tail sample.
+      const nextSource = this.frames[this.currentIndex + 1];
+      this.evaluator.evaluate(transientState, this.interpolatedFrameAt(time), true, undefined, nextSource);
       return transientState;
     }
 

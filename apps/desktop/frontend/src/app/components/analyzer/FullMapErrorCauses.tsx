@@ -246,6 +246,7 @@ export function FullMapErrorCauses({
           {rowCount(causes.none).total > 0 ? (
             <CauseRow quiet label="No cause found" count={rowCount(causes.none)} total={total} />
           ) : null}
+
         </Box>
       ) : (
         <Box role="status" sx={sentenceStyle}>

@@ -1,5 +1,5 @@
 import { Box, Typography } from "@mui/material";
-import { FULL_MAP_MOD_ICONS, fullMapModColor, LAZER_RULES_BADGE_ICON } from "../../../assets/full-map-mod-icons";
+import { fullMapModIcon, fullMapModColor, LAZER_RULES_BADGE_ICON } from "../../../assets/full-map-mod-icons";
 import {
   buildFullMapReplayMods,
   type FullMapReplayMod,
@@ -28,7 +28,7 @@ export function ReplayModIcons({ mods, height = BADGE_HEIGHT }: { mods: readonly
         <Box component="li" key={mod.mod} sx={{ display: "flex", alignItems: "center", gap: 0.4 }}>
           <Box
             component="img"
-            src={mod.mod === "LAZER_RULES" ? LAZER_RULES_BADGE_ICON : FULL_MAP_MOD_ICONS[mod.mod]}
+            src={mod.mod === "LAZER_RULES" ? LAZER_RULES_BADGE_ICON : fullMapModIcon(mod.mod)}
             alt={`${mod.name} (${mod.acronym})`}
             aria-description={mod.mod === "LAZER_RULES" ? undefined : mod.details}
             draggable={false}
@@ -56,7 +56,7 @@ export function ReplayModIcons({ mods, height = BADGE_HEIGHT }: { mods: readonly
  * letters; a string of any other length, "NM" or letters no mod uses give no mods rather than a guess.
  */
 export function replayModsFromAcronyms(acronyms: string | undefined): readonly FullMapReplayMod[] {
-  const text = acronyms?.trim() ?? "";
+  const text = acronyms?.trim().replace(/SV2/gi, "V2") ?? "";
   if (text.length === 0 || text.length % 2 !== 0) return [];
   return buildFullMapReplayMods(text.match(/.{2}/g) ?? []);
 }

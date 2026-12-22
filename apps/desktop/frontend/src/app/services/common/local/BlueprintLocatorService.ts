@@ -86,15 +86,17 @@ export class BlueprintLocatorService {
         const freshBlueprints = refresh
           ? []
           : databaseBlueprints.filter((map) => !rescanned.has(folderKey(map.folderName)));
-        for (const songFolder of candidates) {
+        const readFolder = async (songFolder: string): Promise<BlueprintInfo[]> => {
+          const discovered: BlueprintInfo[] = [];
           let osuFiles: string[];
           try {
             osuFiles = await listOsuFiles(join(songsFolder, songFolder));
           } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return discovered;
             throw error;
           }
           for (const osuFile of osuFiles) {
+            if (!isCurrentFolder()) break;
             const fileName = join(songsFolder, songFolder, osuFile);
             let data: Buffer;
             try {
@@ -112,8 +114,16 @@ export class BlueprintLocatorService {
               console.warn(`Could not index beatmap '${fileName}'`, error);
               continue;
             }
-            freshBlueprints.push(mapToLocalBlueprint(blueprint, osuFile, songFolder, md5Hash));
+            discovered.push(mapToLocalBlueprint(blueprint, osuFile, songFolder, md5Hash));
           }
+          return discovered;
+        };
+        // Limit concurrent disk reads. Preserve directory order when duplicate
+        // checksums exist, regardless of the order in which reads finish.
+        const batch = 4;
+        for (let start = 0; start < candidates.length && isCurrentFolder(); start += batch) {
+          const groups = await Promise.all(candidates.slice(start, start + batch).map(readFolder));
+          for (const group of groups) for (const entry of group) freshBlueprints.push(entry);
         }
         if (!isCurrentFolder()) continue;
         const blueprints: Record<BlueprintMD5, BlueprintInfo> = {};
@@ -156,7 +166,16 @@ export class BlueprintLocatorService {
   }
 
   async getBlueprintByMD5(md5: string, refresh = false): Promise<BlueprintInfo | undefined> {
-    if (this.refreshInFlight) return (await this.refreshInFlight)[md5];
+    if (this.refreshInFlight) {
+      const prior = this.lastRead;
+      // A new foreground replay may already have a locator. ScenarioManager
+      // verifies the bytes and joins the refresh on mismatch or disappearance.
+      if (!refresh && prior && prior.osuFolder === this.osuFolderService.getOsuFolder() &&
+          prior.songsFolder === this.songsFolder && this.blueprints[md5]) {
+        return this.blueprints[md5];
+      }
+      return (await this.refreshInFlight)[md5];
+    }
     if (refresh) return (await this.refreshBlueprints())[md5];
     const maps = await this.getAllBlueprints();
     return maps[md5] ?? (await this.refreshBlueprints())[md5];
@@ -188,5 +207,5 @@ export async function getNewFolderCandidates(songsFolder: string, importedLaterT
 }
 
 export async function listOsuFiles(songFolder: string): Promise<string[]> {
-  return filterFilenamesInDirectory(songFolder, async (fileName) => fileName.endsWith(".osu"));
+  return filterFilenamesInDirectory(songFolder, async (fileName) => /\.osu$/i.test(fileName));
 }

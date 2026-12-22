@@ -19,6 +19,9 @@ import {
   ReplayDisplaySettings,
   ReplayDisplaySettingsStore,
 } from "../../../analysis/replay-display-settings";
+import { ComparisonStage, type ComparisonScope } from "./ComparisonStage";
+import type { ClipExportSettingsStore } from "../../../analysis/clip-export-settings";
+import type { GameSimulator } from "../../../common/game/GameSimulator";
 import type { ClipExportOptions } from "../../../manager/clip-export-types";
 
 type CaptureLayers = Pick<
@@ -29,6 +32,9 @@ type CaptureLayers = Pick<
   | "showReplayCursor"
   | "showAnalysisCursor"
   | "showComparisonCursor"
+  | "splitComparison"
+  | "secondaryComparison"
+  | "swapComparison"
   | "displaySettings"
 >;
 
@@ -132,21 +138,95 @@ export class AnalysisStage {
     if (!this.captureLayers) this.applyFrame(this.liveFrame);
   }
 
+  private simulator?: GameSimulator;
+  private comparison?: ComparisonStage;
+  private createComparison?: () => ComparisonScope;
+  private clips?: ClipExportSettingsStore;
+  private previousKeys?: { length: KeyOverlayLength; windowDuration: number };
+
+  configureComparison(simulator: GameSimulator, clips: ClipExportSettingsStore, create: () => ComparisonScope) {
+    this.simulator = simulator;
+    this.clips = clips;
+    this.createComparison = create;
+  }
+
+  releaseComparison() {
+    this.restoreSingle();
+    this.comparison?.clear();
+  }
+
+  private newComparison(simulator: GameSimulator, create: () => ComparisonScope) {
+    return new ComparisonStage(this.stage, this.playfield, simulator, create(), {
+      keys: this.keyPressOverlayPreparer, hud: this.foregroundHUDPreparer,
+    });
+  }
+
+  private restoreSingle() {
+    if (!this.comparison?.active) return;
+    this.comparison.hide();
+    this.overlayBounds = this.keyPressOverlayPreparer.keyPressOverlay.bounds;
+    this.foregroundHUDPreparer.container.visible = true;
+    this.frame = undefined;
+    this.applyFrame(this.captureLayers ? EXPORT_STAGE_FRAME : this.liveFrame);
+  }
+
+  private syncPreviewKeys(active: boolean) {
+    if (active && !this.previousKeys) {
+      const { length, windowDuration } = this.keyPressOverlayPreparer.keyPressOverlay;
+      this.previousKeys = { length, windowDuration };
+      this.setKeyOverlayLength(this.clips?.preview$.value?.displaySettings.keyOverlayLength ?? length);
+      this.applyFrame(this.liveFrame);
+    } else if (!active && this.previousKeys) {
+      this.setKeyOverlayLength(this.previousKeys.length, this.previousKeys.windowDuration);
+      this.previousKeys = undefined;
+      this.applyFrame(this.liveFrame);
+    }
+  }
+
   updateAnalysisStage() {
     // Maybe resizing should also be push based (with some debouncing)
     if (!this.captureLayers) this.resizeTo();
-    this.playfield.updatePlayfield();
+    const preview = this.captureLayers ? undefined : this.clips?.preview$.value;
+    const display = preview?.displaySettings ?? this.replayDisplaySettingsStore.settings;
+    if (!this.captureLayers) this.syncPreviewKeys(!!preview);
+    const options = this.captureLayers?.options ?? preview;
+    const state = this.simulator?.replayComparison$.value;
+    const layout = this.simulator?.comparisonLayout$.value;
+    const secondary = options ? options.secondaryComparison : layout?.mode === "secondary";
+    const split = options ? options.splitComparison : layout?.mode === "split";
+    if ((split || secondary) && state?.status === "READY" && state.playback && this.simulator && this.createComparison) {
+      this.comparison ??= this.newComparison(this.simulator, this.createComparison);
+      const settings = liveHudSettings(this.captureLayers?.settings ?? display);
+      if (options) {
+        settings.keyOverlapEnabled = options.showKeys;
+        settings.hitErrorBarEnabled = options.showHitErrorBar ?? options.showTiming;
+      }
+      const stage = this.captureLayers
+        ? { widthPx: EXPORT_STAGE_FRAME.width, heightPx: EXPORT_STAGE_FRAME.height }
+        : { widthPx: this.screenWidth, heightPx: this.screenHeight };
+      this.comparison.update(state, stage, secondary ? "secondary" : "split",
+        options?.swapComparison ?? layout?.swapped ?? false, settings, options);
+      return;
+    }
+    if (this.captureLayers && (split || secondary)) throw new Error("The comparison is unavailable for capture");
+    this.restoreSingle();
+    // The Compare panel reads B's pp from the lane in every view, including after a ruleset switch rebuilds the pair.
+    if (!this.captureLayers && state?.status === "READY" && state.playback && this.simulator && this.createComparison) {
+      this.comparison ??= this.newComparison(this.simulator, this.createComparison);
+      this.comparison.prepare(state);
+    }
+    this.playfield.updatePlayfield(options ?? (layout?.mode === "focus" ? { showComparisonCursor: false } : undefined));
     if (this.captureLayers) {
       this.prepareCaptureLayers(this.captureLayers.options, this.captureLayers.settings, true);
       return;
     }
-    const { keyOverlayLength } = this.replayDisplaySettingsStore.settings;
+    const { keyOverlayLength } = display;
     if (this.keyPressOverlayPreparer.keyPressOverlay.length !== keyOverlayLength) {
       this.setKeyOverlayLength(keyOverlayLength);
       this.applyFrame(this.liveFrame);
     }
-    this.foregroundHUDPreparer.updateHUD(liveHudSettings(this.replayDisplaySettingsStore.settings));
-    const keyPressOverlayVisible = this.replayDisplaySettingsStore.settings.keyOverlapEnabled;
+    this.foregroundHUDPreparer.updateHUD(liveHudSettings(display));
+    const keyPressOverlayVisible = display.keyOverlapEnabled;
     if (!keyPressOverlayVisible && this.keyPressOverlayPreparer.container.visible) {
       // The overlay listens for wheel input on window. Clear its hover state as
       // it is hidden so it cannot keep seeking or zooming after disappearing.
@@ -171,17 +251,19 @@ export class AnalysisStage {
     const bar = this.foregroundHUDPreparer.hitErrorBar.container;
     const previous = [keys.visible, timing.visible, bar.visible];
     const capture = { options, settings };
+    this.restoreSingle();
     this.captureLayers = capture;
     const restoreKeyOverlayLength = this.useCaptureKeyOverlayLength(options, settings);
     this.applyFrame(EXPORT_STAGE_FRAME);
     return {
       dispose: () => {
         if (this.captureLayers !== capture) return;
+        this.restoreSingle();
         this.captureLayers = undefined;
         restoreKeyOverlayLength();
         try {
           this.applyFrame(this.liveFrame);
-          this.foregroundHUDPreparer.updateHUD(liveHudSettings(this.replayDisplaySettingsStore.settings));
+          this.foregroundHUDPreparer.updateHUD(liveHudSettings(this.clips?.preview$.value?.displaySettings ?? this.replayDisplaySettingsStore.settings));
         } finally {
           [keys.visible, timing.visible, bar.visible] = previous;
           this.updateCaptureTransforms();
@@ -232,7 +314,7 @@ export class AnalysisStage {
     render: () => T,
     settings: Readonly<ReplayDisplaySettings> = this.replayDisplaySettingsStore.settings,
   ): T {
-    if (this.captureLayers) return this.withCaptureCursors(options, render);
+    if (this.captureLayers) return this.comparison?.active ? render() : this.withCaptureCursors(options, render);
     const keys = this.keyPressOverlayPreparer.container;
     const timing = this.foregroundHUDPreparer.stats;
     const bar = this.foregroundHUDPreparer.hitErrorBar.container;
@@ -249,7 +331,7 @@ export class AnalysisStage {
       [keys.visible, timing.visible, bar.visible] = previous;
       restoreKeyOverlayLength();
       this.applyFrame(this.liveFrame);
-      this.foregroundHUDPreparer.updateHUD(liveHudSettings(this.replayDisplaySettingsStore.settings));
+      this.foregroundHUDPreparer.updateHUD(liveHudSettings(this.clips?.preview$.value?.displaySettings ?? this.replayDisplaySettingsStore.settings));
       this.updateCaptureTransforms();
     }
   }

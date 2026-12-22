@@ -16,12 +16,14 @@ export function RulesetSwitch({ preview }: { preview?: "Stable" | "Lazer" } = {}
   const lazerAvailable = useObservable(() => gameSimulator.lazerAvailable$, false);
   const replay = gameSimulator.getPrimaryReplay();
   const previewing = preview !== undefined;
+  const pair = gameSimulator.replayComparison$?.value;
+  const comparing = !previewing && pair?.status === "READY" && pair.sourceKind === "replay";
   const sourceRuleset = replay && !previewing ? (isLazerReplay(replay) ? "lazer" : "stable") : undefined;
   const rulesets: ReplayAnalysisRuleset[] = ["stable", "lazer"];
   return (
     <Box
       role="group"
-      aria-label="Analysis ruleset"
+      aria-label={comparing ? "Replay A analysis ruleset" : "Analysis ruleset"}
       sx={{
         flex: "none",
         display: "grid",
@@ -43,7 +45,7 @@ export function RulesetSwitch({ preview }: { preview?: "Stable" | "Lazer" } = {}
             aria-pressed={selected}
             aria-label={original ? `${label}, original replay mode` : label}
             title={
-              previewing ? undefined : original ? `${label} · Original replay mode` : `Analyze replay using ${label}`
+              previewing ? undefined : comparing ? `Analyze A using ${label}. B keeps its own rules.` : original ? `${label} · Original replay mode` : `Analyze replay using ${label}`
             }
             onClick={previewing ? undefined : () => gameSimulator.setRulesetFocus(ruleset)}
             onMouseDown={preventPointerFocus}

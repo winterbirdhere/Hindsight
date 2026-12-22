@@ -1,6 +1,6 @@
 import { useId, useState, type CSSProperties } from "react";
 import { Tooltip } from "@mui/material";
-import { FULL_MAP_MOD_ICONS } from "../../../assets/full-map-mod-icons";
+import { fullMapModIcon } from "../../../assets/full-map-mod-icons";
 import { buildFullMapReplayMods } from "../../services/analysis/full-map-analysis-view-model";
 import type { LibraryFilter, LibraryFilterField } from "../../../../../shared/library-query";
 import { conflictingMod, requiredModsConflict } from "../../../../../shared/library-mod-filter";
@@ -131,7 +131,7 @@ function Mods({ value, onChange }: { value: ModFilter | null; onChange: Change }
                 }}
               >
                 {artwork ? (
-                  <img src={FULL_MAP_MOD_ICONS[artwork.mod]} alt="" draggable={false} />
+                  <img src={fullMapModIcon(artwork.mod)} alt="" draggable={false} />
                 ) : (
                   <span aria-hidden="true" className="lib-filter-mod-fallback">
                     {acronym}

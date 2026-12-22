@@ -20,6 +20,10 @@ export class GameplayClock {
   public playbackRate$: BehaviorSubject<number>;
 
   public seeked$: Subject<number>;
+  /** User navigation and ownership changes end temporary playback. Audio alignment does not. */
+  readonly navigation$ = new Subject<void>();
+  previewStartMs?: number;
+  sectionRestartMs?: number;
   /** Blocks external gesture handlers while the recorder owns transport. */
   public controlsLocked = false;
 
@@ -127,7 +131,7 @@ export class GameplayClock {
     if (this.isPlaying) return;
 
     if (this.timeElapsedInMs >= this.durationInMs) {
-      this.seekTo(0);
+      this.seekTo(this.playbackBoundary === undefined ? this.sectionRestartMs ?? 0 : 0);
     }
     this.lastUpdateTimeInMs = getNowInMs();
     this.isPlaying = true;
@@ -186,10 +190,15 @@ export class GameplayClock {
   seekTo(timeInMs: number) {
     if (this.offlineCapture) throw new Error("Offline capture owns the paused clock");
     if (!Number.isFinite(timeInMs)) return;
+    this.navigation$.next();
     timeInMs = Math.min(this.durationInMs, Math.max(0, timeInMs));
     this.timeElapsedInMs = timeInMs;
     this.lastUpdateTimeInMs = getNowInMs();
     this.seeked$.next(timeInMs);
+  }
+
+  realignAudio() {
+    this.seeked$.next(this.timeElapsedInMs);
   }
 
   /** Set exact export timestamps without seeking audio or advancing with wall time. */
@@ -227,6 +236,9 @@ export class GameplayClock {
   }
 
   clear() {
+    this.navigation$.next();
+    this.previewStartMs = undefined;
+    this.sectionRestartMs = undefined;
     // Invalidates a stale export owner when a replay is torn down.
     this.offlineCapture = undefined;
     this.pause();

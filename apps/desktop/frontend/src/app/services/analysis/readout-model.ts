@@ -4,6 +4,7 @@ import type { LivePerformance } from "./performance/PerformanceTimelineService";
 import type { ReplayDisplaySettings } from "./replay-display-settings";
 import { buildFullMapReplayMods } from "./full-map-analysis-view-model";
 import { formatStarRating } from "../../utils/format-star-rating";
+import type { PerformancePoint } from "@rewind/osu-performance/protocol";
 import { REWIND_COLORS } from "../../styles/tokens";
 
 /** The simulator's formatted timing readouts at the current time. */
@@ -82,14 +83,7 @@ export function buildReadoutModel(input: ReadoutInput): ReadoutModel {
     mods: buildFullMapReplayMods(input.mods ?? [], input.lazerMods ?? []).map((mod) => mod.acronym).join("") || "NM",
     ruleset: input.ruleset === "lazer" ? "Lazer" : "Stable",
   };
-  const point = performance?.point;
-  const performanceBlock =
-    settings.performancePointsEnabled || settings.starRatingEnabled
-      ? {
-          ...(settings.performancePointsEnabled ? { pp: point ? point.pp.toFixed(1) : "—" } : {}),
-          ...(settings.starRatingEnabled && point ? { stars: formatStarRating(point.sr) } : {}),
-        }
-      : undefined;
+  const performanceBlock = buildPerformanceBlock(performance?.point, settings);
   const rows: ReadoutRow[] = [];
   if (settings.unstableRateEnabled) rows.push({ key: "ur", label: "UR", value: timing?.ur ?? "—" });
   if (settings.timingBiasEnabled) {
@@ -125,4 +119,22 @@ export function buildReadoutModel(input: ReadoutInput): ReadoutModel {
       judgements.push({ key: "sliderEnd", label: "End", count: count(stats.sliderEndMissCount), color: REWIND_COLORS.sliderEnd });
   }
   return { identity, performance: performanceBlock, rows, judgements };
+}
+
+/** Split already shows the shared difficulty on A. Leave no empty column if pp is off. */
+export function autoplayColumn(performance: ReadoutModel["performance"], split: boolean): ReadoutModel["performance"] {
+  if (!split) return performance;
+  return performance?.pp === undefined ? undefined : { pp: performance.pp };
+}
+
+/** The pp and star text the stats column shows for one point, or undefined when settings hide both. */
+export function buildPerformanceBlock(
+  point: PerformancePoint | undefined,
+  settings: Pick<ReadoutSettings, "performancePointsEnabled" | "starRatingEnabled">,
+): ReadoutModel["performance"] {
+  if (!settings.performancePointsEnabled && !settings.starRatingEnabled) return undefined;
+  return {
+    ...(settings.performancePointsEnabled ? { pp: point ? point.pp.toFixed(1) : "—" } : {}),
+    ...(settings.starRatingEnabled && point ? { stars: formatStarRating(point.sr) } : {}),
+  };
 }

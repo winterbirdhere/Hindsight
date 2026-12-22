@@ -66,7 +66,7 @@ export class ErrorOutlinePreparer {
     let usedLabels = 0;
     // An exported clip never has the outline; the clock is locked for as long as an export runs. And it is for
     // watching: while playback is paused there is none, so a paused frame shows the replay and nothing over it.
-    if (!this.gameClock.controlsLocked && this.gameClock.isPlaying) {
+    if (!this.gameClock.controlsLocked && this.gameClock.previewStartMs === undefined && this.gameClock.isPlaying) {
       const time = this.gameClock.timeElapsedInMs;
       const rate = this.gameClock.playbackRate;
       for (const target of this.store.targets) {

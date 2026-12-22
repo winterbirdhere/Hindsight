@@ -1,5 +1,7 @@
 import { Loader } from "@pixi/loaders";
-import { Texture } from "pixi.js";
+import { BaseTexture, Texture } from "@pixi/core";
+import { BaseTextureCache, TextureCache } from "@pixi/utils";
+import { readdir } from "fs/promises";
 import { DEFAULT_SKIN_TEXTURE_CONFIG, OsuSkinTextures } from "@rewind/osu/skin";
 import { inject, injectable } from "inversify";
 import { Skin, SkinTexturesByKey } from "../../../model/Skin";
@@ -41,6 +43,9 @@ const OSU_DEFAULT_SKIN_ID: SkinId = { source: "rewind", name: "OsuDefaultSkin" }
 export class SkinLoader {
   skins: { [key: string]: Skin };
   skinElementCounter = 0;
+  private scan = 0;
+  private readonly cachedFolders = new Map<string, { path: string; scan: number }>();
+  private readonly requests = new Map<string, symbol>();
 
   // Maybe generalize it to skinSource or something
   // TODO: Maybe just load into TextureManager
@@ -54,6 +59,7 @@ export class SkinLoader {
   // TODO: AppResourcesPath and get the included Rewind Skins
 
   async loadSkinList() {
+    this.scan++;
     const folder = this.osuFolderService.getOsuFolder();
     if (!folder) return [];
     return SkinFolderReader.listSkinsInFolder(join(folder, "Skins"), {
@@ -101,7 +107,28 @@ export class SkinLoader {
   // force such like reloading
   async loadSkin(skinId: SkinId, forceReload?: boolean): Promise<Skin> {
     const id = `${skinId.source}/${skinId.name}`;
-    if (this.skins[id] && !forceReload) {
+    const folder = this.resolveToPath(skinId);
+    const scan = this.scan;
+    const request = Symbol(id);
+    this.requests.set(id, request);
+    const checkCurrent = () => {
+      if (this.requests.get(id) !== request || this.resolveToPath(skinId) !== folder) {
+        throw new Error("Skin request superseded");
+      }
+    };
+    const local = skinId.source === "osu";
+    if (local) {
+      // A partial skin may contain only sounds, images or a configuration.
+      // The resolver itself treats a missing folder like an optional missing skin.ini.
+      const entries = await readdir(folder, { withFileTypes: true });
+      checkCurrent();
+      if (!entries.some(entry => entry.isFile() && /^(?:skin\.ini|.+\.(?:png|wav|ogg|mp3))$/i.test(entry.name))) {
+        throw new Error(`No skin assets found in ${skinId.name}`);
+      }
+    }
+    const cached = this.cachedFolders.get(id);
+    const fresh = !local || (cached?.path === folder && cached.scan === scan);
+    if (this.skins[id] && fresh && !forceReload) {
       console.info(`Skin ${id} is already loaded, using the one in cache`);
       return this.skins[id];
     }
@@ -109,7 +136,7 @@ export class SkinLoader {
     const loader = new Loader();
     try {
       const osuDefaultSkinResolver = await SkinFolderReader.getSkinResolver(this.resolveToPath(OSU_DEFAULT_SKIN_ID));
-      const skinResolver = await SkinFolderReader.getSkinResolver(this.resolveToPath(skinId));
+      const skinResolver = await SkinFolderReader.getSkinResolver(folder);
 
       const { config } = skinResolver;
 
@@ -117,7 +144,7 @@ export class SkinLoader {
       const files = await Promise.all(
         skinTextureKeys.map(async (key) => {
           const textureKey = key as OsuSkinTextures;
-          const resolvers = [{ folderPath: this.resolveToPath(skinId), resolver: skinResolver }];
+          const resolvers = [{ folderPath: folder, resolver: skinResolver }];
           // This optional overlay belongs to the selected skin. Borrowing the
           // default middle would change custom cursors that intentionally omit it.
           if (textureKey !== "CURSOR_MIDDLE") {
@@ -150,23 +177,31 @@ export class SkinLoader {
           // `Loader` will die if the same `name` gets used twice therefore the unique skinElementCounter
           // Maybe even use a timestamp
           const name = `${this.skinElementCounter++}/${skinName}/${stl.key}-${index}`;
-          loader.add(name, path);
+          const reload = local && (this.skins[id] || forceReload) && path.startsWith("file:");
+          loader.add(name, reload ? `${path}?refresh=${this.skinElementCounter}` : path);
           queueFiles.push({ key: stl.key as OsuSkinTextures, name, embeddedFallback: stl.embeddedFallback });
         });
       });
 
       await startLoading(loader, skinName);
+      checkCurrent();
 
       queueFiles.forEach((file) => {
         if (!(file.key in textures)) textures[file.key] = [];
         const texture = loader.resources[file.name].texture as Texture;
         if (!texture?.valid || !texture.baseTexture?.valid) throw new Error(`Could not load skin image ${file.name}`);
+        // Skin owns these references. Do not pin every revision in Pixi's global caches.
+        for (const key of [file.name, loader.resources[file.name].url]) {
+          if (TextureCache[key] === texture) Texture.removeFromCache(key);
+          if (BaseTextureCache[key] === texture.baseTexture) BaseTexture.removeFromCache(key);
+        }
         // The embedded official files are @2x PNGs but data URLs contain no
         // filename suffix from which Pixi could infer their resolution.
         if (file.embeddedFallback) texture.baseTexture.setResolution(2);
         textures[file.key]?.push(texture);
       });
 
+      this.cachedFolders.set(id, { path: folder, scan });
       return (this.skins[id] = new Skin(config, textures));
     } catch (error) {
       // Each Pixi loader image owns a new texture/base texture. Retain any

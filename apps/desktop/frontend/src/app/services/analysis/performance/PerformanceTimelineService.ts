@@ -10,7 +10,8 @@ import {
   performanceAt,
   starRatingAt,
 } from "@rewind/osu-performance/protocol";
-import type { PerformanceMode, ReplayPerformanceInput } from "@rewind/osu-performance/types";
+import type { PerformanceMode } from "@rewind/osu-performance/types";
+import type { ReplayPerformanceInput } from "./replay-performance-input";
 import type { ReplayAnalysisRuleset } from "@osujs/core";
 import { BehaviorSubject, Subscription } from "rxjs";
 import { decomposeStarRating, type AdditiveSrBreakdown } from "./sr-breakdown";
@@ -31,6 +32,10 @@ export interface LivePerformance {
 export interface FullMapPerformance {
   status: "loading" | "ready" | "unavailable";
   pp?: number;
+  /** Qualifications for the displayed PP only. SR has its own mod treatment. */
+  withoutRelax?: boolean;
+  comboEstimate?: boolean;
+  partialPrefix?: boolean;
   /** The highest PP the replay reached on the way; the final PP can be lower after a late miss. */
   peakPp?: number;
   /** What the engine gives the same play as a full combo (every miss a 300); absent until it has answered. */
@@ -45,6 +50,13 @@ export interface FullMapPerformance {
 @injectable()
 export class PerformanceTimelineService {
   public readonly changed$ = new BehaviorSubject(0);
+  // The second play needs its own cancellation scope, even in the same window.
+  static forComparison(): PerformanceTimelineService {
+    const service = new PerformanceTimelineService();
+    service.comparison = true;
+    return service;
+  }
+  private comparison = false;
   private generation = 0;
   private timelines: PerformanceTimeline[] = [];
   private inputs: readonly ReplayPerformanceInput[] = [];
@@ -67,7 +79,8 @@ export class PerformanceTimelineService {
     this.libraryTimelines.clear();
     this.libraryFcTimelines.clear();
     this.librarySummaries.clear();
-    ipcRenderer.send(PERFORMANCE_CANCEL_CHANNEL);
+    if (this.comparison) ipcRenderer.send(PERFORMANCE_CANCEL_CHANNEL, "comparison");
+    else ipcRenderer.send(PERFORMANCE_CANCEL_CHANNEL);
     this.changed$.next(this.changed$.value + 1);
   }
 
@@ -83,7 +96,7 @@ export class PerformanceTimelineService {
       const response: PerformanceResponse = await ipcRenderer.invoke(PERFORMANCE_CALCULATE_CHANNEL, {
         beatmap,
         calculations: inputs.map(({ mode, mods, states }) => ({ mode, mods, states })),
-      });
+      }, ...(this.comparison ? ["comparison"] : []));
       if (generation !== this.generation) return;
       if (!response.ok || response.engineVersion !== PERFORMANCE_ENGINE_VERSION || !response.timelines) {
         this.error = response.error ?? "Performance engine is unavailable";
@@ -94,7 +107,7 @@ export class PerformanceTimelineService {
         if (!timeline.error) this.libraryTimelines.set(timeline.mode, libraryEndpoint(timeline));
       }
       // An extra, asked afterwards: the replay's own values never wait for it.
-      void this.loadFullCombo(generation, beatmap, inputs);
+      if (!this.comparison) void this.loadFullCombo(generation, beatmap, inputs);
     } catch (error) {
       if (generation === this.generation) this.error = error instanceof Error ? error.message : String(error);
     } finally {
@@ -205,10 +218,16 @@ export class PerformanceTimelineService {
     const peakPp = timeline.points.reduce((peak, point) => (Number.isFinite(point.pp) && point.pp > peak ? point.pp : peak), pp);
     const fullComboPp = this.fullComboPp.get(timeline.mode);
     const effectiveMissCount: unknown = timeline.effectiveMissCount;
+    const limitations = input?.limitationKinds ?? [];
     return {
       status: "ready",
       pp,
       peakPp,
+      ...(input?.mods.some((mod) => mod.acronym === "RX") ? { withoutRelax: true } : {}),
+      ...(input?.mode === "stable" && limitations.some((kind) => kind !== "incomplete-prefix")
+        ? { comboEstimate: true }
+        : {}),
+      ...(limitations.includes("incomplete-prefix") ? { partialPrefix: true } : {}),
       ...(fullComboPp !== undefined ? { fullComboPp } : {}),
       ...(typeof effectiveMissCount === "number" && Number.isFinite(effectiveMissCount) && effectiveMissCount >= 0
         ? { effectiveMissCount }

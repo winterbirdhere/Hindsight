@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { formatStarRating } from "../../utils/format-star-rating";
 import {
   LibraryArtwork, LibraryCombo, LibraryReplayMods, libraryConfirmedFC, libraryComboLabel, libraryGradeColor,
   libraryLength, libraryNumber, libraryRelativeDate, type ReplayItemProps,
@@ -6,7 +7,7 @@ import {
 import { LIBRARY_LIST_COLUMNS, type LibraryListColumn } from "./library-list-layout";
 import { LibraryButton, LibraryIcon } from "./library-view-controls";
 import { ANALYSIS_LABELS } from "./library-view-types";
-import { libraryGrade, libraryPlaybackHint, libraryPrimaryPp, libraryResultDescription } from "./library-score-format";
+import { libraryAccuracy, libraryGrade, libraryPlaybackHint, libraryPrimaryPp, libraryResultDescription } from "./library-score-format";
 
 interface LibraryListRowProps extends ReplayItemProps {
   listColumns?: readonly LibraryListColumn[];
@@ -69,9 +70,9 @@ export function LibraryReplayRow({
         break;
     }
     const value = item.values[key];
-    const digits = key === "acc" || key === "sr" ? 2 : key === "ur" ? 1 : 0;
+    const digits = key === "ur" ? 1 : 0;
     const unit = key === "acc" ? "%" : key === "sr" ? " ★" : key === "bpm" ? " bpm" : key === "ur" ? " UR" : " pp";
-    return libraryNumber(value, digits) + (pin && Number.isFinite(value) ? unit : "");
+    return (key === "sr" ? formatStarRating(value) : key === "acc" ? libraryAccuracy(item) : libraryNumber(value, digits)) + (pin && Number.isFinite(value) ? unit : "");
   }
 
   return <div

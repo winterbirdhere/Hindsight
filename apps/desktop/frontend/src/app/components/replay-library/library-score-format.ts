@@ -1,5 +1,6 @@
 import type { LibraryQueryItem } from "../../../../../shared/library-query";
 import { REWIND_COLORS as c } from "../../styles/tokens";
+import { accuracyPercent } from "../../utils/client-accuracy";
 
 /** An explicit null is an unresolved result, even if a recorded outcome exists.
  * Only older rows omit result and use the former recorded/confirmed combo rule. */
@@ -71,6 +72,12 @@ export function libraryNumber(value: number | null | undefined, digits = 0): str
   return value === null || value === undefined || !Number.isFinite(value)
     ? "—"
     : value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+/** Without its sign, or a dash; the play's own client decides how the last digit is written. */
+export function libraryAccuracy({ recordingClient, values: { acc } }: LibraryQueryItem): string {
+  return libraryNumber(
+    acc === null ? null : accuracyPercent(acc / 100, recordingClient === "lazer" ? "lazer" : "stable"), 2);
 }
 
 export function libraryRelativeDate(value: number | null, now = Date.now()) {

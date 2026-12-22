@@ -1,4 +1,5 @@
 import type { ComponentMechanism } from "../../../../../../../libs/osu/core/src/gameplay/error-analysis/ComponentMechanisms";
+import type { CircleMechanism } from "../../../../../../../libs/osu/core/src/gameplay/error-analysis/CircleMechanisms";
 import type { ReplayDisplaySettings } from "../../services/analysis/replay-display-settings";
 
 export interface CauseDetail {
@@ -48,6 +49,7 @@ function playerLabels(codes: readonly string[], headline: string): string[] {
 export function presentCause(
   mechanisms: readonly ComponentMechanism[],
   displayMode: ReplayDisplaySettings["errorCauseDisplay"] = "concise",
+  primaryOnly = false,
 ): CausePresentation | undefined {
   if (
     !mechanisms.length ||
@@ -70,6 +72,25 @@ export function presentCause(
   const labels = mechanisms.flatMap((mechanism) => playerLabels(mechanism.codes, mechanism.headline));
   const distinctLabels = [...new Set(labels)];
   if (!distinctLabels.length || distinctLabels.length > 2) return undefined;
+  if (primaryOnly && (distinctLabels.length > 1 || new Set(mechanisms.flatMap((m) => m.codes)).size > 1)) {
+    // A parent may list two independent contributions in chronological order. Only a matching
+    // attribution decision identifies a winner. An inherited diagnosis belongs to a different press.
+    const mechanism: CircleMechanism = mechanisms[0];
+    const primary = mechanism.diagnostics?.primary;
+    if (mechanisms.length !== 1 || mechanism.parentEvidence || mechanism.chain?.chained ||
+        !primary || distinctLabels.length !== 2 || mechanism.codes.length !== 2) return undefined;
+    const ranked = [primary.rawOpportunityComparison, primary.unconsumedContextComparison, primary].some((source) => {
+      const ranking = source?.ranking;
+      const chosen = ranking?.attribution?.roles?.chosenInputId;
+      if (!chosen || ranking?.selected?.length !== 2) return false;
+      const winner = ranking.selected[0].attribution;
+      return winner?.inputId === chosen && winner.selectedCodes[0] === mechanism.codes[0] &&
+        ranking.selected.every((item, index) => item.code === mechanism.codes[index] &&
+          playerLabels([item.code], item.headline).join(" · ") === distinctLabels[index]);
+    });
+    // Pair-wide prose or metrics cannot be assigned to one member.
+    return ranked ? { labels: [distinctLabels[0]] } : undefined;
+  }
   // Detail is supplied by the diagnosis policy. Never use diagnostic prose or
   // select between competing observations by label, array order or unit size.
   const details = new Map<string, CauseDetail>();
@@ -103,7 +124,7 @@ export function presentCause(
   const startCause = chainStartMs !== undefined ? mechanisms.find((mechanism) => mechanism.chain?.chained)?.chain?.cause : undefined;
   const startLabels =
     startCause?.codes?.length && startCause.headline?.trim() ? [...new Set(playerLabels(startCause.codes, startCause.headline))] : [];
-  const chainCause = startLabels.length && startLabels.length <= 2 ? startLabels : undefined;
+  const chainCause = startLabels.length && startLabels.length <= (primaryOnly ? 1 : 2) ? startLabels : undefined;
 
   return {
     labels: distinctLabels,

@@ -52,6 +52,8 @@ export interface EndScreenScoreInput {
   fullMap: FullMapPerformance;
   unstableRate?: number;
   lastFrameTimeMs: number;
+  /** Simulator's terminal scoring cutoff, after any Easy retries. */
+  failureTimeMs?: number;
 }
 
 export const STABLE_MOD_ORDER: readonly string[] = [
@@ -96,6 +98,7 @@ export function buildEndScreenScore({
   fullMap,
   unstableRate,
   lastFrameTimeMs,
+  failureTimeMs,
 }: EndScreenScoreInput): EndScreenScore {
   const client = endScreenClient(replay);
   const failed = completion === "failed";
@@ -109,7 +112,7 @@ export function buildEndScreenScore({
     pp: ready && !failed ? fullMap.pp : undefined,
     ur: unstableRate,
   };
-  if (failed) score.failedAtMs = replay.lifeBar?.find((point) => point.health === 0)?.time ?? lastFrameTimeMs;
+  if (failed) score.failedAtMs = failureTimeMs ?? lastFrameTimeMs;
 
   const header = replay.statistics;
   if (client === "lazer" && (!header || !replay.lazerScoreMetadata?.statistics)) {

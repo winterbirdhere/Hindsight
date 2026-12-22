@@ -1,3 +1,5 @@
+import { starHundredths } from "../../../utils/format-star-rating";
+
 type RawSrBreakdown = {
   total: number;
   aim: number;
@@ -99,7 +101,7 @@ function allocateIntegerUnits(total: number, weights: number[]): number[] {
 }
 
 function floorToHundredths(value: number): number {
-  return Math.floor((finiteNonNegative(value) + Number.EPSILON) * 100);
+  return starHundredths(finiteNonNegative(value));
 }
 
 function finiteNonNegative(value: number): number {

@@ -11,6 +11,10 @@ import { assertSourceUnchanged, sameSourceStamp, sourceStamp } from "./sources/s
 import { LibraryArtworkCache } from "./library-artwork-cache";
 import type { LibraryArtworkSelection } from "./sources/lazer-source";
 
+// A 1440p PNG can exceed 8 MiB. Bound local reads separately from decoded
+// dimensions and the much smaller thumbnail sent to the renderer.
+const MAX_ARTWORK_SOURCE_BYTES = 16 * 1024 * 1024;
+
 export interface LibraryPassiveBlob { path: string; sha256: string }
 export interface LibraryPassiveSelection {
   replayId: string; revision: string;
@@ -113,7 +117,7 @@ export async function hasVerifiedStableArtwork(map:{songsRoot:string;path:string
   const resource=await readVerifiedLibraryResource(actual.path,{md5:map.md5,maxBytes:16*1024*1024},signal,checkpoint);
   const background=await backgroundName(resource.bytes,checkpoint);if(!background)return false;
   const imageRoot=dirname(actual.path),imagePath=resolve(imageRoot,assetName(background)),imageActual=await contained(imageRoot,imagePath);
-  const image=await readVerifiedLibraryResource(imageActual.path,{maxBytes:8*1024*1024},signal,checkpoint);dimensions(image.bytes);
+  const image=await readVerifiedLibraryResource(imageActual.path,{maxBytes: MAX_ARTWORK_SOURCE_BYTES},signal,checkpoint);dimensions(image.bytes);
   await verifiedThumbnail(image,cache,decode);signal.throwIfAborted();
   await currentPath(imageRoot,imagePath,imageActual);await currentPath(map.songsRoot,map.path,actual);signal.throwIfAborted();return true;
 }
@@ -178,8 +182,8 @@ export class LibraryPassiveResources {
     try { imageActual = await contained(imageRoot, imagePath); }
     catch (error) { if (map.kind === "stable" && (error as NodeJS.ErrnoException).code === "ENOENT") { await currentPath(mapRoot, mapPath, actual); await this.current(selection, signal); return undefined; } throw error; }
     const image = expected
-      ? await readManagedLibraryResource(imageRoot, imagePath, {sha256: expected, maxBytes: 8 * 1024 * 1024}, signal, checkpoint)
-      : await readVerifiedLibraryResource(imageActual.path, {maxBytes: 8 * 1024 * 1024}, signal, checkpoint);
+      ? await readManagedLibraryResource(imageRoot, imagePath, {sha256: expected, maxBytes: MAX_ARTWORK_SOURCE_BYTES}, signal, checkpoint)
+      : await readVerifiedLibraryResource(imageActual.path, {maxBytes: MAX_ARTWORK_SOURCE_BYTES}, signal, checkpoint);
     dimensions(image.bytes); await this.checkpoint(signal);
     const result=await verifiedThumbnail(image,this.artworkCache,this.dependencies.thumbnail??thumbnail);signal.throwIfAborted();
     await currentPath(imageRoot, imagePath, imageActual); await currentPath(mapRoot, mapPath, actual); await this.current(selection, signal);

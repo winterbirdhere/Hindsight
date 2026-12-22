@@ -92,10 +92,11 @@ export function memberLabeller(
   errors: readonly ReplayError[],
   causes: ReadonlyMap<string, readonly ComponentMechanism[]>,
   displayMode: ReplayDisplaySettings["errorCauseDisplay"],
+  primaryOnly = false,
 ): (errorIndex: number) => MemberLabel {
   return (errorIndex) => {
     const error = errors[errorIndex];
-    const presentation = presentCause(causes.get(error.id) ?? EMPTY_CAUSES, displayMode);
+    const presentation = presentCause(causes.get(error.id) ?? EMPTY_CAUSES, displayMode, primaryOnly);
     return {
       cause: presentation?.labels.join(" · "),
       type: errorTypeLabel(error),

@@ -1,5 +1,4 @@
 import {
-  Box,
   Button,
   Divider,
   Alert,
@@ -10,24 +9,24 @@ import {
   MenuItem,
   Snackbar,
   Tooltip,
+  useMediaQuery,
 } from "@mui/material";
 import {
   Add,
   AutoAwesome,
   BarChart,
-  Clear,
   Close,
-  CompareArrows,
   Help,
   IosShare,
 } from "@mui/icons-material";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useObservable } from "rxjs-hooks";
+import { ComparisonDock } from "./ComparisonDock";
 import { HelpModalDialog } from "./HelpModal";
 import { FullMapAnalysisDialog } from "./FullMapAnalysisDialog";
-import { ReplayComparisonDialog } from "./ReplayComparisonDialog";
-import { centerUp, DockButtonLabel, dockIconButton, dockTextButton, useDockLabelsHidden } from "./DockIconButtons";
+import { centerUp, CompactComparisonDock, DockButtonLabel, dockIconButton, dockTextButton, useDockLabelsHidden } from "./DockIconButtons";
 import { MoreIcon } from "./icons";
+import { useErrorNavigation } from "../../hooks/error-navigation";
 import { useScreenshot } from "../../hooks/screenshot";
 import { useInspector } from "../../providers/InspectorProvider";
 import { useAnalysisApp, useCommonManagers } from "../../providers/TheaterProvider";
@@ -36,7 +35,7 @@ import { REWIND_COLORS } from "../../styles/tokens";
 import { analyzeFullMap } from "../../services/analysis/full-map-analysis";
 import { buildFullMapAnalysisViewModel } from "../../services/analysis/full-map-analysis-view-model";
 import type { ReplayComparisonState } from "../../services/common/game/GameSimulator";
-import { isHitCircle, isSlider, type ReplayAnalysisRuleset } from "@osujs/core";
+import { isHitCircle, isSlider, type Beatmap, type ReplayAnalysisRuleset } from "@osujs/core";
 import { frontendAPI } from "../../api";
 import type { LibraryComboIdentity, LibraryComboScore } from "../../../../../shared/library-query";
 import { collectReplayAimEvidence } from "../../services/analysis/aim-consistency";
@@ -47,6 +46,25 @@ import { isLazerReplay } from "../../model/OsuReplay";
 import { MIN_CLIP_DURATION_MS } from "../../services/manager/clip-export-types";
 import { LibraryViewerNavigation, useLibraryUi } from "../replay-library-host";
 import { of } from "rxjs";
+
+function drainTimeMs(map: Beatmap, end: number | null, rate: number): number | null {
+  if (end === null || !Number.isFinite(rate) || rate <= 0) return null;
+  let first = Infinity;
+  for (const object of map.hitObjects) {
+    const time = isHitCircle(object) ? object.hitTime : object.startTime;
+    if (Number.isFinite(time)) first = Math.min(first, time);
+  }
+  if (first > end) return null;
+  let duration = end - first;
+  // Parsed breaks are ordered by start time. Clip overlaps to the remaining playable span.
+  let cursor = first;
+  for (const period of map.breakPeriods) {
+    const stop = Math.min(end, period.endTime);
+    duration -= Math.max(0, stop - Math.max(cursor, period.startTime));
+    cursor = Math.max(cursor, stop);
+  }
+  return Math.max(0, duration) / rate;
+}
 
 /** Applied to an action that is off only because no replay is ready; Settings and ⋮ never get it. */
 const noReplayDim = { opacity: 0.38, "&.Mui-disabled": { color: REWIND_COLORS.textBright } } as const;
@@ -94,31 +112,34 @@ function useFullMapCombo(identity: Readonly<LibraryComboIdentity> | undefined) {
 export function ReplayActions({ settings, replayReady = true }: { settings?: ReactNode; replayReady?: boolean } = {}) {
   const { beatmapBackgroundSettingsStore } = useCommonManagers();
   const background = useObservable(() => beatmapBackgroundSettingsStore.settings$, beatmapBackgroundSettingsStore.settings);
+  const { errors, selectError } = useErrorNavigation();
   const libraryUi=useLibraryUi();
   const fullMapRequest=useObservable(()=>libraryUi?.fullMapRequest$??of(0),0);
   const stableSettingsRequest=useObservable(()=>libraryUi?.stableSettingsRequest$??of(0),0);
   const handledLibraryRequest=useRef({fullMap:0,stableSettings:0});
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [replayComparisonOpen, setReplayComparisonOpen] = useState(false);
   const [comparisonErrorOpen, setComparisonErrorOpen] = useState(false);
+  const [libraryComparisonError, setLibraryComparisonError] = useState("");
   const [analysisOpen, setAnalysisOpen] = useState(false);
   // F12 is heard above every screen (see `hooks/screenshot`); the menu only closes for it, and waits out a capture.
   const screenshot = useScreenshot();
   const takingScreenshot = screenshot.capturing;
   const anchorRef = useRef<HTMLElement | null>(null);
   anchorRef.current = anchorEl;
+  const handleClose = useCallback(() => {
+    setAnchorEl(null);
+  }, []);
   const { registerMenu } = screenshot;
   useEffect(() => {
-    registerMenu({ isOpen: () => anchorRef.current !== null, close: () => setAnchorEl(null) });
+    registerMenu({ isOpen: () => anchorRef.current !== null, close: handleClose });
     return () => registerMenu(null);
-  }, [registerMenu]);
+  }, [registerMenu, handleClose]);
   const analyzer = useAnalysisApp();
   const clipState = useObservable(() => analyzer.clipRecorder.state$, analyzer.clipRecorder.state$.value);
   const busy = ["preparing", "recording", "rendering", "saving"].includes(clipState.status);
-  const { exportSession, toggleExport, openSettings } = useInspector();
-  // The titles only explain a button whose label is hidden.
-  const labelHidden = useDockLabelsHidden();
+  const { exportSession, toggleExport, closeExport, openSettings } = useInspector();
+  const narrowComparison = useMediaQuery("(max-width:1159px)");
   const replayEvents = useObservable(() => analyzer.gameSimulator.replayEvents$, []);
   const lazerAvailable = useObservable(() => analyzer.gameSimulator.lazerAvailable$, false);
   const rulesetFocus = useObservable(() => analyzer.gameSimulator.rulesetFocus$, "stable");
@@ -144,14 +165,22 @@ export function ReplayActions({ settings, replayReady = true }: { settings?: Rea
   const replayComparison = useObservable<ReplayComparisonState>(() => analyzer.gameSimulator.replayComparison$, {
     status: "EMPTY",
   });
+  useEffect(() => {
+    const subscription = libraryUi?.comparisonResult$?.subscribe(({ error }) => {
+      const state = analyzer.gameSimulator.replayComparison$.value;
+      // Scenario errors already have a dedicated snackbar. Only surface a thrown
+      // preparation error here if the simulator did not receive one.
+      setLibraryComparisonError(state.status === "ERROR" ? "" : error || "");
+    });
+    return () => subscription?.unsubscribe();
+  }, [analyzer.gameSimulator, libraryUi]);
 
   // Export needs a ready replay long enough for a clip, and no clip being made.
   const exportDisabled =
     busy || !replayReady || !analyzer.gameSimulator.getPrimaryReplay() || analyzer.gameClock.durationInMs < MIN_CLIP_DURATION_MS;
   // The compare actions wait for a ready replay, and for a screenshot in flight.
-  const compareDisabled = takingScreenshot || !replayReady;
+  const compareDisabled = takingScreenshot || !replayReady || busy;
 
-  const handleClose = () => setAnchorEl(null);
   const handleOpenHelp = () => {
     setHelpOpen(true);
     handleClose();
@@ -284,18 +313,22 @@ export function ReplayActions({ settings, replayReady = true }: { settings?: Rea
       },
       replay: {
         lastFrameTimeMs: finalReplayFrame?.time ?? null,
+        savedRank: replay.sourceClient === "stable" ? undefined : replay.lazerScoreMetadata?.rank,
+        failureBasis: analyzer.gameSimulator.getScoringFailureEndpoint()?.basis,
         mods: replay.mods,
         lazerMods: replay.lazerMods,
         sourceRuleset: isLazerReplay(replay) ? "lazer" : "stable",
       },
       beatmap: {
         durationMs: analyzer.gameClock.durationInMs,
+        drainTimeMs: drainTimeMs(beatmap, completionTimeMs, analyzer.gameClock.baseRate),
         completionTimeMs,
         // Trim only the graph axes; analysis sections and completion still include slider tails.
         chartEndTimeMs: chartTimeline.lastObjectStart,
         objectCount: beatmap.hitObjects.length,
         hitCircleCount: beatmap.hitObjects.filter(isHitCircle).length,
         sliderCount: beatmap.hitObjects.filter(isSlider).length,
+        spinnerCount: beatmap.hitObjects.filter((object) => object.type === "SPINNER").length,
         timingPoints: beatmap.controlPointInfo.timingPoints.list.map((point) => ({
           time: point.time,
           beatLength: point.beatLength,
@@ -311,20 +344,16 @@ export function ReplayActions({ settings, replayReady = true }: { settings?: Rea
   }, [analysisOpen, analyzer, replayEvents, rulesetFocus]);
   const handleCompareReplay = async () => {
     handleClose();
+    const owner = analyzer.gameSimulator.getPrimaryReplay();
     const file = await frontendAPI.selectReplayFile(analyzer.osuFolderService.replaysFolder$.getValue());
-    if (!file) return;
-    const state = await analyzer.loadComparisonReplay(file);
-    if (state?.status === "READY") setReplayComparisonOpen(true);
+    if (!file || analyzer.gameSimulator.getPrimaryReplay() !== owner || analyzer.isViewerVisible?.() === false || analyzer.clipRecorder.isBusy) return;
+    if (exportSession) closeExport();
+    await analyzer.loadComparisonReplay(file);
   };
   const handleCompareAutoplay = () => {
     handleClose();
-    setReplayComparisonOpen(false);
+    if (exportSession) closeExport();
     analyzer.compareWithAutoplayReference();
-  };
-  const handleClearReplayComparison = () => {
-    analyzer.clearReplayComparison();
-    setReplayComparisonOpen(false);
-    handleClose();
   };
   useEffect(() => {
     if (analysisOpen && (replayEvents.length === 0 || !analyzer.gameSimulator.getPrimaryReplay())) {
@@ -333,22 +362,15 @@ export function ReplayActions({ settings, replayReady = true }: { settings?: Rea
   }, [analysisOpen, analyzer.gameSimulator, replayEvents]);
   useEffect(() => {
     if (replayComparison.status === "ERROR") setComparisonErrorOpen(true);
-    if (replayComparison.status !== "READY" || replayComparison.sourceKind !== "replay") {
-      setReplayComparisonOpen(false);
-    }
   }, [replayComparison]);
 
+  const compact = narrowComparison && replayComparison.status === "READY";
+  const labelHidden = useDockLabelsHidden() || compact;
   return (
-    <>
+    <CompactComparisonDock.Provider value={compact}>
       <HelpModalDialog isOpen={helpOpen} onClose={() => setHelpOpen(false)} />
-      {replayComparison.status === "READY" && replayComparison.sourceKind === "replay" && (
-        <ReplayComparisonDialog
-          open={replayComparisonOpen}
-          state={replayComparison}
-          onClose={() => setReplayComparisonOpen(false)}
-          onClear={handleClearReplayComparison}
-        />
-      )}
+      <Snackbar open={!!libraryComparisonError} message={`Couldn’t compare replays. ${libraryComparisonError}`}
+        autoHideDuration={6500} onClose={() => setLibraryComparisonError("")} />
       <Snackbar
         open={comparisonErrorOpen && replayComparison.status === "ERROR"}
         autoHideDuration={6500}
@@ -374,42 +396,17 @@ export function ReplayActions({ settings, replayReady = true }: { settings?: Rea
           onOpenReplayAt={(timeMs) => {
             // A clip export drives the clock itself until it is done.
             if (analyzer.clipRecorder.isBusy) return;
-            analyzer.gameClock.seekTo(timeMs);
+            // A miss or slider break opens as its incident, like a click in the incident list.
+            const errorIndex = errors.findIndex((error) => error.time === timeMs);
+            if (errorIndex >= 0) selectError(errorIndex);
+            else analyzer.gameClock.seekTo(timeMs);
             setAnalysisOpen(false);
           }}
           onClose={() => setAnalysisOpen(false)}
         />
       )}
       {replayComparison.status === "READY" && (
-        <Tooltip title={`Exit comparison with ${replayComparison.secondary.label}`}>
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<Clear />}
-            aria-label="Exit replay comparison"
-            onClick={handleClearReplayComparison}
-            sx={{
-              height: 28,
-              minWidth: { xs: 26, lg: "auto" },
-              px: { xs: 0.5, lg: 1 },
-              whiteSpace: "nowrap",
-              fontSize: 12,
-              fontWeight: 500,
-              color: REWIND_COLORS.textPrimary,
-              backgroundColor: "rgba(255,255,255,0.05)",
-              borderColor: "rgba(255,255,255,0.18)",
-              "& .MuiButton-startIcon": { mr: { xs: 0, lg: 0.75 }, ml: 0, "& svg": { fontSize: 15 } },
-              "&:hover": {
-                backgroundColor: "rgba(255,255,255,0.09)",
-                borderColor: "rgba(255,255,255,0.32)",
-              },
-            }}
-          >
-            <Box component="span" sx={{ display: { xs: "none", lg: "inline" } }}>
-              Exit comparison
-            </Box>
-          </Button>
-        </Tooltip>
+        <ComparisonDock state={replayComparison} disabled={busy || exportSession} />
       )}
       {settings}
       <Button
@@ -472,20 +469,6 @@ export function ReplayActions({ settings, replayReady = true }: { settings?: Rea
           </ListItemIcon>
           <ListItemText primary="Compare with Autoplay" />
         </MenuItem>
-        {replayComparison.status === "READY" && replayComparison.sourceKind === "replay" && (
-          <MenuItem
-            disabled={compareDisabled}
-            onClick={() => {
-              setReplayComparisonOpen(true);
-              handleClose();
-            }}
-          >
-            <ListItemIcon>
-              <CompareArrows />
-            </ListItemIcon>
-            <ListItemText primary="Open replay comparison" />
-          </MenuItem>
-        )}
         <Divider />
         <MenuItem onClick={handleOpenHelp}>
           <ListItemIcon>
@@ -507,6 +490,6 @@ export function ReplayActions({ settings, replayReady = true }: { settings?: Rea
           <ListItemText primary="Close replay" />
         </MenuItem>
       </Menu>
-    </>
+    </CompactComparisonDock.Provider>
   );
 }

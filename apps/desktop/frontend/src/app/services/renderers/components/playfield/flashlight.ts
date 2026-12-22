@@ -1,4 +1,5 @@
 import { Beatmap, isHitCircle, ReplayFrame } from "@osujs/core";
+import type { AutoplayVisuals } from "./PlayfieldFactory";
 import type { Position } from "@osujs/math";
 import { findIndexInReplayAtTime, interpolateReplayPosition } from "../../../../utils/replay";
 import type { PerformanceJudgement } from "../../../analysis/performance/replay-performance-input";
@@ -34,6 +35,11 @@ type RadiusChange = { time: number; from: number; to: number; duration: number }
 function valueAt(change: RadiusChange, time: number) {
   const progress = Math.min(1, Math.max(0, (time - change.time) / change.duration));
   return change.from + (change.to - change.from) * progress;
+}
+
+/** A perfect play never resets, so only the first two light thresholds matter. */
+export function autoplayLightEvents({ comboTimes }: AutoplayVisuals) {
+  return comboTimes.slice(0, 200).map(time => ({ time, combo: "increment" as const }));
 }
 
 /** Prepare just the combo thresholds and break edges, once per replay and ruleset. */

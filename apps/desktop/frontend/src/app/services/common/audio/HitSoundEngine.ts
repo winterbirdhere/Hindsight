@@ -73,6 +73,9 @@ export class HitSoundEngine {
   private beatmapFolder = "";
   private readBeatmapSample?: (name: string) => Promise<Uint8Array | undefined>;
   private resourceEpoch = 0;
+  private skinRevision = 0;
+  private preparedSkinRevision = 0;
+  private preparation?: Promise<void>;
   private cues: PreparedHitSoundCue[] = [];
   private cueIndex = 0;
   private lastTime = 0;
@@ -87,6 +90,7 @@ export class HitSoundEngine {
   private spinnerLastMovementTimes = new Map<string, number>();
   private spinnerBonusTriggers = new Map<string, { ruleset: ReplayAnalysisRuleset; count: number }>();
   private sampleCache = new Map<string, Promise<PreparedSample | null>>();
+  private customCache = new Map<string, Promise<PreparedSample | null>>();
 
   constructor(
     private readonly gameSimulator: GameSimulator,
@@ -101,10 +105,30 @@ export class HitSoundEngine {
   @postConstruct()
   initialize(): void {
     this.gameClock.seeked$.subscribe((time) => this.resetTimeline(time, true));
-    this.gameSimulator.replayEvents$.subscribe((events) => {
+    const refresh = () => {
       if (this.beatmap === Beatmap.EMPTY_BEATMAP) return;
-      void this.prepare(events, true).catch(error => console.warn("Could not refresh hitsounds", error));
+      this.preparation = this.prepare(this.gameSimulator.replayEvents$.getValue(), true);
+      void this.preparation.catch(error => console.warn("Could not refresh hitsounds", error));
+    };
+    this.gameSimulator.replayEvents$.subscribe(refresh);
+    this.skinHolder.changed$.subscribe(() => {
+      this.skinRevision++;
+      this.sampleCache.clear();
+      refresh();
     });
+  }
+
+  private async prepareMap(): Promise<void> {
+    const epoch = this.resourceEpoch;
+    this.sampleCache.clear();
+    this.customCache.clear();
+    this.preparation = this.prepare(this.gameSimulator.replayEvents$.getValue(), false);
+    // A skin or ruleset change during initial loading can replace the awaited work.
+    while (epoch === this.resourceEpoch && this.preparation) {
+      const pending: Promise<void> = this.preparation;
+      await pending;
+      if (pending === this.preparation) return;
+    }
   }
 
   async configure(beatmap: Beatmap, beatmapFolder: string): Promise<void> {
@@ -112,8 +136,7 @@ export class HitSoundEngine {
     this.readBeatmapSample = undefined;
     this.beatmap = beatmap;
     this.beatmapFolder = resolve(beatmapFolder);
-    this.sampleCache.clear();
-    await this.prepare(this.gameSimulator.replayEvents$.getValue(), false);
+    await this.prepareMap();
   }
 
   async configureResources(beatmap: Beatmap, read: (name: string) => Promise<Uint8Array | undefined>): Promise<void> {
@@ -121,12 +144,13 @@ export class HitSoundEngine {
     this.beatmap = beatmap;
     this.beatmapFolder = "";
     this.readBeatmapSample = read;
-    this.sampleCache.clear();
-    await this.prepare(this.gameSimulator.replayEvents$.getValue(), false);
+    await this.prepareMap();
   }
 
   clear(): void {
     this.resourceEpoch++;
+    this.preparation = undefined;
+    this.customCache.clear();
     this.readBeatmapSample = undefined;
     this.generation += 1;
     this.beatmap = Beatmap.EMPTY_BEATMAP;
@@ -202,7 +226,7 @@ export class HitSoundEngine {
   }
 
   private preservePlaybackTimeline(time: number): void {
-    this.positionTimeline(time);
+    this.positionTimeline(this.pendingSeekBoundary ?? time, this.pendingSeekBoundary !== undefined);
     this.spinnerAngles.clear();
     this.spinnerLastMovementTimes.clear();
     this.spinnerBonusTriggers.clear();
@@ -356,10 +380,12 @@ export class HitSoundEngine {
     const rawCues = buildHitSoundCues(this.beatmap, events, storyboardState);
     const load = (sample: HitSampleInfo) => {
       const key = descriptorKey(sample);
-      let promise = this.sampleCache.get(key);
+      // Only explicit filenames are guaranteed to have no skin fallback.
+      const cache = sample.customFilename ? this.customCache : this.sampleCache;
+      let promise = cache.get(key);
       if (!promise) {
         promise = this.loadSample(sample);
-        this.sampleCache.set(key, promise);
+        cache.set(key, promise);
       }
       return promise;
     };
@@ -373,6 +399,7 @@ export class HitSoundEngine {
         }),
       ),
     );
+    if (generation !== this.generation) return;
     const preparedSliderLoops = await Promise.all(
       this.beatmap.hitObjects
         .filter(isSlider)
@@ -386,6 +413,7 @@ export class HitSoundEngine {
             ] as const,
         ),
     );
+    if (generation !== this.generation) return;
     const preparedSpinnerSamples = await Promise.all(
       this.beatmap.hitObjects.filter(isSpinner).map(async (spinner) => {
         const reference = spinner.samples[0];
@@ -415,6 +443,12 @@ export class HitSoundEngine {
     // Finish the old cue list through the current audio position before replacing
     // it, so an asynchronous ruleset refresh neither repeats nor skips that gap.
     if (preservePlayback && this.gameClock.isPlaying) this.update(time);
+    if (this.preparedSkinRevision !== this.skinRevision) {
+      // Stop using the old loop keys before swapping in the new sample arrays.
+      this.stopSliderLoops();
+      this.stopSpinnerLoops();
+      this.preparedSkinRevision = this.skinRevision;
+    }
     this.cues = prepared;
     this.sliderLoops = new Map(preparedSliderLoops);
     this.spinnerLoops = new Map();
@@ -429,6 +463,10 @@ export class HitSoundEngine {
 
   private async loadSample(sample: HitSampleInfo): Promise<PreparedSample | null> {
     const epoch = this.resourceEpoch, read = this.readBeatmapSample;
+    const revision = this.skinRevision;
+    const current = () => epoch === this.resourceEpoch && (!!sample.customFilename || revision === this.skinRevision);
+    const percent = sample.name === "storyboard" ? sample.volume : sample.volume || 100;
+    const volume = Math.max(0, Math.min(1, percent / 100));
     // Verification/cancellation failures must propagate. Only an explicitly absent sample
     // permits the existing skin fallback; an explicit custom filename remains map-only.
     if (read) {
@@ -437,25 +475,26 @@ export class HitSoundEngine {
       const names = sample.customFilename ? [sample.customFilename] : usesBeatmapSampleOverride(sample)
         ? stems.flatMap(stem => [".wav", ".ogg", ".mp3"].map(extension => `${stem}${sample.suffix ?? ""}${extension}`)) : [];
       for (const name of names) {
-        if (epoch !== this.resourceEpoch) return null;
+        if (!current()) return null;
         const bytes = await read(name);
-        if (epoch !== this.resourceEpoch) return null;
+        if (!current()) return null;
         if (bytes !== undefined) {
           try {
             const buffer = await this.audioContext.decodeAudioData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
-            return epoch === this.resourceEpoch ? { buffer, volume: Math.max(0, Math.min(1, (sample.volume || 100) / 100)) } : null;
+            return current() ? { buffer, volume } : null;
           } catch (error) { console.warn(`Could not decode hitsound '${name}'`, error); return null; }
         }
       }
       if (sample.customFilename) return null;
     }
     const path = await this.resolveSamplePath(sample);
-    if (!path || epoch !== this.resourceEpoch) return null;
+    if (!path || !current()) return null;
     try {
       const bytes = await readFile(path);
+      if (!current()) return null;
       const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
       const buffer = await this.audioContext.decodeAudioData(data as ArrayBuffer);
-      return epoch === this.resourceEpoch ? { buffer, volume: Math.max(0, Math.min(1, (sample.volume || 100) / 100)) } : null;
+      return current() ? { buffer, volume } : null;
     } catch (error) {
       console.warn(`Could not load hitsound '${path}'`, error);
       return null;

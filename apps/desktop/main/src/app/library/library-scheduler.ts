@@ -2,6 +2,7 @@ import type { LibraryAnalysisSettings, LibraryMetricJob, LibraryMetricPatch, Lib
   LibraryMetricTicket } from "../../../../shared/replay-library-metrics";
 import type { LibraryPreparationRequest, LibraryPreparationTicket } from "./library-preparation-store";
 import { LibraryPreparedWork, LibraryHandoffFinalizationError } from "./library-numerical-preparation";
+import { LibraryNativeDrainError } from "./library-native-admission";
 
 type Awaitable<T> = T | Promise<T>;
 export interface LibrarySchedulerQueue {
@@ -54,6 +55,7 @@ export class LibraryScheduler {
   private closed = false;
   private closing?: Promise<void>;
   private fault?: string;
+  private ownershipFailure?: LibraryNativeDrainError;
   private eligibilityChecks=0;
   private readonly eligibilityWork=new Set<Promise<void>>();
   constructor(private readonly queue: LibrarySchedulerQueue,
@@ -68,7 +70,11 @@ export class LibraryScheduler {
       error: this.fault, active: [...this.active.values()].map((item, index) => ({ ticket: item.ticket,
         ...this.controlFor(index), retiring: item.retirement !== undefined })) };
   }
-  reportFault(error:unknown):void {this.fault=message(error);this.statusChanged();}
+  private recordOwnershipFailure(error:unknown):void {
+    if(error instanceof LibraryNativeDrainError||(error as {libraryNativeOwnershipUncertain?:unknown}|null)?.libraryNativeOwnershipUncertain===true)
+      this.ownershipFailure??=new LibraryNativeDrainError(message(error));
+  }
+  reportFault(error:unknown):void {this.recordOwnershipFailure(error);this.fault=message(error);this.statusChanged();}
   reconcileEligibility():Promise<void> {
     if(this.closed)return Promise.resolve();this.eligibilityChecks++;
     const work=(async()=>{try{await Promise.all([...this.active.values()].map(async item=>{
@@ -174,8 +180,10 @@ export class LibraryScheduler {
     }
     this.statusChanged();await this.settleAdmissions();
     await Promise.all([...this.active.values()].map(item=>item.done));
-    await Promise.all([...this.eligibilityWork]);
-    if(this.fault)throw new Error(this.fault);
+    // Eligibility failures are reported by reconcileEligibility. A queue fault still
+    // stops scheduling, but does not contradict an independently verified reader drain.
+    await Promise.allSettled([...this.eligibilityWork]);
+    if(this.ownershipFailure)throw this.ownershipFailure;
   }
   wake(): void {
     if (this.closed || this.fault) return;
@@ -231,7 +239,7 @@ export class LibraryScheduler {
     this.statusChanged();
     item.done = (async () => {
       let metrics: LibraryMetricResult | undefined, failure: unknown;
-      try { metrics = await task.result; } catch (error) { failure = error; }
+      try { metrics = await task.result; } catch (error) { this.recordOwnershipFailure(error); failure = error; }
       finally { item.executionSettled = true; }
       if(task.managesPersistence){if(failure instanceof LibraryHandoffFinalizationError)throw failure;return;}
       // The execution port promises that result settlement includes actual cleanup.
@@ -255,7 +263,7 @@ export class LibraryScheduler {
     this.statusChanged();
     item.done=(async()=>{
       let failed=false,failure:unknown;
-      try{await task.result;}catch(error){failed=true;failure=error;}finally{item.executionSettled=true;}
+      try{await task.result;}catch(error){this.recordOwnershipFailure(error);failed=true;failure=error;}finally{item.executionSettled=true;}
       if(failure instanceof LibraryHandoffFinalizationError)throw failure;
       // Prepared execution finalizes any metric handoff before its result settles.
       if(item.retirement==="shutdown"||item.retirement==="invalid")await preparations.release(ticket);

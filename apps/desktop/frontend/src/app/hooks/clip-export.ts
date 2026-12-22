@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import type { Subscription } from "rxjs";
+import { combineLatest, of, type Subscription } from "rxjs";
 import { skip } from "rxjs/operators";
 import { useObservable } from "rxjs-hooks";
 import { useInspector } from "../providers/InspectorProvider";
 import { useAnalysisApp } from "../providers/TheaterProvider";
-import { sanitizeClipSpeed } from "../services/analysis/clip-export-settings";
+import { clipAppearanceOptions, sanitizeClipSpeed } from "../services/analysis/clip-export-settings";
 import {
   enterClipPreview,
   followClipRange,
@@ -76,7 +76,7 @@ export function useClipExportTransport(): void {
   const snapshot = useRef<{ transport: TransportSnapshot; replay: unknown } | null>(null);
   /** The range the clock is currently bounded to. */
   const followed = useRef<ClipRange>(range);
-  /** Writes the clock's speed to the clip store while a session is open; null when no session is listening. */
+  /** Owns the speed and appearance subscriptions for one preview. */
   const speedListener = useRef<Subscription | null>(null);
   /** The primary replay when the open session started (undefined when there was none). */
   const sessionReplay = useRef<unknown>(undefined);
@@ -163,10 +163,35 @@ export function useClipExportTransport(): void {
           draft.speed = speed;
         });
       });
+      const preview = clipExportSettingsStore.preview$;
+      const originalPair = gameSimulator.replayComparison$?.value;
+      if (originalPair?.status === "READY" && originalPair.playback) {
+        clipExportSettingsStore.split$?.next(gameSimulator.comparisonLayout$?.value.mode === "split");
+      }
+      speedListener.current.add(
+        combineLatest([
+          clipExportSettingsStore.settings$, gameSimulator.replayComparison$ ?? of(undefined),
+          clipExportSettingsStore.split$ ?? of(false), gameSimulator.comparisonLayout$ ?? of(undefined),
+        ]).subscribe(([settings, comparison, split, layout]) => {
+            // An export entered with two players belongs to that exact pair, even across Settings.
+            if (originalPair?.status === "READY" && originalPair.playback && comparison !== originalPair) {
+              resetPending.current = true;
+              reconcile();
+              return;
+            }
+            if (gameSimulator.getPrimaryReplay() === replay) {
+              preview.next(clipAppearanceOptions(settings, comparison, split, layout?.swapped, layout?.mode === "secondary"));
+            }
+          }),
+      );
+      speedListener.current.add(() => {
+        preview.next(undefined);
+        clipExportSettingsStore.split$?.next(false);
+      });
     } else {
       leave(true);
     }
-  }, [exportSession, gameClock, gameSimulator, clipRecorder, clipExportSettingsStore, leave]);
+  }, [exportSession, gameClock, gameSimulator, clipRecorder, clipExportSettingsStore, leave, reconcile]);
 
   // An edited range moves the bound and shows the bound that moved.
   useEffect(() => {

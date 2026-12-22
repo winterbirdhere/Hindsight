@@ -34,6 +34,8 @@ import {
   visuallyHidden,
 } from "./incident-format";
 import { IncidentMembers } from "./IncidentMembers";
+import { localErrorFact } from "./local-error-fact";
+import { usePrimaryCauseOnly } from "./use-primary-cause-only";
 import type { ComponentMechanism } from "../../../../../../../libs/osu/core/src/gameplay/error-analysis/ComponentMechanisms";
 
 // Other files import these from here.
@@ -75,6 +77,8 @@ interface EntryProps {
   error: ReplayError;
   mechanisms: readonly ComponentMechanism[];
   displayMode: "concise" | "brief";
+  primaryOnly: boolean;
+  note?: ReactNode;
   lead: boolean;
   announce: boolean;
   /** Label of the entry directly above, when a notelock link to it is proven. */
@@ -113,8 +117,8 @@ function visibleDetail(detail: CauseDetail, timing: TapTiming | undefined, locke
   return locked || metricText === timing?.text ? { phrase: detail.phrase } : detail;
 }
 
-const ErrorEntry = memo(function ErrorEntry({ error, mechanisms, displayMode, lead, announce, lockedBy, baseRate, ruleset, onGoToChainStart }: EntryProps) {
-  const presentation = presentCause(mechanisms, displayMode);
+const ErrorEntry = memo(function ErrorEntry({ error, mechanisms, displayMode, primaryOnly, note, lead, announce, lockedBy, baseRate, ruleset, onGoToChainStart }: EntryProps) {
+  const presentation = presentCause(mechanisms, displayMode, primaryOnly);
   const [time, milliseconds] = splitErrorTime(error.time / baseRate);
   // A chained error shows an earlier mistake's cause; that mistake's offset and detail are not this error's.
   const chainStartMs = presentation?.chainStartMs;
@@ -182,6 +186,7 @@ const ErrorEntry = memo(function ErrorEntry({ error, mechanisms, displayMode, le
             </Box>
           </Box>
         </Box>
+        {note}
         {lockedBy && (
           <Box component="span" sx={{ fontSize: 13, color: REWIND_COLORS.textSecondary }}>
             {`Locked by the ${lockedBy.toLowerCase()} above`}
@@ -378,7 +383,38 @@ export function IncidentBlock() {
     ruleset,
   } = useErrorNavigation();
   const { duration, baseRate, seekTo, pause } = useGameClockControls();
-  const hasReplay = Boolean(useAnalysisApp().gameSimulator.getPrimaryReplay());
+  const primaryOnly = usePrimaryCauseOnly();
+  const { gameSimulator } = useAnalysisApp();
+  const hasReplay = Boolean(gameSimulator.getPrimaryReplay());
+  // Navigation already subscribes to these streams and replaces its causes on a session or profile change.
+  const session = gameSimulator.missExplanations$?.value;
+  const events = gameSimulator.replayEvents$?.value;
+  const captured = session?.status === "partial" || session?.status === "ready";
+  const usable = captured && session.identity.analysisProfileId === ruleset && !!session.analysis;
+  const stateText = analysisStatus ?? (!hasReplay || !errors.length ? undefined :
+    captured && !usable ? "Error analysis unavailable." : undefined);
+  const selected = errors[selectedIndex];
+  const note = useMemo(() => {
+    if (!selected || !usable || !events || stateText) return null;
+    const mechanisms = causes.get(selected.id) ?? EMPTY_CAUSES;
+    if (presentCause(mechanisms, displayMode, primaryOnly)) return null;
+    const filtered = primaryOnly && !!presentCause(mechanisms, displayMode);
+    const fact = filtered ? undefined : localErrorFact(selected, events, ruleset, session);
+    return (
+      <Box component="div" role={following ? undefined : "status"} aria-label={following ? undefined : "Error evidence"}
+        sx={{ fontSize: 12, color: REWIND_COLORS.textSecondary, overflowWrap: "anywhere" }}>
+        {filtered ? "No single primary cause was ranked." : fact ? (
+          <>
+            Reconstructed result · {fact.text} No cause established.
+            <Box data-event-id={fact.eventId} data-resolution-id={fact.resolutionId}
+              title={`Trace resolution ${fact.resolutionId}`} sx={{ color: REWIND_COLORS.textTertiary }}>
+              Event {fact.eventId}
+            </Box>
+          </>
+        ) : "No verified explanation for this error."}
+      </Box>
+    );
+  }, [selected, usable, events, stateText, causes, displayMode, primaryOnly, ruleset, session, following]);
   // Paused on the earlier press with Follow off, so the chained error stays inspected while the user watches from there.
   const goToChainStart = useCallback(
     (timeMs: number) => {
@@ -399,7 +435,7 @@ export function IncidentBlock() {
     ? "NO ERRORS"
     : "—";
   const bins = useMemo(() => buildDensityBins(incidents, errors, duration), [incidents, errors, duration]);
-  const labelOf = useMemo(() => memberLabeller(errors, causes, displayMode), [errors, causes, displayMode]);
+  const labelOf = useMemo(() => memberLabeller(errors, causes, displayMode, primaryOnly), [errors, causes, displayMode, primaryOnly]);
   const followers = useMemo(() => (incident ? summarizeIncident(incident, labelOf).followers : []), [incident, labelOf]);
   const followerCount = incident ? incident.errorIndices.length - 1 : 0;
   // The body scrolls inside its fixed height; a different incident starts at the top, the same one keeps its position.
@@ -425,6 +461,8 @@ export function IncidentBlock() {
       <ErrorEntry
         error={errors[errorIndex]}
         mechanisms={causes.get(errors[errorIndex].id) ?? EMPTY_CAUSES}
+        primaryOnly={primaryOnly}
+        note={errorIndex === selectedIndex ? note : undefined}
         displayMode={displayMode}
         lead={position === 0}
         // Only an inspected error with Follow off is announced; a followed incident is shown silently.
@@ -492,7 +530,10 @@ export function IncidentBlock() {
             </ButtonBase>
           )}
         </Box>
-        {analysisStatus && (
+        {usable && session.status === "partial" && !stateText && (
+          <Typography sx={{ fontSize: 12, color: REWIND_COLORS.textTertiary }}>Partial analysis</Typography>
+        )}
+        {stateText && (
           <Typography
             role="status"
             aria-label="Error analysis status"
@@ -500,7 +541,7 @@ export function IncidentBlock() {
             aria-atomic="true"
             sx={{ fontSize: 12, color: REWIND_COLORS.textTertiary }}
           >
-            {analysisStatus}
+            {stateText}
           </Typography>
         )}
       </Box>
@@ -564,6 +605,8 @@ export function IncidentBlock() {
                 {membersShown && (
                   <div ref={membersBox} data-incident-members>
                     <IncidentMembers
+                      primaryOnly={primaryOnly}
+                      note={note}
                       incident={incident}
                       errors={errors}
                       causes={causes}

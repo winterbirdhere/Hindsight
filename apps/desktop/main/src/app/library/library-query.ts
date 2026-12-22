@@ -59,6 +59,16 @@ const resultSql={
 };
 const missingFcEvidence=`completion='passed' AND break_evidence=0 AND (miss=0 OR miss IS NULL)
   AND (full_combo=${COMBO.unanalysed} OR full_combo IS NULL)`;
+function playedStarts(asOf:number) {
+  const start=(back:number)=>{
+    const date=new Date(asOf);
+    date.setDate(date.getDate()-back);
+    return date.setHours(0,0,0,0);
+  };
+  const starts={today:start(0),"7d":start(6),"30d":start(29)};
+  if(!Object.values(starts).every(Number.isFinite))throw new Error("Invalid library date");
+  return starts;
+}
 function predicate(filter: LibraryFilter, asOf: number,accelerated=false,liveSource=false,myNames:readonly string[]=[]): Predicate {
   if("values" in filter) {
     if(filter.field==="player"){
@@ -97,8 +107,12 @@ function predicate(filter: LibraryFilter, asOf: number,accelerated=false,liveSou
     };
     // Native NC can carry its implied DT token. Count that pair as one displayed mod.
     const impliedDT = exact && filter.mods.includes("NC") ? ` - (${has("DT")})` : "";
-    const count = exact ? `json_array_length(mods)${impliedDT}=${filter.mods.length} AND ` : "";
+    // Native imports of Stable scores carry CL as rules evidence, not a selected mod.
+    // A source location alone cannot establish the recording client.
+    const implicitClassic = exact ? ` - (recording_client IS 'stable' AND (${has("CL")}))` : "";
+    const count = exact ? `json_array_length(mods)${impliedDT}${implicitClassic}=${filter.mods.length} AND ` : "";
     const tests = filter.mods.map(mod => {
+      if (mod === "CL") return `(recording_client IS NOT 'stable' AND (${has("CL")}))`;
       if (mod === "DT") return `(${has("DT")} AND NOT (${has("NC")}))`;
       if (mod === "SD" && !exact) return `(${has("SD")} OR ${has("PF")})`;
       return has(mod);
@@ -107,10 +121,10 @@ function predicate(filter: LibraryFilter, asOf: number,accelerated=false,liveSou
     return { sql: `mods IS NOT NULL AND ${count}${excludes ? "NOT " : ""}(${joined})`, params };
   }
   if(filter.field==="played") {
-    let from:number,to:number;
-    if(filter.preset==="custom") {from=new Date(filter.from+"T00:00:00").getTime();to=new Date(filter.to+"T00:00:00").getTime();const end=new Date(to);end.setDate(end.getDate()+1);to=end.getTime();}
-    else {const start=new Date(asOf);start.setHours(0,0,0,0);if(filter.preset!=="today")start.setDate(start.getDate()-(filter.preset==="7d"?6:29));from=start.getTime();const end=new Date(asOf);end.setHours(24,0,0,0);to=end.getTime();}
-    return{sql:"date>=? AND date<?",params:[from,to]};
+    if(filter.preset!=="custom")return{sql:"date>=? AND date<=?",params:[playedStarts(asOf)[filter.preset],asOf]};
+    const from=new Date(filter.from+"T00:00:00"),end=new Date(filter.to+"T00:00:00");
+    end.setDate(end.getDate()+1);
+    return{sql:"date>=? AND date<?",params:[from.getTime(),end.getTime()]};
   }
   const field=filter.field==="stars"?(filter.basis==="map"?"map_stars":"sr"):filter.field;
   const min="op" in filter?(filter.op==="atMost"?null:filter.a):filter.min;
@@ -167,7 +181,10 @@ function band(sort:LibrarySort,value:number|string|null,completion:unknown,asOf:
   if(value===null)return{key:completion==="failed"&&["pp","fc"].includes(sort)?"failed":"missing",label:completion==="failed"&&sort==="pp"?"Failed · no pp awarded":completion==="failed"&&sort==="fc"?"Failed · no FC estimate":`No ${LIBRARY_SORTS[sort].label} data`};
   if(sort==="title") {const initial=String(value).slice(0,1).toUpperCase();return{key:initial,label:initial};}
   const n=Number(value);let label:string;
-  if(sort==="date") {const days=(asOf-n)/86400000;label=days<1?"Today":days<7?"This week":days<31?"Last 30 days":"Earlier";}
+  if(sort==="date") {
+    const start=playedStarts(asOf);
+    label=n>asOf?"Future":n>=start.today?"Today":n>=start["7d"]?"Last 7 days":n>=start["30d"]?"Last 30 days":"Earlier";
+  }
   else if(sort==="sr")label=`${Math.floor(n)}.00–${Math.floor(n)}.99 ★`;
   else if(sort==="miss")label=n===0?"No misses":n<4?"1–3 misses":n<10?"4–9 misses":"10+ misses";
   else if(sort==="ur")label=n<75?"Under 75 UR":n<90?"75–90 UR":n<110?"90–110 UR":"110+ UR";
@@ -184,7 +201,10 @@ function bandKeySql(ctx:Context):string {
   let known:string;
   if(sort==="title")known="'title:'||upper(substr(title,1,1))";
   else if(sort==="sr")known="'sr:'||CAST(sr AS INTEGER)";
-  else if(sort==="date")known=`CASE WHEN date>${asOf}-86400000 THEN 'today' WHEN date>${asOf}-604800000 THEN 'week' WHEN date>${asOf}-2678400000 THEN 'month' ELSE 'earlier' END`;
+  else if(sort==="date"){
+    const start=playedStarts(asOf);
+    known=`CASE WHEN date>${asOf} THEN 'future' WHEN date>=${start.today} THEN 'today' WHEN date>=${start["7d"]} THEN 'week' WHEN date>=${start["30d"]} THEN 'month' ELSE 'earlier' END`;
+  }
   else if(sort==="miss")known="CASE WHEN miss=0 THEN 'miss:0' WHEN miss<4 THEN 'miss:1' WHEN miss<10 THEN 'miss:4' ELSE 'miss:10' END";
   else if(sort==="ur")known="CASE WHEN ur<75 THEN 'ur:0' WHEN ur<90 THEN 'ur:75' WHEN ur<110 THEN 'ur:90' ELSE 'ur:110' END";
   else known=`CASE ${(thresholds[sort]??[]).map((threshold,i)=>`WHEN ${sort}>=${lowerBoundary(sort,threshold)} THEN '${sort}:${i}'`).join(" ")} ELSE '${sort}:under' END`;
@@ -427,13 +447,16 @@ export class LibraryQueryReader {
         kind,filter:predicate({field:"source",values:[kind]},ctx.asOf,ctx.accelerated,ctx.readiness==="live-source"),
       }));
       const sourceColumns=sources.map(({kind,filter})=>`count(*) FILTER(WHERE ${filter.sql}) AS ${kind}`);
+      const stable = predicate({field:"source",values:["stable"]},ctx.asOf,ctx.accelerated,ctx.readiness==="live-source");
       const totals=this.db.prepare(`${this.cte(ctx)} SELECT count(*) AS all_count,
         count(*) FILTER(WHERE ${recent.sql}) AS recent,count(*) FILTER(WHERE ${favourites.sql}) AS favourites,
-        ${sourceColumns.join(",")} FROM projected q`).get(...recent.params,...favourites.params,...sources.flatMap(s=>s.filter.params));
+        count(*) FILTER(WHERE ${recent.sql} AND available=1 AND (player IS NULL OR player='') AND ${stable.sql}) AS unnamed_stable,
+        ${sourceColumns.join(",")} FROM projected q`).get(...recent.params,...favourites.params,...recent.params,...stable.params,...sources.flatMap(s=>s.filter.params));
       if(!totals)throw new Error("Missing library navigation counts");
       return this.finish(ctx,{
         revision:ctx.revision,
-        scopeCounts:{all:Number(totals.all_count),recent:Number(totals.recent),favourites:Number(totals.favourites)},
+        scopeCounts:{all:Number(totals.all_count),recent:Number(totals.recent),favourites:Number(totals.favourites),
+          ...(totals.unnamed_stable ? { unnamedStable: Number(totals.unnamed_stable) } : {})},
         sourceCounts:{stable:Number(totals.stable),replays:Number(totals.replays),lazer:Number(totals.lazer),imported:Number(totals.imported)},
       });
     } finally { this.db.prepare("RELEASE library_navigation_counts").run(); }
@@ -777,7 +800,12 @@ export class LibraryQueryReader {
     const metadata=JSON.parse(String(this.db.prepare("SELECT metadata FROM replays WHERE id=?").get(resolved)?.metadata??"{}")) as Record<string,unknown>;
     const exactCombo=metrics.find(metric=>metric.slot==="calculated-map")?.fields.exactMapMaxCombo;
     const item=this.item(row,ctx);
+    const cacheOnly = this.db.prepare(`SELECT json_extract(l.metadata,'$.fileState') AS state FROM locations l JOIN sources s ON l.source_id=s.id
+      WHERE l.replay_id=? AND s.kind='stable' AND s.configured=1 AND s.enabled=1
+        AND l.source_key GLOB 'stable-cache:*' AND json_extract(l.metadata,'$.stableCache')=1 LIMIT 1`).get(resolved);
     return this.finish(ctx,{item,mapIdentity:string(row.map_identity),metrics,
+      ...(cacheOnly ? { stableCacheOnly: true } : {}),
+      ...(cacheOnly?.state === "conflict" ? { stableCacheConflict: true } : {}),
       performanceFailure:performanceFailure?{error:string(performanceFailure.error)}:null,savedJudgements:savedJudgements(metadata),
       exactMapMaxCombo:exactCombo?.state==="known"?count(exactCombo.value):null});
   }

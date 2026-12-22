@@ -17,6 +17,7 @@ export interface ReplayLoadState {
   phase: "idle" | "loading" | "failed" | "ready";
   /** The step in progress; loading only. */
   step?: ReplayLoadStep;
+  waitingForIndex?: boolean;
   /** Basename of the .osr path. */
   fileName?: string;
   player?: string;
@@ -29,6 +30,8 @@ export interface ReplayLoadState {
   backgroundUrl?: string;
   /** Failed only. */
   failure?: ReplayLoadFailure;
+  /** A failed standalone replay can be retried after installing its beatmap. */
+  retry?: () => Promise<unknown>;
 }
 
 /** Frozen: it is the shared value of every idle `loadState$`. */
@@ -65,7 +68,7 @@ export function loadStepRows(state: ReplayLoadState): LoadStepRow[] {
     !loading ? "pending" : index < done ? "done" : index === done ? "active" : "pending";
   const simulating = state.ruleset ? `Simulating with ${state.ruleset} rules` : "Simulating";
   return [
-    { label: status(0) === "done" ? "Read replay file" : "Reading replay file", status: status(0) },
+    { label: status(0) === "done" ? "Read replay file" : state.waitingForIndex ? "Waiting for the Library index" : "Reading replay file", status: status(0) },
     { label: status(1) === "done" ? "Found beatmap in Songs" : "Finding beatmap in Songs", status: status(1) },
     { label: simulating, status: status(2) },
     // The M61 sidecar starts only after the replay is interactive, so this row is never started here.

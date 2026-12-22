@@ -1,4 +1,5 @@
 import type { ClientFonts } from "./end-screen-assets";
+import { formatStarRating } from "../../../utils/format-star-rating";
 import type { EndScreenScore } from "./end-screen-score";
 import type { EndScreenPart } from "./hindsight-card";
 import {
@@ -199,13 +200,13 @@ function accuracyRing(
 }
 function modColour(mod: string) {
   if (["HD", "HR", "DT", "NC", "FL", "SD", "PF"].includes(mod)) return "#ff6666";
-  if (["EZ", "HT", "NF"].includes(mod)) return "#b2ff66";
+  if (["EZ", "HT", "DC", "NF"].includes(mod)) return "#b2ff66";
   return "#8c66ff";
 }
 function difficultyRow(scene: LazerScene, score: EndScreenScore, y: number, h: number) {
   const stars = score.map.stars,
     show = valid(stars) && valid(score.pp);
-  const text = show ? stars.toFixed(2) : "",
+  const text = show ? formatStarRating(stars) : "",
     opts = { fixedWidth: true, spacing: -1.4, shadow: false };
   const number = scene.line("Torus-Bold", 14.4, text, opts).width,
     cell = Math.max(25, number),
@@ -214,7 +215,7 @@ function difficultyRow(scene: LazerScene, score: EndScreenScore, y: number, h: n
   const left = CX - ((show ? pill + 5 : 0) + 25 + modsWidth) / 2,
     cy = y + h / 2,
     iconX = left + (show ? pill + 5 : 0);
-  const colour = show ? lazerStarColour(stars) : "#777";
+  const colour = show ? lazerStarColour(Number(text)) : "#777";
   if (show) {
     scene.rect("star-pill", left, cy - 9.95, pill, 19.9, 9.95, colour);
     const ink = stars >= 6.5 ? "#ffd966" : "rgba(0,0,0,.75)";

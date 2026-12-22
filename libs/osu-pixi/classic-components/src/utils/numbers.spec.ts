@@ -29,6 +29,10 @@ test("acc digits", () => {
   ]);
 
   expect(calculateAccuracyDigits(0.0001)).toEqual([[0], [0, 1]]);
+  expect(calculateAccuracyDigits(0.57)).toEqual([
+    [5, 7],
+    [0, 0],
+  ]);
 
   const a = 0.9875776397515528;
   expect(calculateAccuracyDigits(0.9875776397515528)).toEqual([

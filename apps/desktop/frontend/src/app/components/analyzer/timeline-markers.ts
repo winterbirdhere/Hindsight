@@ -27,7 +27,7 @@ const marker = (
 
 /** Taller type first, shorter drawn on top, so co-located types both stay visible (spec §7.1). */
 export function buildTimelineMarkerGroups(
-  replayEvents: ReplayAnalysisEvent[],
+  replayEvents: readonly ReplayAnalysisEvent[],
   rulesetFocus: ReplayAnalysisRuleset,
   displaySettings: Pick<
     ReplayDisplaySettings,
@@ -72,4 +72,24 @@ export function buildTimelineMarkerGroups(
       ),
     );
   return groups;
+}
+
+/** Both plays share map time. Zoom targets are errors from either play, independent of their on-screen side. */
+export function timelineTracks(primary: Marker[], secondary?: Marker[], swapped = false) {
+  const errors = (groups: Marker[]) => groups.filter(group => group.placement === "above").flatMap(group => group.timings);
+  const errorTimes = [...errors(primary), ...errors(secondary ?? [])].sort((a, b) => a - b);
+  if (!secondary) return { events: primary, errorTimes };
+
+  const lane = (groups: Marker[], side: "A" | "B", placement: "above" | "below"): Marker[] =>
+    groups.map(group => ({
+      ...group,
+      tooltip: side + " · " + group.tooltip,
+      placement,
+      // Preserve the height ordering when errors and lower grades share a side.
+      markerHeight: group.placement === "above" ? (group.markerHeight ?? 11) + 2 : (group.markerHeight ?? 10) - 3,
+    }));
+  return {
+    events: [...lane(primary, "A", swapped ? "below" : "above"), ...lane(secondary, "B", swapped ? "above" : "below")],
+    errorTimes,
+  };
 }

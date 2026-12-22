@@ -9,6 +9,7 @@ import {
   type LibrarySort,
 } from "../../../../../shared/library-query";
 import { parseLibraryFilterInput } from "../../../../../shared/library-mod-filter";
+import { libraryQueryErrorCode } from "../../services/library/library-query-client";
 import { RewindLogo } from "../logo/RewindLogo";
 import { GlowButton } from "../analyzer/GlowButton";
 import { LibraryActivity } from "./LibraryActivity";
@@ -109,10 +110,59 @@ export function libraryReanchorScroll(previous: LibraryLayoutRow[], next: Librar
   return prepend ? position : Math.max(0, position);
 }
 
+const searchKey = (q: LibraryQuery) => JSON.stringify([q.scope ?? { kind: "all" }, q.search ?? "", q.filters ?? []]);
+
 export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   const { query, page, selected, collections, view, sidebarShown, onQueryChange, onSelect } = props;
   const { onLoadPrevious, onLoadMore } = props;
   const hasRows = page.items.length > 0;
+  const scoped = (query.scope?.kind ?? "all") !== "all";
+  const filtered = !!query.search || !!query.filters?.length;
+  const collectionId = query.scope?.kind === "collection" ? query.scope.id : null;
+  const matchKey = searchKey(query);
+  const status = props.sources.status;
+  const connectedSources = status?.sources.filter(source => source.enabled && !librarySourceNotFound(source)) ?? [];
+  const sourceWork = [status?.rebuild.state, ...connectedSources.map(source => source.state)];
+  const scanActive = sourceWork.some(state => state === "scanning" || state === "queued" || state === "waiting-for-viewer");
+  const refreshing = !!props.sources.quickRefreshPending;
+  const maintenance = status?.indexMaintenance;
+  const indexUpdating = maintenance?.ready === false &&
+    (maintenance.state === "running" || maintenance.state === "waiting-for-viewer" || (props.updating && maintenance.state === "idle"));
+  const resultsUnavailable = props.resultsUnavailable ?? (!hasRows && !status && !!props.sources.error && !props.loading && !props.updating);
+  const unread = props.pendingPage ?? (!!props.initialLoading || (view === "list" && !!props.loading && !hasRows));
+  // Navigation can finish before the filtered page. Once both have arrived, only join
+  // counts from the same index revision. A missing collection on a partial page is unknown.
+  const countRevision = collectionId === null ? props.scopeCountsRevision : props.collectionsRevision;
+  const navigationCount = query.scope?.kind === "collection"
+    ? collections.find(entry => entry.id === collectionId)?.count
+    : props.scopeCounts?.[query.scope?.kind ?? "all"];
+  const scopeCount = page.revision !== undefined && page.revision === countRevision ? navigationCount : undefined;
+  const zero = !hasRows && page.total === 0 && !resultsUnavailable;
+  const indexed = !unread && page.revision !== undefined;
+  // Preserve a confirmed empty category while its two reads advance in either order.
+  // Rows, a nonzero category count or a query change supersede that confirmation.
+  const lastEmptyCategory = useRef<string | null>(null);
+  const emptyCategory = scoped && zero && (
+    (indexed && !filtered) || scopeCount === 0 ||
+    (unread && page.revision === undefined && countRevision !== undefined && navigationCount === 0) ||
+    (lastEmptyCategory.current === matchKey && (navigationCount === 0 || navigationCount === undefined))
+  );
+  const checkingIndex = (!status && !props.sources.error) || scanActive || refreshing || !!indexUpdating;
+  // The global scan can outlive a valid result by minutes. Only wait for a missing
+  // answer. Keep the existing progress view while All replays is first populated.
+  const knownPage = indexed && (scoped || (filtered && (scopeCount ?? status?.replayCount ?? 0) > 0));
+  const provisionalQuery = useRef<string | null>(null);
+  const provisionalZero = zero && !emptyCategory && !knownPage && (
+    unread || checkingIndex ||
+    (provisionalQuery.current === matchKey && !!(props.loading || props.updating) && !props.error)
+  );
+  useLayoutEffect(() => {
+    lastEmptyCategory.current = emptyCategory ? matchKey : null;
+    provisionalQuery.current = provisionalZero ? matchKey : null;
+  }, [emptyCategory, provisionalZero, matchKey]);
+  // All replays without filters already has a detailed onboarding and scan progress view.
+  const pendingPage = (unread && !emptyCategory) || (provisionalZero && (scoped || filtered));
+  const pendingList = view === "list" && pendingPage && !props.initialLoading;
   const width = useLibraryWidth();
   const [overlay, setOverlay] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(!!props.initialSourcesOpen);
@@ -130,27 +180,84 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   }, [query.search]);
   const skipSearchFocus = useRef(false);
   const [save, setSave] = useState<{ id: string; anchor: HTMLElement } | null>(null);
-  const removalScope = JSON.stringify([query, page.total, !!filter]);
+  // A page and its sidebar count publish separately on each scan batch. Keep
+  // an already verified recovery on screen across that gap only for the same
+  // empty query and the same positive count. Never seed one from a stale count.
+  const canRecover = zero && filtered && !emptyCategory && !provisionalZero;
+  const confirmedRecovery = useRef<{ key: string; count: number } | null>(null);
+  const previousRecovery = confirmedRecovery.current;
+  const recoveryCount = scopeCount ?? (canRecover && indexed && countRevision !== undefined &&
+    previousRecovery?.key === matchKey && previousRecovery.count === navigationCount ? previousRecovery.count : undefined);
+  useLayoutEffect(() => {
+    confirmedRecovery.current = canRecover && indexed && recoveryCount !== undefined && recoveryCount > 0
+      ? { key: matchKey, count: recoveryCount } : null;
+  }, [canRecover, indexed, matchKey, recoveryCount]);
+  const suggestRemovals = canRecover && (!checkingIndex || recoveryCount !== undefined);
+  const removalScope = JSON.stringify([query, page.total, !!filter, suggestRemovals]);
   const [removalResult, setRemovalResult] = useState<{
     scope: string;
     revision?: string;
     counts: Record<string, number | null>;
   } | null>(null);
   const removalCounts = removalResult?.scope === removalScope ? removalResult.counts : {};
+  const [undo, setUndo] = useState<{
+    original: LibraryQuery; previous?: LibraryQuery; target: string; busy?: boolean; failed?: boolean;
+  }>();
+  useEffect(() => {
+    setUndo(old => old?.target === matchKey ? old : undefined);
+  }, [matchKey]);
+  const undoSearch = async () => {
+    if (!undo || undo.busy || !props.onRestoreSearch) return;
+    const pending = { ...undo, busy: true, failed: false };
+    setUndo(pending);
+    const restored = await props.onRestoreSearch({
+      ...undo.original, cursor: undefined, sort: query.sort, direction: query.direction,
+    }, undo.previous).catch(() => false);
+    setUndo(old => old !== pending ? old : restored ? undefined : { ...undo, busy: false, failed: true });
+  };
+  const filters = query.filters ?? [];
+  const unnamed = props.scopeCounts?.unnamedStable ?? 0;
+  const showUnnamed = unnamed > 0 && hasRows && !query.search && !props.failureReturnQuery &&
+    (!scoped || query.scope?.kind === "recent") && filters.some(item => item.field === "player" && item.me);
+  const clearSearch = { ...query, search: "", cursor: undefined };
+  const clearAll = { ...clearSearch, filters: [] };
+  const clearMultiple = filters.length > (query.search ? 0 : 1);
+  const suggestions: { key: string; label: string; next: LibraryQuery; count?: number | null }[] = [];
+  if (suggestRemovals) {
+    for (const active of filters) suggestions.push({
+      key: active.field, label: `Remove ${libraryFilterLabel(active)}`,
+      count: !query.search && filters.length === 1 ? recoveryCount ?? removalCounts[active.field] : removalCounts[active.field],
+      next: { ...query, cursor: undefined, filters: filters.filter(other => other.field !== active.field) },
+    });
+    if (query.search) suggestions.push({ key: "search", label: "Clear search", next: clearSearch,
+      count: filters.length ? removalCounts.search : recoveryCount ?? removalCounts.search });
+    if (clearMultiple) suggestions.push({ key: "clear", label: query.search ? "Clear search and filters" : "Clear all filters",
+      next: clearAll, count: recoveryCount ?? removalCounts.clear });
+    // During indexing, show confirmed recoveries as soon as possible. A passive
+    // preview may not run until the next quiet revision. Keep the toolbar usable.
+    const rank = (count?: number | null) => count === 0 ? 2 : count == null ? 1 : 0;
+    // Prefer a useful one-step recovery over discarding every active filter.
+    suggestions.sort((a, b) => rank(a.count) - rank(b.count) ||
+      Number(a.key === "clear") - Number(b.key === "clear") || (b.count ?? 0) - (a.count ?? 0));
+  }
+  const visibleSuggestions = checkingIndex ? suggestions.filter(item => item.count != null && item.count > 0) : suggestions;
+  const meHidesResults = filters.some(item => item.field === "player" && item.me && !item.values.length) &&
+    visibleSuggestions.some(item => item.key === "player" && (item.count ?? 0) > 0);
   const previewReader = useRef(props.onPreview);
   previewReader.current = props.onPreview;
   const removalBatch = useRef<{ cancelled: boolean; started: boolean } | null>(null);
   useEffect(() => {
+    if (!suggestRemovals) setRemovalResult(null);
     const batch = { cancelled: false, started: false };
     removalBatch.current = batch;
     return () => {
       batch.cancelled = true;
     };
-  }, [removalScope]);
+  }, [removalScope, suggestRemovals]);
   useEffect(() => {
     const batch = removalBatch.current;
     if (!batch || batch.cancelled || batch.started) return;
-    if (page.total !== 0 || props.loading || props.updating || filter) return;
+    if (!suggestRemovals || props.loading || props.updating || filter) return;
     if (removalResult?.scope === removalScope && removalResult.revision === page.revision) return;
     batch.started = true;
     // Each applied field needs at most one passive indexed count.
@@ -158,6 +265,19 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
     // same-query batch, then coalesce newer revisions into one follow-up batch.
     void (async () => {
       const counts: Record<string, number | null> = {};
+      const preview = async (key: string, next: LibraryQuery) => {
+        if (batch.cancelled) return;
+        try {
+          const result = await previewReader.current(next);
+          counts[key] = result?.count ?? null;
+        } catch (error) {
+          // A busy index has no replacement count. Keep the last completed
+          // answer for this query. A successful zero above always supersedes it.
+          const code = libraryQueryErrorCode(error);
+          counts[key] = code === "library-query-updating" || code === "library-query-invalidated"
+            ? removalCounts[key] ?? null : null;
+        }
+      };
       for (const active of query.filters ?? []) {
         if (batch.cancelled) return;
         const without: LibraryQuery = {
@@ -165,21 +285,21 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
           cursor: undefined,
           filters: query.filters?.filter((filter) => filter.field !== active.field),
         };
-        try {
-          const result = await previewReader.current(without);
-          counts[active.field] = result?.count ?? null;
-        } catch {
-          counts[active.field] = null;
-        }
+        await preview(active.field, without);
+      }
+      // Only widen the batch if no single filter removal found a match.
+      if (!Object.values(counts).some(count => count && count > 0)) {
+        if (query.search && (filters.length || recoveryCount === undefined)) await preview("search", clearSearch);
+        if (clearMultiple && recoveryCount === undefined) await preview("clear", clearAll);
       }
       // These are the last completed same-query counts, not a claim about the
       // latest revision. Replace the batch together; query/editor changes cancel it.
       batch.started = false;
       if (!batch.cancelled) setRemovalResult({ scope: removalScope, revision: page.revision, counts });
     })();
-    // Only query/editor identity changes cancel; publications do not restart work.
+    // Losing the reason to suggest a filter change cancels outstanding previews.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [removalScope, page.revision, props.loading, props.updating, removalResult]);
+  }, [removalScope, page.revision, props.loading, props.updating, suggestRemovals, removalResult]);
   const [scroll, setScroll] = useState(props.scrollTop ?? 0);
   const [columns, setColumns] = useState(3);
   const [listWidth, setListWidth] = useState(0);
@@ -235,7 +355,10 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   };
   const [resultOffset, setResultOffset] = useState(220);
   const listScroll = useRef<HTMLDivElement>(null);
-  const precedingLayout = useRef<{ rows: LibraryLayoutRow[]; pageStart: number; queryKey: string; revealSequence?: number } | null>(null);
+  const precedingLayout = useRef<{
+    rows: LibraryLayoutRow[]; pageStart: number; queryKey: string; revealSequence?: number;
+    gridColumns: number | null; resultOffset: number;
+  } | null>(null);
   const requestedPage = useRef<{ key: string; before?: boolean; after?: boolean }>({ key: "" });
   const handledFocus = useRef<number | null>(null);
   const handledReveal = useRef<number | null>(null);
@@ -296,12 +419,11 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   const pageStart = props.pageStart ?? 0;
   const pagingQueryKey = JSON.stringify(query);
   const pagingBoundary = JSON.stringify([pagingQueryKey, pageStart, page.items[0]?.id, page.items.at(-1)?.id, page.next]);
-  const resultsUnavailable = props.resultsUnavailable ?? (!page.items.length && !props.sources.status && !!props.sources.error && !props.loading && !props.updating);
-  const pendingPage = props.pendingPage ?? (!!props.initialLoading || (view === "list" && !!props.loading && !hasRows));
-  const pendingList = view === "list" && pendingPage && !props.initialLoading;
-  const pendingSubmission = page.revision === undefined && !page.items.length && !resultsUnavailable && (props.loading || props.updating) &&
+  const pendingSubmission = !emptyCategory && page.revision === undefined && !page.items.length && !resultsUnavailable && (props.loading || props.updating) &&
     query.filters?.some(active => active.field === "submission");
-  const onScrollTopChange = props.onScrollTopChange;
+  const scrollPublisher = useRef(props.onScrollTopChange);
+  useLayoutEffect(() => { scrollPublisher.current = props.onScrollTopChange; });
+  const onScrollTopChange = useCallback((top: number) => scrollPublisher.current?.(top), []);
   const focusRequest = props.focusRequest;
   const membershipTarget = useRef(props.onMembershipTarget);
   membershipTarget.current = props.onMembershipTarget;
@@ -369,16 +491,15 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   const closePanel = () => {
     props.onSelect(null);
     setSave(null);
-    if (!opener.current?.isConnected && main.current) {
-      main.current.scrollTop = 0;
-      setScroll(0);
-      props.onScrollTopChange?.(0);
-    }
+    // Rows far from the viewport are not mounted. After browsing on, the opener is gone: the list stays where it is
+    // and a card already in view takes the focus.
+    const inView = visibleRows.find(inViewport)?.items[0]?.item.id;
     requestAnimationFrame(() => {
+      const cards = Array.from(main.current?.querySelectorAll<HTMLElement>("[data-replay-id]") ?? []);
       const target = opener.current?.isConnected
         ? opener.current
-        : main.current?.querySelector<HTMLElement>("[data-replay-id]") ?? search.current;
-      target?.focus();
+        : cards.find(card => card.dataset.replayId === inView) ?? cards[0] ?? search.current;
+      target?.focus({ preventScroll: true });
     });
   };
   const closeSidebar = () => {
@@ -415,7 +536,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   });
   const quickFacet = (field: "source" | "grade", value: string | null) => {
     const previous = query.filters?.find((f) => f.field === field);
-    const current = previous && "values" in previous ? previous.values : field === "grade" ? LIBRARY_QUICK_GRADES : [];
+    const current = previous && "values" in previous ? previous.values : [];
     const values =
       value === null
         ? []
@@ -432,11 +553,9 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
             ...values.filter((grade) => !LIBRARY_QUICK_GRADES.includes(grade)),
           ]
         : values;
-    const remove =
-      field === "grade"
-        ? normalizedValues.length === LIBRARY_QUICK_GRADES.length &&
-          LIBRARY_QUICK_GRADES.every((grade) => normalizedValues.includes(grade))
-        : normalizedValues.length === 0;
+    const remove = normalizedValues.length === 0 ||
+      (field === "grade" && normalizedValues.length === LIBRARY_QUICK_GRADES.length &&
+        LIBRARY_QUICK_GRADES.every((grade) => normalizedValues.includes(grade)));
     onQueryChange({
       ...query,
       cursor: undefined,
@@ -474,19 +593,26 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
     return () => observer.disconnect();
   }, [sidebarShown, hasSelection, width, view, query.filters?.length, hasRows, props.paginationError?.message]);
   useLayoutEffect(() => {
-    if (main.current && props.scrollTop !== undefined && Math.abs(main.current.scrollTop - props.scrollTop) > 1) {
-      main.current.scrollTop = props.scrollTop;
-      setScroll(props.scrollTop);
-    }
-  }, [props.scrollTop]);
+    const element = main.current;
+    if (!element || !hasRows || props.scrollTop === undefined) return;
+    // A restored window may have fewer rows or a different column count. The
+    // browser can clamp the offset without ever dispatching a scroll event.
+    if (Math.abs(element.scrollTop - props.scrollTop) > 1) element.scrollTop = props.scrollTop;
+    const restored = element.scrollTop;
+    setScroll(restored);
+    if (measured && Math.abs(restored - props.scrollTop) > 1) onScrollTopChange?.(restored);
+  }, [props.scrollTop, measured, hasRows, totalHeight, onScrollTopChange]);
   useLayoutEffect(() => {
     const previous = precedingLayout.current;
-    precedingLayout.current = { rows, pageStart, queryKey: pagingQueryKey, revealSequence: revealRequest?.sequence };
+    const gridColumns = measured && view === "grid" ? columns : null;
+    precedingLayout.current = { rows, pageStart, queryKey: pagingQueryKey, revealSequence: revealRequest?.sequence,
+      gridColumns, resultOffset };
+    const reflow = previous && previous.gridColumns !== null && gridColumns !== null && previous.gridColumns !== gridColumns;
     const oldFirst = previous?.rows.find(row => row.items.length)?.items[0]?.item.id;
     const newFirst = rows.find(row => row.items.length)?.items[0]?.item.id;
     if (
       !previous ||
-      previous.pageStart === pageStart && oldFirst === newFirst ||
+      previous.pageStart === pageStart && oldFirst === newFirst && (!reflow || !oldFirst || scroll <= previous.resultOffset) ||
       previous.queryKey !== pagingQueryKey ||
       previous.revealSequence !== revealRequest?.sequence ||
       !main.current
@@ -494,11 +620,14 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
       return;
     const prepend = pageStart < previous.pageStart && oldFirst !== newFirst &&
       rows.some(row => row.items.some(entry => entry.item.id === oldFirst));
-    const anchored = Math.max(0, libraryReanchorScroll(previous.rows, rows, main.current.scrollTop - resultOffset, prepend) + resultOffset);
+    // A shorter grid may have already clamped the DOM offset. Use the last observed position.
+    const relative = reflow ? scroll - previous.resultOffset : main.current.scrollTop - resultOffset;
+    const anchored = Math.max(0, libraryReanchorScroll(previous.rows, rows, relative, prepend) + resultOffset);
     main.current.scrollTop = anchored;
-    setScroll(anchored);
-    onScrollTopChange?.(anchored);
-  }, [rows, pageStart, pagingQueryKey, onScrollTopChange, revealRequest?.sequence, resultOffset]);
+    const achieved = main.current.scrollTop;
+    setScroll(achieved);
+    onScrollTopChange?.(achieved);
+  }, [rows, pageStart, pagingQueryKey, onScrollTopChange, revealRequest?.sequence, resultOffset, measured, view, columns, scroll]);
   useLayoutEffect(() => {
     if (listScroll.current && props.scrollLeft !== undefined) listScroll.current.scrollLeft = props.scrollLeft;
   }, [props.scrollLeft, view]);
@@ -557,10 +686,9 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
       setJumpedBand(bandRow.bandKey ?? null);
       if (!reducedMotion) setFlashBand(bandRow.bandKey ?? null);
       pendingBand.current = null;
-      // The remote jump is instant. Commit its actual position before edge
-      // paging or a parent restoration can reuse the previous window's offset.
-      onScrollTopChange?.(achieved);
     }
+    // Save the actual position for item reveals as well as band jumps.
+    onScrollTopChange?.(achieved);
   }, [revealRequest, page.items, columns, view, resultOffset, hintBandKey, reducedMotion, onScrollTopChange]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -572,17 +700,23 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
         !overlay &&
         !filter &&
         !queryAnchor &&
+        !save &&
         !(selected && modal)
       ) {
         event.preventDefault();
-        search.current?.focus();
+        if (main.current && main.current.scrollTop !== 0) {
+          main.current.scrollTop = 0;
+          setScroll(0);
+          setJumpedBand(null);
+          onScrollTopChange?.(0);
+        }
+        search.current?.focus({ preventScroll: true });
         setSearchSuggestions(true);
       }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [sourcesOpen, overlay, filter, queryAnchor, selected, modal, deletionOpen]);
-  const collectionId = query.scope?.kind === "collection" ? query.scope.id : null;
+  }, [sourcesOpen, overlay, filter, queryAnchor, selected, modal, deletionOpen, save, onScrollTopChange]);
   useEffect(() => {
     if (requestedPage.current.key !== pagingBoundary) requestedPage.current = { key: pagingBoundary };
     if (!measured || !main.current || !page.items.length || props.loading || props.loadingMore || props.updating ||
@@ -598,6 +732,26 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   }, [pagingBoundary, measured, page.items.length, page.next, pageStart, props.loading, props.loadingMore, props.updating,
     props.error, props.paginationError, onLoadPrevious, onLoadMore, resultsUnavailable, deletionOpen,
     sourcesOpen, overlay, filter, queryAnchor, save, searchSuggestions, modal, hasSelection, scroll, resultOffset, totalHeight, viewportHeight, view]);
+  const stepBack = (event: { stopPropagation(): void }) => {
+    if (filter || queryAnchor || save || sourcesOpen || deletionOpen) return;
+    if (searchSuggestions) {
+      event.stopPropagation();
+      setSearchSuggestions(false);
+      skipSearchFocus.current = true;
+      search.current?.focus();
+    } else if (overlay) closeSidebar();
+    else if (selected) closePanel();
+  };
+  const latestStepBack = useRef(stepBack);
+  latestStepBack.current = stepBack;
+  // Scrolling away from the focused card unmounts it and leaves the focus on the page itself, outside the view.
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && event.target === document.body) latestStepBack.current(event);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
   const paginationFeedback = (direction: "before" | "after") => <>
     {props.loadingMore && (props.loadingDirection ?? "after") === direction &&
       <p role="status" className={direction === "before" ? "lib-sr" : "lib-note"}>{direction === "before" ? "Loading earlier replays…" : "Loading more replays…"}</p>}
@@ -615,9 +769,6 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
     : query.scope?.kind === "favourites"
     ? "Favourites"
     : "Library";
-  const scoped = (query.scope?.kind ?? "all") !== "all";
-  const connectedSources =
-    props.sources.status?.sources.filter((source) => source.enabled && !librarySourceNotFound(source)) ?? [];
   const relevantSources = connectedSources.filter(
     (source) => source.kind !== "imported" || source.hasIndexHistory === true || source.observations > 0,
   );
@@ -630,18 +781,12 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
           .join("; ")}.`,
     )
     .join(" ");
-  const sourceWork = [props.sources.status?.rebuild.state, ...connectedSources.map((source) => source.state)];
-  const scanActive = sourceWork.some(state => state === "scanning" || state === "queued" || state === "waiting-for-viewer");
-  const refreshing = !!props.sources.quickRefreshPending;
   const quickSources = connectedSources.filter(source => source.kind !== "imported" && source.quickAvailable);
   const canRefresh = !refreshing && !scanActive && quickSources.length > 0;
   const refreshHint = refreshing || scanActive ? "A scan is in progress. Open Sources for progress or to stop it."
     : !props.sources.status ? "Checking available sources…"
     : !quickSources.length ? "Open Sources and complete Scan now before using Quick refresh."
     : `Look for new scores and replay files in ${quickSources.map(source => SOURCE_LABELS[source.kind]).join(", ")}. Use Scan now in Sources for changed or removed files.`;
-  // Pages are held back while the index updates (for example after osu! stable's map list arrives).
-  // Its pending count is index work, not replays, so it is not shown here.
-  const indexUpdating = props.updating && props.sources.status?.indexMaintenance?.ready === false;
   // Service status already normalizes active work; pending alone can be retained dirty intent after failure.
   const emptyLibraryMessage =
     resultsUnavailable
@@ -663,7 +808,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
           title: "Library indexing is waiting",
           detail: "Source indexing is waiting for the viewer. Its current status is available in Sources.",
         }
-      : props.loading || props.updating || !props.sources.status
+      : props.loading || props.updating || refreshing || !props.sources.status
       ? {
           title: "Reading your replay library",
           detail: "Checking the current index and source status.",
@@ -691,7 +836,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
         sort={query.sort}
         resource={props.resources?.[item.id]}
         index={index + (props.pageStart ?? 0)}
-        selected={selected?.item.id === item.id}
+        selected={(selected?.item.id ?? props.pendingSelection) === item.id}
         onSelect={() => {
           opener.current =
             Array.from(main.current?.querySelectorAll<HTMLElement>("[data-replay-id]") ?? []).find(
@@ -717,15 +862,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
           deletionRestoredFocus.current = null;
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !filter && !queryAnchor && !save && !sourcesOpen && !deletionOpen) {
-          if (searchSuggestions) {
-            event.stopPropagation();
-            setSearchSuggestions(false);
-            skipSearchFocus.current = true;
-            search.current?.focus();
-          } else if (overlay) closeSidebar();
-          else if (selected) closePanel();
-        }
+        if (event.key === "Escape") stepBack(event);
       }}
     >
       <header className="lib-header">
@@ -803,7 +940,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
       </header>
       {props.onDeletionAction && <LibraryDeletionNotice operation={props.deletion} pending={props.deletionPending} onAction={deletionAction} />}
       <div role="status" aria-live="polite" className="lib-sr">
-        {props.announcement ?? ""}
+        {props.pendingSelection ? "Reading replay details…" : props.announcement ?? ""}
       </div>
       <div className="lib-body">
         {sideVisible && (
@@ -846,7 +983,9 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                 >
                   <LibraryIcon name={icon} />
                   <span className="lib-spacer">{label}</span>
-                  <span className="lib-mono lib-muted">{props.scopeCounts?.[kind]?.toLocaleString() ?? "—"}</span>
+                  <span className="lib-mono lib-muted">
+                    {props.scopeCounts?.[kind]?.toLocaleString() ?? "—"}
+                  </span>
                 </LibraryButton>
               ))}
               <LibraryCollections
@@ -874,6 +1013,9 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
             const top = e.currentTarget.scrollTop;
             setScroll(top);
             setJumpedBand(null);
+            if (searchSuggestions && search.current &&
+                search.current.getBoundingClientRect().bottom <= e.currentTarget.getBoundingClientRect().top)
+              setSearchSuggestions(false);
             props.onScrollTopChange?.(top);
           }}
         >
@@ -882,7 +1024,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
               <div className="lib-title-group">
               <h1 className="lib-title">{scopeName}</h1>
               <span className="lib-mono lib-muted lib-title-count">
-                {resultsUnavailable ? "Count unavailable" : pendingSubmission ? "Checking scores…" : pendingPage ? "Reading replays…" : `${page.total.toLocaleString()} ${page.total === 1 ? "replay" : "replays"}`}
+                {resultsUnavailable ? "Count unavailable" : pendingSubmission ? "Checking scores…" : pendingPage || provisionalZero ? "Reading replays…" : `${page.total.toLocaleString()} ${page.total === 1 ? "replay" : "replays"}`}
               </span>
               </div>
               <LibraryActivity sources={props.sources} loading={props.initialLoading} listedCount={props.scopeCounts?.all}
@@ -1084,9 +1226,13 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
               </div>
               <div className="lib-row" role="group" aria-label="Quick grade filter" style={{ gap: 2 }}>
                 <span className="lib-label" style={{ fontSize: 10, marginRight: 12 }}>Grade</span>
+                <LibraryButton className="lib-choice" aria-label="All grades"
+                  aria-pressed={!query.filters?.some(f => f.field === "grade")}
+                  style={{ fontSize: 11.5, minHeight: 26, padding: "3px 7px" }}
+                  onClick={() => quickFacet("grade", null)}>All</LibraryButton>
                 {LIBRARY_QUICK_GRADES.map((grade) => {
                   const active = query.filters?.find((f) => f.field === "grade");
-                  const chosen = !active || ("values" in active && active.values.includes(grade));
+                  const chosen = !!active && "values" in active && active.values.includes(grade);
                   return (
                     <LibraryButton
                       key={grade}
@@ -1099,7 +1245,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                         padding: "0 5px",
                         fontSize: 13.5,
                         letterSpacing: "-.01em",
-                        color: chosen ? libraryGradeColor({ grade, mods: [] }) : c.textDim,
+                        color: !active || chosen ? libraryGradeColor({ grade, mods: [] }) : c.textDim,
                         fontWeight: 600,
                         boxShadow: `inset 0 -2px 0 ${chosen ? "currentColor" : "transparent"}`,
                         borderRadius: 0,
@@ -1139,7 +1285,10 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
               <div className="lib-row" style={{ flexWrap: "wrap" }}>
                 {props.failureReturnQuery && (
                   <LibraryButton className="lib-raised" onClick={() => {
-                    onQueryChange({ ...props.failureReturnQuery, sort: query.sort, direction: query.direction });
+                    // Recent Stable opens newest-first temporarily. Failure review
+                    // stays in All and keeps its existing sort-on-return behaviour.
+                    onQueryChange(query.scope?.kind === "recent" && props.failureReturnQuery
+                      ? props.failureReturnQuery : { ...props.failureReturnQuery, sort: query.sort, direction: query.direction });
                     filtersButton.current?.focus();
                   }}>Back to previous results</LibraryButton>
                 )}
@@ -1170,6 +1319,26 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                 ))}
                 <LibraryButton data-library-clear-filter onClick={() => onQueryChange({ ...query, filters: [], cursor: undefined })}>
                   Clear filters
+                </LibraryButton>
+                {showUnnamed && (
+                  <LibraryButton
+                    title="Me hides replays saved without a player name. View recent Stable plays without changing saved filters."
+                    onClick={() => onQueryChange({ scope: { kind: "recent" }, filters: [{ field: "source", values: ["stable"] }],
+                      sort: "date", direction: "desc" }, "recent-stable")}
+                  >
+                    {unnamed.toLocaleString()} recent Stable {unnamed === 1 ? "replay" : "replays"} without a name · Show recent Stable plays
+                  </LibraryButton>
+                )}
+              </div>
+            )}
+            {undo?.target === matchKey && props.onRestoreSearch && (
+              <div className="lib-row">
+                <span className="lib-note" role="status">
+                  {undo.failed ? "Couldn’t restore the previous search. Your current results are unchanged."
+                    : undo.busy ? "Restoring previous search…" : "Search or filters cleared."}
+                </span>
+                <LibraryButton className="lib-raised" aria-disabled={undo.busy} onClick={() => void undoSearch()}>
+                  Undo
                 </LibraryButton>
               </div>
             )}
@@ -1220,6 +1389,16 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                 <LibraryButton onClick={() => onQueryChange({ ...query })}>Refresh results</LibraryButton>
               </div>
             )}
+            {props.problem && (
+              <div role="alert" className="lib-problem">
+                <strong>{props.problem.title}</strong>
+                <details>
+                  <summary>Details</summary>
+                  <pre>{props.problem.detail}</pre>
+                </details>
+                <LibraryButton onClick={() => props.onDismissProblem?.()}>Dismiss</LibraryButton>
+              </div>
+            )}
             {props.openError && props.openError.replayId !== selected?.item.id && (
               <div role="alert" className="lib-problem">
                 <strong>The replay couldn't be opened.</strong>
@@ -1227,23 +1406,25 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
               </div>
             )}
             {pendingPage && (
-              <p role="status" className="lib-sr">
-                Reading indexed replays…
+              <p role="status" className={!hasRows && !pendingList ? "lib-note" : "lib-sr"}
+                style={!hasRows && !pendingList ? { textAlign: "center", padding: "48px 16px" } : undefined}>
+                {/* A scan alternates between reading and committing batches. Keep one message across those cycles. */}
+                {indexUpdating && !scanActive && !refreshing ? "Updating indexed results…" : "Reading indexed replays…"}
               </p>
             )}
-            {!pendingPage && props.updating && !hasRows && (
+            {!pendingPage && !emptyCategory && props.updating && !hasRows && (
               <p role="status" className="lib-sr">
                 Updating indexed results…
               </p>
             )}
             {pendingSubmission && !pendingList && <p className="lib-note">Preparing score submission results…</p>}
             {!page.items.length && !pendingList && !pendingSubmission &&
-              (!pendingPage || (props.initialLoading && !scoped && !query.search && !query.filters?.length)) && (
+              !pendingPage && (
               <div className="lib-empty">
                 <h2>
                   {resultsUnavailable ? emptyLibraryMessage?.title : page.total
                     ? "This page is unavailable"
-                    : query.search || query.filters?.length
+                    : filtered && !emptyCategory
                     ? "No replays match"
                     : query.scope?.kind === "recent"
                     ? "No recent replays"
@@ -1256,7 +1437,9 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                 <p className="lib-note">
                   {resultsUnavailable ? emptyLibraryMessage?.detail : page.total
                     ? "Refresh these results to continue browsing."
-                    : query.search || query.filters?.length
+                    : meHidesResults
+                    ? "Me matches your saved names. Remove the player filter to include replays without a player name."
+                    : filtered && !emptyCategory
                     ? "Try a shorter search or remove a filter."
                     : query.scope?.kind === "recent"
                     ? "Replays played in the last 7 days appear here. Browse All replays to find your other plays."
@@ -1282,25 +1465,24 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                         ))}
                     </ul>
                   )}
-                {page.total === 0 && !!query.filters?.length && (
+                {!resultsUnavailable && visibleSuggestions.length > 0 && (
                   <div className="lib-removal-suggestions">
-                    {query.filters.map((active) => (
+                    {visibleSuggestions.map(({ key, label, next, count }, index) => (
                       <LibraryButton
-                        key={active.field}
-                        onClick={() =>
-                          onQueryChange({
-                            ...query,
-                            cursor: undefined,
-                            filters: query.filters?.filter((filter) => filter.field !== active.field),
-                          })
-                        }
+                        key={key}
+                        className={count === 0 ? "lib-muted" : count && index === 0 ? "lib-primary" : undefined}
+                        onClick={() => {
+                          if (props.onRestoreSearch) setUndo({ original: query, previous: props.failureReturnQuery, target: searchKey(next) });
+                          onQueryChange(next);
+                          restoreSearchFocus();
+                        }}
                       >
-                        Remove {libraryFilterLabel(active)} ·{" "}
-                        {removalCounts[active.field] === undefined
+                        {label} ·{" "}
+                        {count === undefined && removalResult?.scope !== removalScope
                           ? "Checking…"
-                          : removalCounts[active.field] === null
+                          : count == null
                           ? "Count unavailable"
-                          : `${removalCounts[active.field]?.toLocaleString()} ${removalCounts[active.field] === 1 ? "replay" : "replays"}`}
+                          : `${count.toLocaleString()} ${count === 1 ? "replay" : "replays"}`}
                       </LibraryButton>
                     ))}
                   </div>
@@ -1309,14 +1491,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                   <LibraryButton className="lib-raised" onClick={() => onQueryChange({ ...query })}>
                     Refresh results
                   </LibraryButton>
-                ) : query.search || query.filters?.length ? (
-                  <LibraryButton
-                    className="lib-raised"
-                    onClick={() => onQueryChange({ ...query, search: "", filters: [], cursor: undefined })}
-                  >
-                    Clear search and filters
-                  </LibraryButton>
-                ) : scoped ? (
+                ) : filtered && !emptyCategory ? null : scoped ? (
                   <LibraryButton className="lib-primary" onClick={() => changeScope({ kind: "all" })}>
                     Browse all replays
                   </LibraryButton>
@@ -1334,7 +1509,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                 className="lib-results"
                 role={view === "grid" ? "listbox" : undefined}
                 aria-label={view === "grid" ? "Replays" : undefined}
-                aria-busy={pendingPage}
+                aria-busy={pendingPage || provisionalZero}
                 style={{ position: "relative" }}
               >
                 <div
@@ -1465,6 +1640,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
             memberships={props.memberships}
             onLoadMoreMemberships={props.onLoadMoreMemberships}
             onOpen={props.onOpen}
+            onCompare={props.onCompare}
             openError={props.openError}
             onRevealFile={props.onRevealFile}
             onReview={props.onReview}

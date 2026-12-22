@@ -115,6 +115,8 @@ interface TimeChartProps extends ChartFrameProps {
    * nothing is drawn when it returns nothing.
    */
   companion?: (timeMs: number) => FullMapChartCompanion | undefined;
+  /** The replay's own clock rate. Labels show the viewer's time, which is map time divided by it. */
+  rate?: number;
   /** Called with the map time of a point that is clicked, or chosen with Enter. */
   onActivate?: (timeMs: number) => void;
 }
@@ -373,7 +375,45 @@ interface MapMarksLaneProps {
   top: number;
 }
 
-/** The replay timeline's marks on the chart's time axis. Decoration: the page's tables carry the counts. */
+const MARK_NAMES = { miss: "Miss", sliderBreak: "Slider break" } as const;
+
+/** A miss or slider break in a chart's marks lane. */
+interface ErrorMark {
+  kind: "miss" | "sliderBreak";
+  time: number;
+}
+
+/** Keeps the state object while the pointer stays on one mark, so moving over it renders nothing. */
+const sameMark = (next: ErrorMark | undefined) => (current: ErrorMark | undefined) =>
+  current && next && current.kind === next.kind && current.time === next.time ? current : next;
+
+/** Hit-test the painted error marks, including marks pinned to the chart edges.
+ * The shorter slider mark is painted over the miss when their positions coincide.
+ */
+function errorMarkAt(
+  pointer: Point,
+  marks: FullMapMarks,
+  plotBottom: number,
+  xForTime: (time: number) => number,
+): ErrorMark | undefined {
+  const railTop = plotBottom + MARKS_LANE_AIR + MARKS_ABOVE_HEIGHT;
+  if (pointer.y < plotBottom || pointer.y > railTop + MARKS_RAIL_HEIGHT) return undefined;
+  let nearest: ErrorMark | undefined;
+  let bestDistance = 3;
+  for (const kind of ["sliderBreak", "miss"] as const) {
+    if (pointer.y < railTop - TIMELINE_MARKS[kind].height - 1) continue;
+    for (const time of marks[kind]) {
+      if (!Number.isFinite(time)) continue;
+      const distance = Math.abs(Math.round(xForTime(time)) - pointer.x);
+      if (distance > bestDistance || (nearest !== undefined && distance === bestDistance)) continue;
+      nearest = { kind, time };
+      bestDistance = distance;
+    }
+  }
+  return nearest;
+}
+
+/** The chart owns the click handler for the marks and the plot. */
 const MapMarksLane = memo(function MapMarksLane({
   marks,
   timeStart,
@@ -437,6 +477,17 @@ function TimeTick({
 }) {
   return (
     <>
+      {anchor === "start" && (
+        <text
+          x={x - 12}
+          y={axisY + TIME_LABEL_BASELINE}
+          fill={MUTED_TEXT}
+          fontSize={CHART_AXIS_FONT}
+          textAnchor="end"
+        >
+          Time
+        </text>
+      )}
       <line
         data-testid="time-axis-tick"
         x1={x}
@@ -707,6 +758,7 @@ export function TimingOverTimeChart({
   duration,
   hitWindows,
   marks,
+  rate = 1,
   onActivate,
   companion,
   ariaLabel = "Timing error over time",
@@ -718,6 +770,7 @@ export function TimingOverTimeChart({
   const tooltipId = chartId("timing-tooltip", reactId);
   const plotClipId = chartId("timing-clip", reactId);
   const [selectedSampleIndex, setSelectedSampleIndex] = useState<number | null>(null);
+  const [hoveredMark, setHoveredMark] = useState<ErrorMark>();
   const click = useChartClick();
 
   // The lane belongs to a drawn graph: with nothing to plot the chart is its one line of text.
@@ -810,8 +863,10 @@ export function TimingOverTimeChart({
   const activeSampleIndex =
     selectedSampleIndex !== null && selectedSampleIndex < safeSamples.length ? selectedSampleIndex : null;
   const activeSample = activeSampleIndex === null ? null : safeSamples[activeSampleIndex];
+  const activeMark = showMarks ? hoveredMark : undefined;
+  const clock = (time: number) => formatTime(time / (rate > 0 ? rate : 1));
   // Asked for the selected point only, and outside every memo above: a new function is not new data.
-  const activeCompanion = activeSample && companion ? companion(activeSample.time) : undefined;
+  const activeCompanion = !activeMark && activeSample && companion ? companion(activeSample.time) : undefined;
   const activeSamplePoint =
     activeSampleIndex === null
       ? null
@@ -820,17 +875,24 @@ export function TimingOverTimeChart({
           y: clamp(plottedSamples[activeSampleIndex].y, plotTop, plotBottom),
         };
 
+  const markAt = (pointer: Point) =>
+    showMarks && marks ? errorMarkAt(pointer, marks, plotBottom, xForTime) : undefined;
   const selectNearestChartValue = (event: ReactPointerEvent<SVGSVGElement>) => {
-    setSelectedSampleIndex(nearestPointIndex(plottedSamples, pointerViewBoxPoint(event, width, height).x));
+    const pointer = pointerViewBoxPoint(event, width, height);
+    setHoveredMark(sameMark(markAt(pointer)));
+    setSelectedSampleIndex(nearestPointIndex(plottedSamples, pointer.x));
   };
   const selectChartValueByKeyboard = (event: ReactKeyboardEvent<SVGSVGElement>) => {
-    if (event.key === "Enter" && onActivate && activeSample) {
+    const active = activeMark ?? activeSample;
+    if (event.key === "Enter" && onActivate && active) {
       event.preventDefault();
-      onActivate(activeSample.time);
+      onActivate(active.time);
       return;
     }
     const nextIndex = keyboardPointIndex(event, activeSampleIndex, safeSamples.length);
-    if (nextIndex !== undefined) setSelectedSampleIndex(nextIndex);
+    if (nextIndex === undefined) return;
+    setHoveredMark(undefined);
+    setSelectedSampleIndex(nextIndex);
   };
   // The click opens the sample the pointer selects there, the one its tooltip is showing.
   const activateNearestChartValue = (event: ReactMouseEvent<SVGSVGElement>) => {
@@ -838,6 +900,11 @@ export function TimingOverTimeChart({
     const pointer = pointerViewBoxPoint(event, width, height);
     if (!isOverPlot(pointer, plotLeft, plotRight, plotTop, showMarks ? plotBottom + MARKS_LANE_HEIGHT : plotBottom))
       return;
+    const mark = markAt(pointer);
+    if (mark) {
+      onActivate?.(mark.time);
+      return;
+    }
     const index = nearestPointIndex(plottedSamples, pointer.x);
     if (index !== null) onActivate?.(safeSamples[index].time);
   };
@@ -851,13 +918,14 @@ export function TimingOverTimeChart({
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       aria-label={ariaLabel}
-      aria-describedby={activeSample ? tooltipId : undefined}
+      aria-describedby={activeMark || activeSample ? tooltipId : undefined}
       tabIndex={safeSamples.length > 0 ? 0 : undefined}
       onFocus={() => {
         if (activeSampleIndex !== null) return;
         if (safeSamples.length > 0) setSelectedSampleIndex(0);
       }}
       onBlur={() => {
+        setHoveredMark(undefined);
         setSelectedSampleIndex(null);
       }}
       onKeyDown={selectChartValueByKeyboard}
@@ -868,6 +936,7 @@ export function TimingOverTimeChart({
       onPointerMove={selectNearestChartValue}
       onPointerLeave={(event) => {
         if (event.pointerType !== "touch") {
+          setHoveredMark(undefined);
           setSelectedSampleIndex(null);
         }
       }}
@@ -994,7 +1063,7 @@ export function TimingOverTimeChart({
           x={xForTime(time)}
           axisY={laneBottom}
           anchor={index === 0 ? "start" : index === timeTicks.length - 1 ? "end" : "middle"}
-          label={formatTime(time)}
+          label={clock(time)}
         />
       ))}
 
@@ -1103,12 +1172,24 @@ export function TimingOverTimeChart({
           style={{ touchAction: "pan-y", cursor: "pointer" }}
         />
       ) : null}
-      {activeSample && activeSamplePoint ? (
+      {activeMark ? (
+        <ChartTooltip
+          id={tooltipId}
+          lines={[{ left: clock(activeMark.time), mono: true, value: MARK_NAMES[activeMark.kind] }]}
+          accessibleLabel={`${MARK_NAMES[activeMark.kind]} at ${clock(activeMark.time)}`}
+          point={{ x: xForTime(activeMark.time), y: plotBottom }}
+          plotLeft={plotLeft}
+          plotRight={plotRight}
+          plotTop={plotTop}
+          plotBottom={plotBottom}
+          color={activeMark.kind === "miss" ? REWIND_COLORS.judgementMiss : REWIND_COLORS.sliderBreak}
+        />
+      ) : activeSample && activeSamplePoint ? (
         <ChartTooltip
           id={tooltipId}
           lines={[
             {
-              left: formatTime(activeSample.time),
+              left: clock(activeSample.time),
               mono: true,
               value: formatSignedNumber(activeSample.offsetMs, 1),
               unit: "ms",
@@ -1117,7 +1198,7 @@ export function TimingOverTimeChart({
               ? [{ left: activeCompanion.label, value: activeCompanion.value, unit: activeCompanion.unit }]
               : []),
           ]}
-          accessibleLabel={`Timing error ${formatSignedMilliseconds(activeSample.offsetMs, 1)} at ${formatTime(
+          accessibleLabel={`Timing error ${formatSignedMilliseconds(activeSample.offsetMs, 1)} at ${clock(
             activeSample.time,
           )}${Math.abs(activeSample.offsetMs) > offsetRange ? ", outside displayed hit window" : ""}${
             activeCompanion ? companionSpeech(activeCompanion) : ""
@@ -1443,6 +1524,7 @@ export function AverageUrOverTimeChart({
   mode = "average",
   peak,
   marks,
+  rate = 1,
   onActivate,
   companion,
   ariaLabel,
@@ -1456,6 +1538,7 @@ export function AverageUrOverTimeChart({
   const reactId = useId();
   const tooltipId = chartId("average-ur-tooltip", reactId);
   const [selectedPointIndex, setSelectedPointIndex] = useState<number | null>(null);
+  const [hoveredMark, setHoveredMark] = useState<ErrorMark>();
   const click = useChartClick();
   // As in the hit-error chart: no lane under a graph that has nothing to draw.
   const hasPoints = useMemo(() => points.some(isPlottableUrPoint), [points]);
@@ -1532,8 +1615,10 @@ export function AverageUrOverTimeChart({
     selectedPointIndex !== null && selectedPointIndex < safePoints.length ? selectedPointIndex : null;
   const activePoint = activePointIndex === null ? null : safePoints[activePointIndex];
   const activePlottedPoint = activePointIndex === null ? null : plottedPoints[activePointIndex];
+  const activeMark = showMarks ? hoveredMark : undefined;
+  const clock = (time: number) => formatTime(time / (rate > 0 ? rate : 1));
   // Asked for the selected point only, and outside every memo above: a new function is not new data.
-  const activeCompanion = activePoint && companion ? companion(activePoint.time) : undefined;
+  const activeCompanion = !activeMark && activePoint && companion ? companion(activePoint.time) : undefined;
   const peakPoint = safePeak ? { x: xForTime(safePeak.time), y: yForUr(safePeak.unstableRate) } : null;
   const peakLabel = safePeak?.unstableRate.toFixed(1) ?? "";
   const peakLabelHalfWidth = (peakLabel.length * CHART_ANNOTATION_FONT * 0.65) / 2;
@@ -1544,17 +1629,24 @@ export function AverageUrOverTimeChart({
   // plot pushes it onto the curve when the peak almost reaches the axis ceiling.
   const peakLabelY = plotTop - 14;
 
+  const markAt = (pointer: Point) =>
+    showMarks && marks ? errorMarkAt(pointer, marks, plotBottom, xForTime) : undefined;
   const selectNearestAveragePoint = (event: ReactPointerEvent<SVGSVGElement>) => {
-    setSelectedPointIndex(nearestPointIndex(plottedPoints, pointerViewBoxPoint(event, width, height).x));
+    const pointer = pointerViewBoxPoint(event, width, height);
+    setHoveredMark(sameMark(markAt(pointer)));
+    setSelectedPointIndex(nearestPointIndex(plottedPoints, pointer.x));
   };
   const selectAveragePointByKeyboard = (event: ReactKeyboardEvent<SVGSVGElement>) => {
-    if (event.key === "Enter" && onActivate && activePoint) {
+    const active = activeMark ?? activePoint;
+    if (event.key === "Enter" && onActivate && active) {
       event.preventDefault();
-      onActivate(activePoint.time);
+      onActivate(active.time);
       return;
     }
     const nextIndex = keyboardPointIndex(event, activePointIndex, safePoints.length);
-    if (nextIndex !== undefined) setSelectedPointIndex(nextIndex);
+    if (nextIndex === undefined) return;
+    setHoveredMark(undefined);
+    setSelectedPointIndex(nextIndex);
   };
   // The click opens the point the pointer selects there, the one its tooltip is showing.
   const activateNearestAveragePoint = (event: ReactMouseEvent<SVGSVGElement>) => {
@@ -1562,6 +1654,11 @@ export function AverageUrOverTimeChart({
     const pointer = pointerViewBoxPoint(event, width, height);
     if (!isOverPlot(pointer, plotLeft, plotRight, plotTop, showMarks ? plotBottom + MARKS_LANE_HEIGHT : plotBottom))
       return;
+    const mark = markAt(pointer);
+    if (mark) {
+      onActivate?.(mark.time);
+      return;
+    }
     const index = nearestPointIndex(plottedPoints, pointer.x);
     if (index !== null) onActivate?.(safePoints[index].time);
   };
@@ -1578,12 +1675,15 @@ export function AverageUrOverTimeChart({
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       aria-label={resolvedAriaLabel}
-      aria-describedby={activePoint ? tooltipId : undefined}
+      aria-describedby={activeMark || activePoint ? tooltipId : undefined}
       tabIndex={safePoints.length > 0 ? 0 : undefined}
       onFocus={() =>
         setSelectedPointIndex((current) => (current !== null && current < safePoints.length ? current : 0))
       }
-      onBlur={() => setSelectedPointIndex(null)}
+      onBlur={() => {
+        setHoveredMark(undefined);
+        setSelectedPointIndex(null);
+      }}
       onKeyDown={selectAveragePointByKeyboard}
       onPointerDown={(event) => {
         click.notePress(event);
@@ -1591,7 +1691,10 @@ export function AverageUrOverTimeChart({
       }}
       onPointerMove={selectNearestAveragePoint}
       onPointerLeave={(event) => {
-        if (event.pointerType !== "touch") setSelectedPointIndex(null);
+        if (event.pointerType !== "touch") {
+          setHoveredMark(undefined);
+          setSelectedPointIndex(null);
+        }
       }}
       onClick={onActivate ? activateNearestAveragePoint : undefined}
       preserveAspectRatio="xMidYMid meet"
@@ -1637,7 +1740,7 @@ export function AverageUrOverTimeChart({
               x={x}
               axisY={laneBottom}
               anchor={index === 0 ? "start" : index === timeTicks.length - 1 ? "end" : "middle"}
-              label={formatTime(time)}
+              label={clock(time)}
             />
           </g>
         );
@@ -1721,7 +1824,7 @@ export function AverageUrOverTimeChart({
         <g
           aria-label={`Highest ${isAverageMode ? "average " : "rolling "}unstable rate ${safePeak.unstableRate.toFixed(
             1,
-          )} at ${formatTime(safePeak.time)}`}
+          )} at ${clock(safePeak.time)}`}
         >
           <line
             x1={peakPoint.x}
@@ -1773,13 +1876,25 @@ export function AverageUrOverTimeChart({
           style={{ touchAction: "pan-y", cursor: "pointer" }}
         />
       ) : null}
-      {activePoint && activePlottedPoint ? (
+      {activeMark ? (
+        <ChartTooltip
+          id={tooltipId}
+          lines={[{ left: clock(activeMark.time), mono: true, value: MARK_NAMES[activeMark.kind] }]}
+          accessibleLabel={`${MARK_NAMES[activeMark.kind]} at ${clock(activeMark.time)}`}
+          point={{ x: xForTime(activeMark.time), y: plotBottom }}
+          plotLeft={plotLeft}
+          plotRight={plotRight}
+          plotTop={plotTop}
+          plotBottom={plotBottom}
+          color={activeMark.kind === "miss" ? REWIND_COLORS.judgementMiss : REWIND_COLORS.sliderBreak}
+        />
+      ) : activePoint && activePlottedPoint ? (
         <ChartTooltip
           marker="cursor-head"
           id={tooltipId}
           lines={[
             {
-              left: formatTime(activePoint.time),
+              left: clock(activePoint.time),
               mono: true,
               value: activePoint.unstableRate.toFixed(1),
               unit: "UR",
@@ -1792,10 +1907,10 @@ export function AverageUrOverTimeChart({
             isAverageMode
               ? `Average unstable rate ${activePoint.unstableRate.toFixed(1)} through ${
                   activePoint.sampleCount
-                } hits at ${formatTime(activePoint.time)}`
+                } hits at ${clock(activePoint.time)}`
               : `Unstable rate ${activePoint.unstableRate.toFixed(1)} over the last ${
                   activePoint.sampleCount
-                } hits at ${formatTime(activePoint.time)}`
+                } hits at ${clock(activePoint.time)}`
           }${activeCompanion ? companionSpeech(activeCompanion) : ""}`}
           point={activePlottedPoint}
           plotLeft={plotLeft}

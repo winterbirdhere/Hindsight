@@ -33,7 +33,8 @@ export const frontendAPI = {
   abortClipExport: (id: string): Promise<void> => ipcRenderer.invoke("abortClipExport", id),
   openExportedClip: (path: string): Promise<void> => ipcRenderer.invoke("openExportedClip", path),
   showExportedClip: (path: string): Promise<void> => ipcRenderer.invoke("showExportedClip", path),
-  captureScreenshot: (): Promise<Uint8Array> => ipcRenderer.invoke("captureScreenshot"),
+  captureScreenshot: (mode?: "save-png"): Promise<Uint8Array | "saved" | "cancelled" | "save-failed"> =>
+    mode ? ipcRenderer.invoke("captureScreenshot", mode) : ipcRenderer.invoke("captureScreenshot"),
   lookupBeatmap: (checksum: string): Promise<BeatmapLookupResult> => ipcRenderer.invoke("lookupBeatmap", checksum),
   getPath: (type: string) => ipcRenderer.invoke("getPath", type),
   selectDirectory: (defaultPath: string) => ipcRenderer.invoke("selectDirectory", defaultPath),

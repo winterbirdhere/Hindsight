@@ -1,5 +1,5 @@
 import { Skin } from "../../../../model/Skin";
-import { Slider, SliderCheckPoint } from "@osujs/core";
+import { type Beatmap, Slider, SliderCheckPoint } from "@osujs/core";
 import { Container, DisplayObject, Graphics, Sprite, Texture } from "pixi.js";
 import {
   OsuClassicSliderBall,
@@ -21,6 +21,7 @@ import { resolveSliderBodyColor, toRgb } from "../sliders/SliderColorResolver";
 import { sliderBallVisibleAt, sliderCheckpointVisualHit } from "./SliderVisualState";
 import { classicNotelockShakeOffset } from "./HitObjectVisualState";
 import { HIT_OBJECT_FADE_OUT_MS } from "./HitObjectVisibilityIndex";
+import { comboColorIndex } from "./ComboColorIndex";
 
 const DEBUG_FOLLOW_CIRCLE_COLOR = 0xff0000;
 const DEBUG_PIXEL_BALL_COLOR = 0x00ff00;
@@ -49,20 +50,17 @@ export class SliderFactory {
     return new OsuClassicSliderBody();
   }
 
-  private get modHidden() {
-    return this.modSettingsService.modSettings.hidden &&
-      !this.gameSimulator.getPrimaryBeatmap()?.lazerModSettings.onlyFadeApproachCircles;
-  }
-
-  private prepareSliderBody(slider: Slider) {
-    const { skin, time: gameTime, modHidden } = this;
+  private prepareSliderBody(slider: Slider, autoplayMap?: Beatmap) {
+    const { skin, time: gameTime } = this;
+    const beatmap = autoplayMap ?? this.gameSimulator.getPrimaryBeatmap();
+    const modHidden = this.modSettingsService.modSettings.hidden && !beatmap?.lazerModSettings.onlyFadeApproachCircles;
     const texture = this.sliderTextureService.getTexture({
       id: slider.id,
       points: slider.path.calculatedPath,
       resolution: 2.25, // TODO: Dynamic
       radius: slider.radius,
       borderColor: toRgb(skin.config.colors.sliderBorder),
-      bodyColor: resolveSliderBodyColor(skin.config.colors, slider.head.comboSetIndex),
+      bodyColor: resolveSliderBodyColor(skin.config.colors, comboColorIndex(beatmap, slider.head)),
     });
     const setting = sliderBodySetting({ gameTime, skin, modHidden, slider, texture });
     const body = this.getSliderBody(slider.id);
@@ -93,9 +91,9 @@ export class SliderFactory {
     return lastTick;
   }
 
-  private prepareSliderTicks(ticks: SliderCheckPoint[]) {
+  private prepareSliderTicks(ticks: SliderCheckPoint[], autoplay: boolean) {
     const { time: gameTime, skin } = this;
-    const currentState = this.gameSimulator.getCurrentState();
+    const currentState = autoplay ? undefined : this.gameSimulator.getCurrentState();
     const sprites: Sprite[] = [];
     ticks.forEach((t) => {
       // See SliderTick.cs
@@ -104,7 +102,7 @@ export class SliderFactory {
       const approachDuration = (t.hitTime - spanStartTime) / 2 + offset;
       const graphic = new OsuClassicSliderTick();
       const time = gameTime - t.hitTime;
-      const hit = sliderCheckpointVisualHit(t, gameTime, currentState);
+      const hit = sliderCheckpointVisualHit(t, gameTime, currentState, autoplay);
       const texture = skin.getTexture("SLIDER_TICK");
       graphic.prepare({ time, position, scale, hit, approachDuration, texture });
       sprites.push(graphic.sprite);
@@ -112,9 +110,9 @@ export class SliderFactory {
     return sprites;
   }
 
-  private prepareSliderRepeats(repeats: SliderCheckPoint[], slider: Slider) {
+  private prepareSliderRepeats(repeats: SliderCheckPoint[], slider: Slider, autoplay: boolean) {
     const { time: gameTime, skin } = this;
-    const currentState = this.gameSimulator.getCurrentState();
+    const currentState = autoplay ? undefined : this.gameSimulator.getCurrentState();
     const first_end_circle_preempt_adjust = 2 / 3;
     // This is a bit different if there is snaking
     const rotationAngels = [false, true].map((b) => sliderRepeatAngle(slider.path.calculatedPath, b));
@@ -143,7 +141,7 @@ export class SliderFactory {
         approachDuration,
         texture,
         fadeInOutDuration,
-        hit: sliderCheckpointVisualHit(r, gameTime, currentState),
+        hit: sliderCheckpointVisualHit(r, gameTime, currentState, autoplay),
         rotationAngle,
       });
       sprites.push(repeat.sprite);
@@ -155,12 +153,12 @@ export class SliderFactory {
     return this.beatmapRenderSettingsStore.settings.sliderDevMode;
   }
 
-  private prepareSliderBall(slider: Slider) {
+  private prepareSliderBall(slider: Slider, autoplay: boolean) {
     const { time: gameTime, skin } = this;
     if (!sliderBallVisibleAt(slider, gameTime)) return [];
     let hit = true;
 
-    const currentState = this.gameSimulator.getCurrentState();
+    const currentState = autoplay ? undefined : this.gameSimulator.getCurrentState();
     if (currentState) {
       // In case the slider body state of slider.id has not been found, it means that tracking hasn't even started yet.
       hit = currentState.sliderBodyState.get(slider.id)?.isTracking ?? false;
@@ -211,7 +209,7 @@ export class SliderFactory {
     return this.stageSkinService.getSkin();
   }
 
-  create(slider: Slider) {
+  create(slider: Slider, autoplayMap?: Beatmap) {
     const { time, sliderDevMode } = this;
 
     const isVisible = slider.spawnTime <= time && time <= slider.endTime + HIT_OBJECT_FADE_OUT_MS;
@@ -227,7 +225,7 @@ export class SliderFactory {
       displayObjects.length > 0 ? container.addChild(...displayObjects) : undefined;
 
     // Order: Body, Tail, Tick, Repeat, Ball, Head (?)
-    container.addChild(this.prepareSliderBody(slider));
+    container.addChild(this.prepareSliderBody(slider, autoplayMap));
 
     const ticks: SliderCheckPoint[] = [];
     const repeats: SliderCheckPoint[] = [];
@@ -239,24 +237,24 @@ export class SliderFactory {
     });
 
     container.addChild(this.prepareSliderTail(slider));
-    addChildren(this.prepareSliderTicks(ticks));
+    addChildren(this.prepareSliderTicks(ticks, !!autoplayMap));
 
     if (legacyTick && sliderDevMode) {
       const tick = this.prepareSliderLastLegacyTick(legacyTick);
       if (tick) container.addChild(tick);
     }
-    addChildren(this.prepareSliderRepeats(repeats, slider));
+    addChildren(this.prepareSliderRepeats(repeats, slider, !!autoplayMap));
 
     // Rewind's Stable view keeps slider artwork fixed on a rejected head input,
     // matching the captured Stable replay. Preserve lazer's forwarded body,
     // tick, and repeat shake; its moving ball remains independent.
-    if (this.gameSimulator.getRulesetFocus() === "lazer") {
+    if (!autoplayMap && this.gameSimulator.getRulesetFocus() === "lazer") {
       const currentState = this.gameSimulator.getCurrentState();
       const shakeOffset = classicNotelockShakeOffset(time, currentState?.lastNotelockShakeTime[slider.head.id]);
       for (const child of container.children) child.position.x += shakeOffset;
     }
 
-    addChildren(this.prepareSliderBall(slider));
+    addChildren(this.prepareSliderBall(slider, !!autoplayMap));
     return container;
   }
 

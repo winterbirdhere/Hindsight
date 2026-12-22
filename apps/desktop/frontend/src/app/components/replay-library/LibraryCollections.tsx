@@ -10,6 +10,10 @@ function subcollectionWarning({ parentId, childCount }: LibraryCollectionCount) 
   if (childCount === undefined) return "Any subcollections will also be deleted. ";
   return `${childCount.toLocaleString()} ${childCount === 1 ? "subcollection" : "subcollections"} will also be deleted. `;
 }
+function nameError(name: string) {
+  return !name.trim() ? "Enter a collection name." : name.trim().length > 256 ? "Use 256 characters or fewer." : undefined;
+}
+const saveError = (error: unknown) => error instanceof Error && error.message ? error.message : "Couldn’t save. Try again.";
 type CollectionProps = Pick<
   ReplayLibraryViewProps,
   "collections" | "onCollectionCreate" | "onCollectionRename" | "onCollectionDelete"
@@ -22,6 +26,10 @@ export function LibraryCollectionCreate({
   onClose,
 }: Pick<CollectionProps, "onCollectionCreate"> & { parentId: string | null; replayId?: string; openingEvent?: Event; onClose(restoreFocus?: boolean): void }) {
   const [name, setName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  const problem = name.trim() ? nameError(name) ?? failure : undefined;
+  const errorId = useId();
   const input = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLDivElement>(null);
   const latest = useRef({ name, onClose, openingEvent });
@@ -39,16 +47,27 @@ export function LibraryCollectionCreate({
     document.addEventListener("click", outside);
     return () => document.removeEventListener("click", outside);
   }, []);
-  const create = () => {
-    if (!name.trim()) return;
-    onCollectionCreate(name.trim(), parentId, replayId);
-    onClose();
+  const create = async () => {
+    if (saving || nameError(name)) return;
+    setFailure(undefined);
+    try {
+      const result = onCollectionCreate(name.trim(), parentId, replayId);
+      if (result) {
+        setSaving(true);
+        await result;
+        if (!composer.current) return;
+      }
+      onClose();
+    } catch (error) {
+      setSaving(false);
+      setFailure(saveError(error));
+    }
   };
   return (
     <div
       ref={composer}
       className="lib-row"
-      style={{ margin: "6px 0" }}
+      style={{ margin: "6px 0", flexWrap: "wrap" }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.stopPropagation();
@@ -62,18 +81,22 @@ export function LibraryCollectionCreate({
         aria-label="New collection name"
         placeholder="Collection name"
         value={name}
-        style={{ width: "100%" }}
-        onChange={(e) => setName(e.target.value)}
+        readOnly={saving}
+        aria-invalid={!!problem}
+        aria-describedby={problem ? errorId : undefined}
+        style={{ minWidth: 0, flex: 1 }}
+        onChange={(e) => { setName(e.target.value); setFailure(undefined); }}
         onKeyDown={(e) => {
-          if (e.key === "Enter") {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
             e.preventDefault();
             create();
           }
         }}
       />
-      <LibraryButton className="lib-primary" disabled={!name.trim()} onClick={create}>
+      <LibraryButton className="lib-primary" disabled={saving || !!nameError(name)} onClick={create}>
         Create
       </LibraryButton>
+      {problem && <div id={errorId} role="alert" style={{ width: "100%", overflowWrap: "anywhere" }}>{problem}</div>}
     </div>
   );
 }
@@ -86,7 +109,9 @@ export function LibraryCollections({
   onCollectionDelete,
 }: CollectionProps & Pick<ReplayLibraryViewProps, "query"> & { onScope(id: string): void }) {
   const [create, setCreate] = useState<{ parentId: string | null; anchor: HTMLElement; openingEvent: Event } | null>(null);
-  const [rename, setRename] = useState<{ id: string; name: string } | null>(null);
+  const [rename, setRename] = useState<{ id: string; name: string; saving?: boolean; error?: string } | null>(null);
+  const renameError = rename && (nameError(rename.name) ?? rename.error);
+  const renameErrorId = useId();
   const renameCancelled = useRef(false);
   const renameInput = useRef<HTMLInputElement>(null);
   const renameAnchor = useRef<HTMLElement | null>(null);
@@ -101,11 +126,25 @@ export function LibraryCollections({
   const ordered = collections
     .filter((c) => c.parentId === null)
     .flatMap((parent) => [parent, ...collections.filter((c) => c.parentId === parent.id)]);
-  const commitRename = () => {
-    if (renameCancelled.current) return;
+  const commitRename = async (restore = false) => {
+    if (renameCancelled.current || !rename || nameError(rename.name)) return;
     renameCancelled.current = true;
-    if (rename?.name.trim()) onCollectionRename(rename.id, rename.name.trim());
-    setRename(null);
+    const anchor = renameAnchor.current;
+    const input = renameInput.current;
+    try {
+      const result = onCollectionRename(rename.id, rename.name.trim());
+      if (result) {
+        setRename({ ...rename, saving: true, error: undefined });
+        await result;
+        if (!input || input !== renameInput.current) return;
+      }
+      setRename(null);
+      if (restore) requestAnimationFrame(() => anchor?.focus());
+    } catch (error) {
+      if (input !== renameInput.current) return;
+      renameCancelled.current = false;
+      setRename({ ...rename, error: saveError(error) });
+    }
   };
   const closeCreate = (restoreFocus = true) => {
     const anchor = create?.anchor;
@@ -125,6 +164,7 @@ export function LibraryCollections({
       </div>
       {create && (
         <LibraryCollectionCreate
+          key={create.parentId}
           parentId={create.parentId}
           openingEvent={create.openingEvent}
           onCollectionCreate={onCollectionCreate}
@@ -156,19 +196,22 @@ export function LibraryCollections({
               </LibraryButton>
             )}
             {rename?.id === collection.id ? (
+              <div style={{ minWidth: 0, flex: 1, marginRight: 30 }}>
               <input
                 autoFocus
                 ref={renameInput}
                 aria-label="Rename collection"
                 value={rename.name}
+                readOnly={rename.saving}
+                aria-invalid={!!renameError}
+                aria-describedby={renameError ? renameErrorId : undefined}
                 style={{ width: "100%" }}
-                onChange={(e) => setRename({ ...rename, name: e.target.value })}
-                onBlur={commitRename}
+                onChange={(e) => setRename({ ...rename, name: e.target.value, error: undefined })}
+                onBlur={() => { if (!rename.error) void commitRename(); }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                     e.preventDefault();
-                    commitRename();
-                    requestAnimationFrame(() => renameAnchor.current?.focus());
+                    void commitRename(true);
                   } else if (e.key === "Escape") {
                     e.stopPropagation();
                     renameCancelled.current = true;
@@ -177,6 +220,8 @@ export function LibraryCollections({
                   }
                 }}
               />
+              {renameError && <div id={renameErrorId} role="alert" style={{ overflowWrap: "anywhere" }}>{renameError}</div>}
+              </div>
             ) : (
               <LibraryButton
                 className="lib-scope lib-spacer"
@@ -306,7 +351,7 @@ export function LibraryMemberships({
   const [creating, setCreating] = useState<Event | null>(null);
   const createButton = useRef<HTMLButtonElement>(null);
   const matching = memberships?.replayId === item.id ? memberships : undefined;
-  const ids = new Set([...item.collectionIds, ...(matching?.ids ?? [])]);
+  const ids = new Set(matching?.complete ? matching.ids : [...item.collectionIds, ...(matching?.ids ?? [])]);
   const complete = matching?.complete ?? item.collectionCount <= ids.size;
   return (
     <LibraryPopover title="Save to" anchor={anchor} onClose={onClose}>
@@ -335,14 +380,16 @@ export function LibraryMemberships({
             {!complete && !ids.has(c.id) && <span className="lib-note"> · Checking membership</span>}
           </label>
         ))}
+      {matching?.error && <div role="alert">{matching.error}</div>}
       {!complete && (
         <LibraryButton disabled={matching?.loading} onClick={onLoadMoreMemberships}>
-          {matching?.loading ? "Reading memberships…" : "Load remaining memberships"}
+          {matching?.loading ? "Reading memberships…" : matching?.error ? "Retry memberships" : "Load remaining memberships"}
         </LibraryButton>
       )}
       {collectionsNext && <LibraryButton onClick={onLoadMoreCollections}>More collections</LibraryButton>}
       {creating ? (
         <LibraryCollectionCreate
+          key={item.id}
           parentId={null}
           replayId={item.id}
           openingEvent={creating}

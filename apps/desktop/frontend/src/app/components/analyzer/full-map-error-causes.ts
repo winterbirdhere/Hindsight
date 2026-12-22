@@ -4,6 +4,7 @@ import type { ReplayError } from "../../services/analysis/replay-events";
 import { selectedErrorCauses } from "./error-cause";
 import { createErrorAnalysisLookups } from "../../services/analysis/error-analysis-lookups";
 import { presentCause } from "./error-cause-presentation";
+import { localErrorFact } from "./local-error-fact";
 
 export type ErrorCauseFamily = "aim" | "tapping" | "notelock";
 
@@ -29,6 +30,10 @@ export type FullMapErrorCauses =
       breakdown: Record<ErrorCauseFamily, readonly ErrorCauseBreakdownRow[]>;
       /** Errors the replay view shows no cause for. */
       none: ErrorCauseCount;
+      /** Subsets of the existing classified and unclassified totals, respectively. */
+      primary?: ErrorCauseCount;
+      factsOnly?: ErrorCauseCount;
+      partial?: boolean;
     }
   | { status: "analyzing" }
   | { status: "unavailable"; reason: "other-ruleset" | "unavailable" };
@@ -93,7 +98,8 @@ function sessionStatus(
   switch (session.status) {
     case "ready":
     case "partial":
-      return session.identity.analysisProfileId === ruleset ? "ready" : "other-ruleset";
+      if (session.identity.analysisProfileId !== ruleset) return "other-ruleset";
+      return session.analysis ? "ready" : "unavailable";
     case "unsupported":
       return session.reasons.includes(CROSS_RULESET_REASON) ? "other-ruleset" : "unavailable";
     case "error":
@@ -129,6 +135,8 @@ export function summarizeErrorCauses(input: {
     notelock: emptyCount(),
   };
   const none = emptyCount();
+  const primary = emptyCount();
+  const factsOnly = emptyCount();
   const lookups = createErrorAnalysisLookups(events, ruleset, session);
   const causeRows: Record<ErrorCauseFamily, Map<string, ErrorCauseCount>> = {
     aim: new Map(),
@@ -143,6 +151,13 @@ export function summarizeErrorCauses(input: {
     const mechanisms = selectedErrorCauses(error, events, ruleset, session, lookups);
     const presentation = presentCause(mechanisms);
     const family = presentation ? errorCauseFamily(mechanisms.flatMap((mechanism) => mechanism.codes)) : undefined;
+    if (family && presentCause(mechanisms, "concise", true)) {
+      primary.total++;
+      primary[kind]++;
+    } else if (!presentation && localErrorFact(error, events, ruleset, session, lookups)) {
+      factsOnly.total++;
+      factsOnly[kind]++;
+    }
     const count = family ? families[family] : none;
     count.total++;
     count[kind]++;
@@ -161,5 +176,5 @@ export function summarizeErrorCauses(input: {
       .map(([label, count]) => ({ label, count }))
       .sort((a, b) => b.count.total - a.count.total || (a.label < b.label ? -1 : 1));
   const breakdown = { aim: rowsOf("aim"), tapping: rowsOf("tapping"), notelock: rowsOf("notelock") };
-  return { status: "ready", total, families, breakdown, none };
+  return { status: "ready", total, families, breakdown, none, primary, factsOnly, partial: session.status === "partial" };
 }

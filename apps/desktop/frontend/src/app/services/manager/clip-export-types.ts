@@ -10,7 +10,6 @@ export type ClipExportFrameRate = typeof CLIP_EXPORT_FRAME_RATES[number];
 
 export interface ClipExportOptions {
   endScreen?: EndScreenChoice;
-  endScreenLogo?: boolean;
   startMs: number;
   endMs: number;
   width: ClipExportWidth;
@@ -24,6 +23,9 @@ export interface ClipExportOptions {
   showReplayCursor?: boolean;
   showAnalysisCursor?: boolean;
   showComparisonCursor?: boolean;
+  splitComparison?: boolean;
+  secondaryComparison?: boolean;
+  swapComparison?: boolean;
   displaySettings?: Partial<ReplayDisplaySettings>;
   /** Viewer multiplier; the replay's original modded rate is applied separately. */
   speed: number;
@@ -117,7 +119,6 @@ export function validateClipOptions(options: ClipExportOptions, duration: number
     options.speed > 4 ||
     !["replay", "analysis"].includes(options.preset) ||
     (options.endScreen !== undefined && !["off", "client", "hindsight"].includes(options.endScreen)) ||
-    (options.endScreenLogo !== undefined && typeof options.endScreenLogo !== "boolean") ||
     (options.saveFolder !== undefined && typeof options.saveFolder !== "string")
   ) {
     throw new Error("The clip export settings are invalid");
@@ -128,9 +129,13 @@ export function validateClipOptions(options: ClipExportOptions, duration: number
     options.showReplayCursor,
     options.showAnalysisCursor,
     options.showComparisonCursor,
+    options.splitComparison,
+    options.secondaryComparison,
+    options.swapComparison,
   ];
   const displaySettings = options.displaySettings;
   if (
+    (options.secondaryComparison && options.splitComparison) ||
     requiredVisibility.some((value) => typeof value !== "boolean") ||
     optionalVisibility.some((value) => value !== undefined && typeof value !== "boolean") ||
     (displaySettings !== undefined &&

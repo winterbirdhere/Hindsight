@@ -362,7 +362,7 @@ export class KeyPressOverlay {
 
   /** Alt and the wheel zoom the overlay's window. The wheel alone steps the playhead here as on the rest of the stage. */
   onWheelEvent(ev: WheelEvent) {
-    if (!this.hovered || this.gameplayClock.controlsLocked || !ev.altKey) return;
+    if (!this.hovered || this.gameplayClock.controlsLocked || this.gameplayClock.previewStartMs !== undefined || !ev.altKey) return;
     // A dialog is in front of the overlay, which may not have heard the pointer leave it.
     if (ev.target instanceof Element && ev.target.closest('[role="dialog"], .MuiModal-root')) return;
     this.onWindowDurationChange(clamp(ev.deltaY * 0.5 + this.windowDuration, MIN_WINDOW_DURATION, MAX_WINDOW_DURATION));
@@ -484,7 +484,9 @@ export class KeyPressWithNoteSheetPreparer {
     const time = this.gameplayClock.timeElapsedInMs;
     // An exported clip never carries the outline's colours; the clock is locked for as long as an export runs.
     this.keyPressOverlay.onMarkedObjectsChange(
-      this.gameplayClock.controlsLocked ? NO_MARKED_OBJECTS : this.errorOutlineStore.marks,
+      this.gameplayClock.controlsLocked || this.gameplayClock.previewStartMs !== undefined
+        ? NO_MARKED_OBJECTS
+        : this.errorOutlineStore.marks,
     );
     this.keyPressOverlay.update(time);
   }

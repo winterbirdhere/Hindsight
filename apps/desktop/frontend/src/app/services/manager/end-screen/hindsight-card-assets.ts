@@ -1,4 +1,4 @@
-import { FULL_MAP_MOD_ICONS, type FullMapModIconKey } from "../../../../assets/full-map-mod-icons";
+import { DAYCORE_BADGE_ICON, FULL_MAP_MOD_ICONS, type FullMapModIconKey } from "../../../../assets/full-map-mod-icons";
 import { legacyModDisplayAcronyms } from "../../../model/replay-mod-acronyms";
 import { REWIND_TABULAR_FAMILY } from "../../../styles/tokens";
 
@@ -13,6 +13,7 @@ for (const key of Object.keys(FULL_MAP_MOD_ICONS) as FullMapModIconKey[]) {
 }
 
 export function cardModIconUrl(acronym: string): string | undefined {
+  if (acronym === "DC") return DAYCORE_BADGE_ICON;
   const key = acronyms.get(acronym);
   return key && FULL_MAP_MOD_ICONS[key];
 }

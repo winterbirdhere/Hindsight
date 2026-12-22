@@ -1,7 +1,7 @@
 import { PersistentService } from "../core/service";
 import { injectable } from "inversify";
 import { JSONSchemaType } from "ajv";
-import { BehaviorSubject } from "rxjs";
+import { BehaviorSubject, Subject } from "rxjs";
 import { SkinLoader } from "./local/SkinLoader";
 import { SkinId, skinIdToString, stringToSkinId } from "../../model/SkinId";
 import { Skin } from "../../model/Skin";
@@ -39,6 +39,7 @@ export class SkinSettingsStore extends PersistentService<SkinSettings> {
 @injectable()
 export class SkinHolder {
   private skin: Skin;
+  readonly changed$ = new Subject<void>();
 
   constructor() {
     this.skin = Skin.EMPTY;
@@ -50,6 +51,7 @@ export class SkinHolder {
 
   setSkin(skin: Skin) {
     this.skin = skin;
+    this.changed$.next();
   }
 }
 
@@ -57,6 +59,8 @@ export class SkinHolder {
 export class SkinManager {
   skinList$: BehaviorSubject<string[]>;
   private skinLoadSequence = 0;
+  private scanSequence = 0;
+  private loading = false;
 
   constructor(
     private readonly skinLoader: SkinLoader,
@@ -68,6 +72,7 @@ export class SkinManager {
 
   async loadSkin(skinId: SkinId) {
     const sequence = ++this.skinLoadSequence;
+    this.loading = true;
     let skin: Skin;
     try {
       skin = await this.skinLoader.loadSkin(skinId);
@@ -76,6 +81,8 @@ export class SkinManager {
       // default-skin fallback after the user has chosen another skin.
       if (sequence !== this.skinLoadSequence) return;
       throw error;
+    } finally {
+      if (sequence === this.skinLoadSequence) this.loading = false;
     }
     if (sequence !== this.skinLoadSequence) return;
     this.skinSettingsStore.setPreferredSkinId(skinIdToString(skinId));
@@ -104,7 +111,29 @@ export class SkinManager {
     return this.skinHolder.getSkin();
   }
 
-  async loadSkinList() {
-    this.skinList$.next(await this.skinLoader.loadSkinList());
+  async loadSkinList(refreshCurrent = false): Promise<string | undefined> {
+    const scan = ++this.scanSequence;
+    const selection = this.skinLoadSequence;
+    let names: string[];
+    try {
+      names = await this.skinLoader.loadSkinList();
+    } catch (error) {
+      if (scan !== this.scanSequence) return;
+      this.skinList$.next([]);
+      throw error;
+    }
+    if (scan !== this.scanSequence) return;
+    this.skinList$.next(names);
+    if (!refreshCurrent || selection !== this.skinLoadSequence || this.loading) return;
+    const preferred = this.skinSettingsStore.settings.preferredSkinId;
+    if (!preferred.startsWith("osu:")) return;
+    const id = stringToSkinId(preferred);
+    if (!names.some(name => name.toLowerCase() === id.name.toLowerCase())) return id.name;
+    try {
+      await this.loadSkin(id);
+    } catch {
+      if (scan === this.scanSequence) return id.name;
+    }
+    return undefined;
   }
 }

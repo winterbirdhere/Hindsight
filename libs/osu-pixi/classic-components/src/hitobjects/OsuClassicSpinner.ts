@@ -12,6 +12,10 @@ import { applyEasing, Easing } from "@osujs/math";
 import { OsuClassicNumber } from "../hud/OsuClassicNumber";
 import { calculateDigits } from "../utils/numbers";
 
+/** osu! draws spinner images at 0.625 of their pixel size: 1024x768 of artwork on the 640x480 field. */
+const SPRITE_SCALE = 0.625;
+const GLOW_TINT = 0x0397ff;
+
 // Time = 0 is when the spinner ends.
 export interface OsuClassicSpinnerSettings {
   approachCircleTexture: Texture;
@@ -59,8 +63,8 @@ function approachCircleTransformation(settings: {
       startValue: 1,
     },
     scale: {
-      startValue: 1,
-      transformations: [{ time: [spawnTime, hitTime], func: scaleToT(0) }],
+      startValue: SPRITE_SCALE * 1.86,
+      transformations: [{ time: [spawnTime, hitTime], func: scaleToT(SPRITE_SCALE * 0.1) }],
     },
   };
 }
@@ -96,9 +100,8 @@ export class OsuClassicSpinner {
     this.container.addChild((this.middleSprite = createCenteredSprite()));
     this.container.addChild((this.approachCircleSprite = createCenteredSprite()));
 
-    this.backgroundSprite.blendMode = BLEND_MODES.MULTIPLY;
     this.glowSprite.blendMode = BLEND_MODES.ADD;
-    this.middleSprite.blendMode = BLEND_MODES.MULTIPLY;
+    this.glowSprite.tint = GLOW_TINT;
   }
 
   static transformation(settings: { duration: number; fadeInDuration: number }): DisplayObjectTransformationProcess {
@@ -178,13 +181,18 @@ export class OsuClassicSpinner {
     this.glowSprite.rotation = 0;
     this.approachCircleSprite.rotation = 0;
 
-    const bodyScale = usesOldStyle ? 1 : 0.8 + applyEasing(clampedProgress, Easing.OUT) * 0.2;
+    const bodyScale = SPRITE_SCALE * (0.8 + applyEasing(clampedProgress, Easing.OUT) * 0.2);
     for (const layer of [this.glowSprite, this.bottomSprite, this.topSprite, this.middle2Sprite, this.middleSprite]) {
       layer.scale.set(bodyScale);
     }
-    this.circleSprite.scale.set(1);
-    this.backgroundSprite.scale.set(1);
+    this.circleSprite.scale.set(SPRITE_SCALE);
+    this.backgroundSprite.scale.set(SPRITE_SCALE);
     this.glowSprite.alpha = usesOldStyle ? 1 : clampedProgress;
+
+    // The fixed middle is the time indicator: white when the spinner starts, red when it ends.
+    const elapsed = duration > 0 ? Math.max(0, Math.min(1, 1 + time / duration)) : 1;
+    const fading = Math.round(255 * (1 - elapsed));
+    this.middleSprite.tint = 0xff0000 | (fading << 8) | fading;
 
     this.prepareBonus(settings);
 

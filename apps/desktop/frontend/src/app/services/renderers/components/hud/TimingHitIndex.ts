@@ -14,7 +14,8 @@ export class TimingHitIndex {
   private readonly formattedRates = new Map<number, string>();
   readonly successfulOffsets: readonly number[];
 
-  constructor(hits: readonly TimingHit[], gameClockRate: number, private readonly urMultiplier: number) {
+  /** Offsets are kept in real time; `multiplier` puts UR and bias back into the unit their client shows. */
+  constructor(hits: readonly TimingHit[], gameClockRate: number, private readonly multiplier: number) {
     const successfulOffsets: number[] = [];
     this.successfulOffsets = successfulOffsets;
     let sum = 0;
@@ -71,22 +72,22 @@ export class TimingHitIndex {
   }
 
   mean(count: number): number {
-    return this.means[count];
+    return this.means[count] * this.multiplier;
   }
 
   unstableRate(count: number): string {
     if (count === 0) return "—";
     const cached = this.formattedRates.get(count);
     if (cached !== undefined) return cached;
-    let rate = this.deviations[count] * 10 * this.urMultiplier;
+    let rate = this.deviations[count] * 10 * this.multiplier;
     // Incremental and two-pass variance can differ by a few ulps. Near a display
     // rounding boundary use the original calculation once for this prefix. The
     // conservative bound also covers extreme offsets with tiny relative spread.
     const tolerance =
-      Number.EPSILON * 128 * count * Math.max(1, this.maximumOffsets[count]) * 10 * Math.abs(this.urMultiplier);
+      Number.EPSILON * 128 * count * Math.max(1, this.maximumOffsets[count]) * 10 * Math.abs(this.multiplier);
     const roundingDistance = Math.abs(rate * 10 - Math.floor(rate * 10) - 0.5) / 10;
     if (!Number.isFinite(rate) || roundingDistance <= tolerance) {
-      rate = standardDeviation(this.successfulOffsets.slice(0, count)) * 10 * this.urMultiplier;
+      rate = standardDeviation(this.successfulOffsets.slice(0, count)) * 10 * this.multiplier;
     }
     const formatted = rate.toFixed(1);
     this.formattedRates.set(count, formatted);

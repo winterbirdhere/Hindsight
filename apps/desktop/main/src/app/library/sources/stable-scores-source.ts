@@ -1,7 +1,7 @@
 import { stat } from "fs/promises";
 import { join } from "path";
 import { setImmediate } from "timers/promises";
-import { parseLibraryScoreEvents } from "@rewind/osu-local/db-reader/library-scores";
+import { parseLibraryScoreIndexEvents } from "@rewind/osu-local/db-reader/library-scores";
 import type { LibrarySavedScore } from "@rewind/osu-local/db-reader/library-scores";
 import type { ReplayHeader } from "@rewind/osu-local/osr-reader/header";
 import { inspectReplayFile, freshContentIdentityMetadata, cachedReplayMetadata, fatalReplayInspectionError } from "./replay-file";
@@ -25,7 +25,7 @@ export async function* scanStableScores(root: string, options: ReplayFolderScanO
   const checkpoint = async () => { signal?.throwIfAborted(); await (options.checkpoint?.() ?? setImmediate()); signal?.throwIfAborted(); };
   const path = join(root, "scores.db");
   const database = await readSourceDatabase(path, signal, checkpoint);
-  for (const savedScore of parseLibraryScoreEvents(database.bytes)) {
+  for (const savedScore of parseLibraryScoreIndexEvents(database.bytes)) {
     await checkpoint();
     // The stable key hashes this exact row, independent of the database hash or its position.
     if (!savedScore || options.skipKnown?.(savedScore.sourceKey)) continue;

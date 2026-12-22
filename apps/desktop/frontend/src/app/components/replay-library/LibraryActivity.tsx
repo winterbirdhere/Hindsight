@@ -247,6 +247,12 @@ export function LibraryActivity({ sources, loading, listedCount, announce = true
   const progress = libraryCalculationProgress(status);
   const failedSources = records.filter(source => librarySourceProblems(source).length).length;
   const failed = activity?.failed ?? 0;
+  const affected = activity?.failureSummary?.replays;
+  const problemSummary = [
+    failedSources ? `${failedSources} ${failedSources === 1 ? "source needs" : "sources need"} attention` : "",
+    failed ? `${failed.toLocaleString()} failed ${failed === 1 ? "calculation" : "calculations"}` : "",
+    failed && affected !== undefined ? `${affected.toLocaleString()} affected ${affected === 1 ? "replay" : "replays"}` : "",
+  ].filter(Boolean).join(" · ");
   const otherProblem = sources.error || status?.rebuild.state === "error" || status?.indexMaintenance?.state === "error" || status?.importRecovery.state === "failed" || activity?.error;
   const index = libraryIndexStatus(status);
   const checked = status?.sources.filter(source => source.enabled && source.state === "complete" &&
@@ -259,8 +265,11 @@ export function LibraryActivity({ sources, loading, listedCount, announce = true
       <div className={`lib-activity-detail${model.warning ? " lib-warning" : ""}`} title={`${model.detail}${model.context ? `. ${model.context}` : ""}`}>{model.detail}</div>
     </div>
     {announce && <span className="lib-sr" role="status" aria-label="Library activity">{model.title}</span>}
-    {(failedSources > 0 || failed > 0 || otherProblem) && <LibraryButton className="lib-activity-warning" aria-label="Show library problems" onClick={() => setOpen(true)}>
-      <WarningIcon />{[failedSources ? `${failedSources} ${failedSources === 1 ? "source" : "sources"}` : "", failed ? `${failed.toLocaleString()} failed` : "", otherProblem ? "Needs attention" : ""].filter(Boolean).join(" · ")}
+    {(failedSources > 0 || failed > 0 || otherProblem) && <LibraryButton className="lib-activity-warning" aria-label="Show library problems"
+      title={problemSummary || "Library needs attention"} aria-haspopup="dialog" aria-expanded={open} aria-controls={id} onClick={() => setOpen(true)}>
+      <WarningIcon />{[failedSources ? `${failedSources} ${failedSources === 1 ? "source" : "sources"}` : "",
+        failed ? affected === undefined ? `${failed.toLocaleString()} failed` : `${affected.toLocaleString()} ${affected === 1 ? "replay" : "replays"}` : "",
+        otherProblem ? "Needs attention" : ""].filter(Boolean).join(" · ")}
     </LibraryButton>}
     <button ref={button} type="button" className="lib-button lib-activity-toggle" aria-label="Library activity details" aria-expanded={open} aria-haspopup="dialog" aria-controls={id} onClick={() => open ? close() : setOpen(true)}><LibraryIcon name="down" /></button>
     {open && <>

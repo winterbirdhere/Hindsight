@@ -15,7 +15,7 @@ import {
   SliderBreak,
 } from "@osujs/core";
 import type { Position } from "@osujs/math";
-import { legacyModsFromLazerMods, OsuReplay, replayButtonEncoding, replayClockRate } from "../../model/OsuReplay";
+import { isLazerReplay, legacyModsFromLazerMods, OsuReplay, replayButtonEncoding, replayClockRate } from "../../model/OsuReplay";
 
 export type ComparisonParticipantKind = "replay" | "autoplay-reference";
 
@@ -69,6 +69,8 @@ export interface ReplayComparisonParticipant {
   maxComboInput?: number | null;
   /** Header score when available; null means the participant does not claim one. */
   scoreInput?: number | null;
+  /** The recording's score scale stays fixed when the viewer changes analysis rules. */
+  scoreClient?: ReplayAnalysisRuleset;
   limitations?: readonly ComparisonParticipantLimitation[];
 }
 
@@ -108,6 +110,7 @@ export function createReplayComparisonParticipant(
     accuracyInput: options.accuracyInput,
     maxComboInput: options.maxComboInput !== undefined ? options.maxComboInput : replay.statistics?.maxCombo ?? null,
     scoreInput: replay.statistics?.score ?? null,
+    scoreClient: isLazerReplay(replay) ? "lazer" : "stable",
     limitations: options.limitations ?? [],
   };
 }
@@ -306,6 +309,7 @@ export function validateReplayComparisonCompatibility(
   const primaryDifficulty = resolveLazerModSettings(primary.lazerMods).difficultyAdjust;
   const secondaryDifficulty = resolveLazerModSettings(secondary.lazerMods).difficultyAdjust;
   const sameCoordinateTransform =
+    primaryMods.includes("EASY") === secondaryMods.includes("EASY") &&
     primaryMods.includes("HARD_ROCK") === secondaryMods.includes("HARD_ROCK") &&
     primaryDifficulty?.circleSize === secondaryDifficulty?.circleSize &&
     primaryDifficulty?.approachRate === secondaryDifficulty?.approachRate;
@@ -530,9 +534,24 @@ function joinedJudgements(
   secondaryEvents: readonly ReplayAnalysisEvent[],
   timingToleranceMs: number,
   ruleset: ReplayAnalysisRuleset,
+  secondaryRuleset: ReplayAnalysisRuleset,
 ): JoinedReplayJudgement[] {
   const primary = mainJudgements(primaryEvents, ruleset);
-  const secondary = mainJudgements(secondaryEvents, ruleset);
+  const secondary = mainJudgements(secondaryEvents, secondaryRuleset);
+  if (ruleset !== secondaryRuleset) {
+    // A Stable slider grade and a native lazer head score different things. Neither is
+    // missing coverage. Classic can grade the parent itself, which still joins by ID.
+    const stable = ruleset === "stable" ? primary : secondary;
+    const lazer = ruleset === "lazer" ? primary : secondary;
+    for (const [id, hit] of lazer) {
+      if (!hit.isSliderHead || !id.endsWith("/HEAD")) continue;
+      const parent = id.slice(0, -"/HEAD".length);
+      if (stable.has(parent) && !lazer.has(parent)) {
+        stable.delete(parent);
+        lazer.delete(id);
+      }
+    }
+  }
   const ids = new Set([...primary.keys(), ...secondary.keys()]);
   const joined: JoinedReplayJudgement[] = [];
 
@@ -974,14 +993,16 @@ export interface ReplayComparisonSummaryDelta {
   count100: number;
   count50: number;
   countMiss: number;
-  sliderBreakCount: number;
+  sliderBreakCount: number | null;
   accuracy: number | null;
   maxComboInput: number | null;
   scoreInput: number | null;
 }
 
 export interface ReplayComparisonResult {
+  /** A follows the inspector. B follows its recording. */
   ruleset: ReplayAnalysisRuleset;
+  secondaryRuleset: ReplayAnalysisRuleset;
   primaryId: string;
   secondaryId: string;
   compatibility: ReplayComparisonCompatibility;
@@ -1007,6 +1028,7 @@ export interface ReplayComparisonOptions {
   cursorSampleIntervalMs?: number;
   cursorMaxSamples?: number;
   ruleset?: ReplayAnalysisRuleset;
+  secondaryRuleset?: ReplayAnalysisRuleset;
 }
 
 function nullableDelta(secondary: number | null, primary: number | null): number | null {
@@ -1019,20 +1041,23 @@ export function compareReplayParticipants(
   options: ReplayComparisonOptions = {},
 ): ReplayComparisonResult {
   const ruleset = options.ruleset ?? "stable";
+  const secondaryRuleset = options.secondaryRuleset ?? ruleset;
+  const sameRules = ruleset === secondaryRuleset;
+  // Raw recorded scores retain their original scale even if A is re-analysed under B's rules.
+  const sameScoreScale = (primary.scoreClient ?? ruleset) === (secondary.scoreClient ?? secondaryRuleset);
   const compatibility = validateReplayComparisonCompatibility(primary, secondary);
   const primarySummary = summarizeReplayComparisonParticipant(primary, ruleset);
-  const secondarySummary = summarizeReplayComparisonParticipant(secondary, ruleset);
+  const secondarySummary = summarizeReplayComparisonParticipant(secondary, secondaryRuleset);
   const joined = joinedJudgements(
     primary.events,
     secondary.events,
     Math.max(0, options.timingToleranceMs ?? 0.01),
     ruleset,
+    secondaryRuleset,
   );
-  const sliderBreaks = joinedSliderBreaks(
-    primary.events,
-    secondary.events,
-    Math.max(0, options.timingToleranceMs ?? 0.01),
-  );
+  const sliderBreaks = sameRules && ruleset === "stable"
+    ? joinedSliderBreaks(primary.events, secondary.events, Math.max(0, options.timingToleranceMs ?? 0.01))
+    : [];
   const differences = joined.filter((judgement) => judgement.differenceKinds.length > 0);
   const differenceCounts: Record<ReplayObjectDifferenceKind, number> = { presence: 0, verdict: 0, timing: 0 };
   for (const difference of differences) {
@@ -1054,6 +1079,7 @@ export function compareReplayParticipants(
 
   return {
     ruleset,
+    secondaryRuleset,
     primaryId: primary.id,
     secondaryId: secondary.id,
     compatibility,
@@ -1064,16 +1090,15 @@ export function compareReplayParticipants(
       count100: secondarySummary.counts.count100 - primarySummary.counts.count100,
       count50: secondarySummary.counts.count50 - primarySummary.counts.count50,
       countMiss: secondarySummary.counts.countMiss - primarySummary.counts.countMiss,
-      sliderBreakCount: secondarySummary.sliderBreakCount - primarySummary.sliderBreakCount,
+      sliderBreakCount: sameRules ? secondarySummary.sliderBreakCount - primarySummary.sliderBreakCount : null,
       accuracy: nullableDelta(secondarySummary.accuracy, primarySummary.accuracy),
       maxComboInput: nullableDelta(secondarySummary.maxComboInput, primarySummary.maxComboInput),
-      scoreInput: nullableDelta(secondarySummary.scoreInput, primarySummary.scoreInput),
+      scoreInput: sameScoreScale ? nullableDelta(secondarySummary.scoreInput, primarySummary.scoreInput) : null,
     },
     joinedJudgements: joined,
     differences,
-    joinedSliderBreaks: ruleset === "stable" ? sliderBreaks : [],
-    sliderBreakDifferences:
-      ruleset === "stable" ? sliderBreaks.filter((sliderBreak) => sliderBreak.differenceKinds.length > 0) : [],
+    joinedSliderBreaks: sliderBreaks,
+    sliderBreakDifferences: sliderBreaks.filter((sliderBreak) => sliderBreak.differenceKinds.length > 0),
     differenceCounts,
     physicalInputs: {
       primary: primaryInputs,

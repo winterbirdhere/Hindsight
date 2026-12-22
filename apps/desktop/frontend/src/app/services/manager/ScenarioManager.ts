@@ -1,6 +1,6 @@
 import { inject, injectable, optional } from "inversify";
 import { NOOP_VIEWER_LIFECYCLE, VIEWER_LIFECYCLE_OBSERVER, ViewerLifecycleObserver } from "../common/ViewerLifecycleObserver";
-import { BehaviorSubject } from "rxjs";
+import { BehaviorSubject, Subject } from "rxjs";
 import { Texture } from "pixi.js";
 import {
   Beatmap,
@@ -118,10 +118,26 @@ export class ScenarioManager {
   public scenario$: BehaviorSubject<Scenario>;
   /** What the stage, inspector and dock show while a replay loads; `scenario$` is unchanged. */
   public readonly loadState$ = new BehaviorSubject<ReplayLoadState>(IDLE_LOAD_STATE);
+  readonly externalReplayCommitted$ = new Subject<void>();
+  readonly notice$ = new Subject<string>();
+  private pendingArrival?: string;
   private loadSequence = 0;
   private loadAttemptSequence = 0;
   private comparisonLoadSequence = 0;
+  private comparisonController?: AbortController;
+
+  cancelComparisonLoad() {
+    this.comparisonController?.abort();
+    this.comparisonController = undefined;
+    if (this.gameSimulator.replayComparison$?.value.status === "LOADING") this.gameSimulator.clearReplayComparison();
+    return ++this.comparisonLoadSequence;
+  }
   private currentBlueprint?: Blueprint;
+  private currentMapText?: string;
+
+  comparisonMapText() {
+    return this.currentMapText;
+  }
   private currentBeatmapMd5?: string;
   private fullMapComboIdentity?: Readonly<LibraryComboIdentity>;
   private initialized = false;
@@ -217,7 +233,7 @@ export class ScenarioManager {
     this.currentReplayPublisher?.clear();
     this.audioService.cancelPendingLoads();
     this.performanceTimeline.clear();
-    this.comparisonLoadSequence += 1;
+    this.cancelComparisonLoad();
     this.gameClock.clear();
     this.replayManager.setMainReplay(null);
     this.modSettingsService.setHidden(false);
@@ -230,6 +246,7 @@ export class ScenarioManager {
     this.beatmapManager.setBeatmap(Beatmap.EMPTY_BEATMAP);
     this.gameSimulator.clear();
     this.currentBlueprint = undefined;
+    this.currentMapText = undefined;
     this.currentBeatmapMd5 = undefined;
     this.fullMapComboIdentity = undefined;
     this.gameLoop.stopTicker();
@@ -279,8 +296,26 @@ export class ScenarioManager {
     return this.candidateRetirement;
   }
 
+  // Keep only the newest arrival. A manual choice always supersedes a queued watcher event.
+  resumeArrival() {
+    if (!this.pendingArrival || this.gameClock.controlsLocked) return;
+    const id = this.pendingArrival;
+    this.pendingArrival = undefined;
+    void this.loadReplay(id, { automatic: true });
+  }
+
+  private deferIfLocked(id: string, automatic: boolean): boolean {
+    if (!this.gameClock.controlsLocked) return false;
+    if (automatic) this.pendingArrival = id;
+    this.notice$.next(automatic ? "New replay detected. It will open after export." : "Finish or cancel the export before opening a replay.");
+    return true;
+  }
+
   async loadReplay(replayId: string, options?: { automatic?: boolean }) {
-    if (options?.automatic && this.loadState$.value.phase === "ready") return this.loadAutomaticReplay(replayId);
+    const automatic = !!options?.automatic;
+    if (this.deferIfLocked(replayId, automatic)) return false;
+    this.pendingArrival = undefined;
+    if (this.loadState$.value.phase === "ready" && !this.osuFolderService.lazerOnly) return this.replaceFile(replayId, automatic);
     const candidates = this.cancelLibraryCandidate();
     const result = await this.loadReplayEntry(replayId, false);
     await candidates;
@@ -288,13 +323,14 @@ export class ScenarioManager {
   }
 
   /** Folder arrivals may be incomplete or have no installed map; keep the active viewer until verified. */
-  private async loadAutomaticReplay(replayId: string): Promise<boolean> {
+  private async replaceFile(replayId: string, automatic: boolean): Promise<boolean> {
     const retiring = this.cancelLibraryCandidate();
     const candidate = this.candidateSequence, active = this.loadSequence;
     const current = () => candidate === this.candidateSequence && active === this.loadSequence;
     const attempt = ++this.loadAttemptSequence;
     if (this.lifecycle.enabled) this.lifecycle.record("scenario-load-attempt", this, { sequence: attempt, source: "file" });
     let committed = false;
+    let cancellingExport = false;
     try {
       await retiring;
       if (!current()) return false;
@@ -307,13 +343,18 @@ export class ScenarioManager {
       if (!current()) return false;
       if (!map) throw new Error("The automatic replay's exact beatmap is unavailable");
       const blueprint = parseBlueprint(map.rawBlueprint);
+      if (this.deferIfLocked(replayId, automatic)) return false;
+      cancellingExport = true;
       if (this.beforeReplayChange) await this.beforeReplayChange();
-      if (!current()) return false;
+      cancellingExport = false;
+      if (!current() || this.deferIfLocked(replayId, automatic)) return false;
       committed = true;
       return await this.loadReplayEntry(replayId, false, undefined, { attempt, replay, blueprint, ...map });
     } catch (error) {
       if (!committed && current()) {
-        console.warn("Could not prepare an automatic replay; the current viewer is retained", error);
+        this.notice$.next(cancellingExport && error instanceof Error ? error.message : automatic ? "New replay couldn’t be opened. The current play is still loaded." :
+          "Couldn’t open that replay. Check the recording and install the exact beatmap, then try again.");
+        console.warn("Replay preparation failed", error);
         if (this.lifecycle.enabled) this.lifecycle.record("scenario-load-rejected", this, { sequence: attempt, current: true });
       }
       return false;
@@ -347,6 +388,8 @@ export class ScenarioManager {
 
   /** Verify a candidate before retiring the installed viewer. Failed preflight leaves its generation valid. */
   async loadLibraryReplay(replayId: string): Promise<boolean> {
+    if (this.deferIfLocked(replayId, false)) return false;
+    this.pendingArrival = undefined;
     const retiring = this.cancelLibraryCandidate();
     const sequence = this.candidateSequence;
     const release = this.librarySource?.acquireForeground();
@@ -372,6 +415,7 @@ export class ScenarioManager {
       const rawBlueprint = await resources.map();
       if (sequence !== this.candidateSequence) return false;
       const blueprint = parseBlueprint(rawBlueprint);
+      if (this.deferIfLocked(replayId, false)) return false;
       if (this.beforeReplayChange) await this.beforeReplayChange();
       if (sequence !== this.candidateSequence) return false;
       committed = true;
@@ -473,7 +517,7 @@ export class ScenarioManager {
         if (map) ({ absoluteFolderPath, rawBlueprint, beatmapContentSha256 } = map);
       }
       if (rawBlueprint === undefined) {
-        await this.showMissingBeatmap(replay.beatmapMd5, loadSequence);
+        await this.showMissingBeatmap(replay.beatmapMd5, loadSequence, replayId);
         return false;
       }
       if (loadSequence !== this.loadSequence) return false;
@@ -559,6 +603,7 @@ export class ScenarioManager {
       this.beatmapManager.setBeatmap(beatmap);
       this.replayManager.setMainReplay(replay, firstObjectTime(beatmap));
       this.currentBlueprint = blueprint;
+      this.currentMapText = rawBlueprint;
       this.currentBeatmapMd5 = replay.beatmapMd5;
 
       // F2/drop/file loads remain unbound unless main supplied verified indexed identity.
@@ -600,6 +645,7 @@ export class ScenarioManager {
           ...(indexed ? { replayId: indexed.replayId } : {}) });
       }
       this.scenario$.next({ status: "DONE" });
+      if (!fromLibrary) this.externalReplayCommitted$.next();
       this.loadState$.next({ phase: "ready" });
       if (this.lifecycle.enabled) this.lifecycle.record("scenario-ready", this, { sequence: attempt });
       console.info(
@@ -635,7 +681,7 @@ export class ScenarioManager {
     }
   }
 
-  private async showMissingBeatmap(md5: string, loadSequence: number) {
+  private async showMissingBeatmap(md5: string, loadSequence: number, replayId: string) {
     const result = await this.onlineBeatmapLookupService.lookupResult(md5);
     if (loadSequence !== this.loadSequence) return;
     const beatmap = result.status === "FOUND" ? result.beatmap : undefined;
@@ -655,6 +701,7 @@ export class ScenarioManager {
     this.updateLoadState(loadSequence, {
       phase: "failed",
       step: undefined,
+      retry: async () => { if (loadSequence === this.loadSequence) await this.loadReplay(replayId); },
       failure: beatmapUrl
         ? { kind: "beatmap-not-found", lookup: "found", beatmapUrl }
         : { kind: "beatmap-not-found", lookup: result.status === "NOT_FOUND" ? "not-found" : "unavailable" },
@@ -682,25 +729,57 @@ export class ScenarioManager {
     this.clearReplayComparison();
   }
 
-  async loadComparisonReplay(replayId: string) {
-    const sequence = ++this.comparisonLoadSequence;
-    if (this.lifecycle.enabled) this.lifecycle.record("scenario-comparison-attempt", this, { sequence, action: "load" });
-    if (this.beforeReplayChange) await this.beforeReplayChange();
-    if (sequence !== this.comparisonLoadSequence) return;
-    const ruleset = this.gameSimulator.getRulesetFocus();
-    this.gameSimulator.setReplayComparisonLoading("replay");
-    this.replayManager.setComparisonCursorSource(null);
-
+  /** A comparison owns its own short-lived file handle. Never retire the playing source. */
+  private async readComparison(id: string, fromLibrary: boolean, signal: AbortSignal) {
+    if (!fromLibrary) return this.replayService.retrieveReplay(id);
+    if (!this.librarySource) throw new Error("The Library is not ready.");
+    if (this.libraryCleanupFailure) throw this.libraryCleanupFailure;
+    const release = this.librarySource.acquireForeground();
     try {
+      const resources = await this.librarySource.open(id, signal);
+      try {
+        // Only A publishes current-replay analysis. B never needs a publication slot.
+        const receipt = resources.handle.currentReplay;
+        if (isLibraryCurrentReplayReceipt(receipt)) this.currentReplayPublisher?.discard(receipt);
+        if (signal.aborted) throw new Error("Comparison cancelled");
+        if (this.fullMapComboIdentity && this.fullMapComboIdentity.mapSha256 !== resources.handle.mapSha256) {
+          throw new Error("The recordings use different revisions of this beatmap.");
+        }
+        return await resources.replay();
+      } finally {
+        await resources.close().catch(error => {
+          this.libraryCleanupFailure = new Error("Could not release the comparison replay. Restart Hindsight.");
+          throw error;
+        });
+      }
+    } catch (error) {
+      if (error instanceof LibraryResourceCleanupError)
+        this.libraryCleanupFailure = new Error("Could not release the comparison replay. Restart Hindsight.");
+      throw error;
+    } finally {
+      release();
+    }
+  }
+
+  async loadComparisonReplay(replayId: string, fromLibrary = false) {
+    if (this.deferIfLocked(replayId, false)) return;
+    const sequence = this.cancelComparisonLoad();
+    const controller = this.comparisonController = new AbortController();
+    if (this.lifecycle.enabled) this.lifecycle.record("scenario-comparison-attempt", this, { sequence, action: "load" });
+    const previous = this.gameSimulator.replayComparison$?.value.status === "READY";
+    try {
+      if (this.beforeReplayChange) await this.beforeReplayChange();
+      if (sequence !== this.comparisonLoadSequence) return;
+      this.gameSimulator.setReplayComparisonLoading("replay");
       const primaryReplay = this.replayManager.getMainReplay();
       if (!primaryReplay || !this.currentBlueprint || !this.currentBeatmapMd5) {
         throw Error("Load a primary replay before adding a comparison replay");
       }
 
-      const replay = await this.replayService.retrieveReplay(replayId);
+      const replay = await this.readComparison(replayId, fromLibrary, controller.signal);
       if (sequence !== this.comparisonLoadSequence) return;
-      // A recording can start while this disk read is pending. Cancel it
-      // before publishing a different comparison cursor or result.
+      // A capture can acquire the transport while the disk read is pending.
+      if (this.deferIfLocked(replayId, false)) { this.cancelComparisonLoad(); return; }
       if (this.beforeReplayChange) await this.beforeReplayChange();
       if (sequence !== this.comparisonLoadSequence) return;
       if (replay.gameMode !== 0) {
@@ -715,7 +794,9 @@ export class ScenarioManager {
         mods: replay.mods,
         lazerMods: replay.lazerMods,
       });
-      const state = this.gameSimulator.compareReplay(beatmap, replay, ruleset);
+      if (!replay.frames?.length) throw new Error("This replay contains no recorded frames.");
+      if (this.deferIfLocked(replayId, false)) { this.cancelComparisonLoad(); return; }
+      const state = this.gameSimulator.compareReplay(beatmap, replay, this.gameSimulator.getRulesetFocus());
       if (sequence !== this.comparisonLoadSequence) return;
 
       if (state.status === "READY") {
@@ -727,21 +808,25 @@ export class ScenarioManager {
           excludedRanges: state.secondary.cursorExcludedRanges ?? [],
           coordinateComparable: state.result.compatibility.sameCoordinateTransform,
         }, findCursorIntroSkip(replay, firstObjectTime(beatmap)));
-      }
+        this.gameSimulator.comparisonLayout$?.next({ mode: "split", swapped: false });
+      } else if (previous && state.status === "ERROR" && !fromLibrary) this.notice$.next(state.message);
       return state;
     } catch (error) {
       if (sequence !== this.comparisonLoadSequence) return;
       const message = error instanceof Error ? error.message : "Could not load the comparison replay";
-      this.replayManager.setComparisonCursorSource(null);
+      if (previous && !fromLibrary) this.notice$.next(message);
       return this.gameSimulator.setReplayComparisonError("replay", message);
+    } finally {
+      if (this.comparisonController === controller) this.comparisonController = undefined;
     }
   }
 
   compareWithAutoplayReference() {
-    this.comparisonLoadSequence += 1;
+    this.cancelComparisonLoad();
     if (this.lifecycle.enabled) this.lifecycle.record("scenario-comparison-attempt", this, { sequence: this.comparisonLoadSequence, action: "autoplay" });
+    if (this.gameClock.controlsLocked) return;
+    const previous = this.gameSimulator.replayComparison$?.value.status === "READY";
     this.gameSimulator.setReplayComparisonLoading("autoplay-reference");
-    this.replayManager.setComparisonCursorSource(null);
     const state = this.gameSimulator.compareAutoplayReference();
     if (state.status === "READY") {
       this.replayManager.setComparisonCursorSource({
@@ -752,12 +837,13 @@ export class ScenarioManager {
         excludedRanges: state.secondary.cursorExcludedRanges ?? [],
         coordinateComparable: state.result.compatibility.sameCoordinateTransform,
       });
-    }
+      this.gameSimulator.comparisonLayout$?.next({ mode: "split", swapped: false });
+    } else if (previous && state.status === "ERROR") this.notice$.next(state.message);
     return state;
   }
 
   clearReplayComparison() {
-    this.comparisonLoadSequence += 1;
+    this.cancelComparisonLoad();
     if (this.lifecycle.enabled) this.lifecycle.record("scenario-comparison-attempt", this, { sequence: this.comparisonLoadSequence, action: "clear" });
     this.replayManager.setComparisonCursorSource(null);
     this.gameSimulator.clearReplayComparison();

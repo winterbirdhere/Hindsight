@@ -7,7 +7,7 @@ import { frontendAPI } from "../../api";
 import { useClipExportRange } from "../../hooks/clip-export";
 import { useInspector } from "../../providers/InspectorProvider";
 import { useAnalysisApp, useCommonManagers } from "../../providers/TheaterProvider";
-import { clipAppearanceOptions, clipEndScreenOptions } from "../../services/analysis/clip-export-settings";
+import { clipAppearanceOptions } from "../../services/analysis/clip-export-settings";
 import { secText } from "../../services/manager/end-screen/end-screen-format";
 import {
   createEndScreenFramePlan,
@@ -29,6 +29,7 @@ import {
   clipVideoSeconds,
   formatClipSeconds,
   formatClipTime,
+  parseClipSeconds,
   parseClipTime,
   withClipEnd,
   withClipLength,
@@ -72,6 +73,7 @@ const END_SCREEN_CHOICES = [
 const AVAILABLE_CLIENTS = { stable: true, lazer: true };
 const MISSING_CLIENTS = { stable: false, lazer: false };
 const SAVED_FALLBACK_REASONS: Record<EndScreenFallback, string> = {
+  "pair-assets-missing": "one of the client layouts could not be loaded",
   failed: "the play failed",
   "stable-files-missing": "the osu!stable layout was unavailable",
   "lazer-files-missing": "the osu!lazer results screen was unavailable",
@@ -139,20 +141,6 @@ interface Draft {
 type Drafts = Partial<Record<RangeFieldName, Draft>>;
 
 const sameBounds = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((v, i) => v === b[i]);
-
-/** Plain seconds: digits with an optional fraction. Anything else (times, signs, commas) is not a length. */
-/**
- * What a range field takes: digits and a point, and a colon in Start and End, which hold a time. Anything else never
- * gets in, typed or pasted, so a field cannot hold a letter.
- */
-function allowedRangeText(name: RangeFieldName, text: string): string {
-  return text.replace(name === "length" ? /[^0-9.]/g : /[^0-9:.]/g, "");
-}
-
-function parseSeconds(text: string): number | undefined {
-  const trimmed = text.trim();
-  return /^\d+(?:\.\d+)?$/.test(trimmed) ? Number(trimmed) : undefined;
-}
 
 function CloseGlyph() {
   return (
@@ -363,12 +351,27 @@ function ExportSetup({ state, run, savedNote }: { state: ClipRecorderState; run?
   const clipSettings = useObservable(() => clipExportSettingsStore.settings$, clipExportSettingsStore.settings);
   const speed = useObservable(() => gameClock.speed$, gameClock.speed);
   const { width, fps, audio } = clipSettings;
+  const pair = useObservable(() => gameSimulator.replayComparison$ ?? of(undefined), undefined);
+  const splitSelected = useObservable(() => clipExportSettingsStore.split$ ?? of(false), false);
+  const canSplit = pair?.status === "READY" && !!pair.playback;
+  const layout = useObservable(() => gameSimulator.comparisonLayout$ ?? of(undefined), gameSimulator.comparisonLayout$?.value);
+  const split = canSplit && splitSelected;
+  const secondary = !split && layout?.mode === "secondary" && pair?.status === "READY";
+  const needsPair = splitSelected || secondary;
+  // A split export has its own choice. Switching back to one player restores Client, Hindsight or Off.
+  const [splitScreen, setSplitScreen] = useState(clipSettings.endScreen);
+  const autoplay = split && pair?.status === "READY" && pair.sourceKind === "autoplay-reference";
+  const screenChoice = split
+    ? autoplay && splitScreen === "client" ? "hindsight" : splitScreen
+    : needsPair ? "off" : clipSettings.endScreen;
   const headingId = useId();
   const hintId = useId();
   const evidence = useObservable(
     () =>
       merge(
         gameSimulator.replayEvents$,
+        (gameSimulator.comparisonReadout$ ?? of(null)).pipe(skip(1)),
+        (gameSimulator.replayComparison$ ?? of(undefined)).pipe(skip(1)),
         gameSimulator.rulesetFocus$.pipe(skip(1)),
         gameClock.durationInMs$.pipe(skip(1)),
         // SkinManager publishes the preference just before replacing the loaded skin.
@@ -391,19 +394,21 @@ function ExportSetup({ state, run, savedNote }: { state: ClipRecorderState; run?
       ),
     AVAILABLE_CLIENTS,
   );
-  const playEndMs = evidence?.playEndMs;
+  const playEndMs = split ? evidence?.splitEndMs : evidence?.playEndMs;
   const clipReachesEnd = playEndMs !== undefined && range.endMs >= playEndMs;
   const resolution: EndScreenResolution = evidence
     ? resolveEndScreen({
-        choice: clipSettings.endScreen,
+        choice: screenChoice,
         client: evidence.client,
+        playEndMs: evidence.playEndMs,
+        comparison: split ? evidence.secondary ?? null : undefined,
         completion: evidence.completion,
         stableCountsComplete: evidence.stableCountsComplete,
         clipReachesEnd,
         clientAssets,
       })
     : { kind: "off" };
-  const kind = resolution.kind;
+  const { kind, clientPair } = resolution;
 
   /**
    * The drafts, one per field. The ref is the truth for the handlers (a blur raised from a key handler must see the
@@ -456,11 +461,11 @@ function ExportSetup({ state, run, savedNote }: { state: ClipRecorderState; run?
     try {
       return kind === "off" || playEndMs === undefined
         ? { ...createClipFramePlan(range.startMs, range.endMs, playbackRate, fps), addedFrames: 0 }
-        : createEndScreenFramePlan({ ...range, playEndMs, playbackRate, fps, kind, clockDurationMs: durationMs });
+        : createEndScreenFramePlan({ ...range, playEndMs, playbackRate, fps, kind, clientPair, clockDurationMs: durationMs });
     } catch {
       return undefined;
     }
-  }, [range, playbackRate, fps, kind, playEndMs, durationMs]);
+  }, [range, playbackRate, fps, kind, clientPair, playEndMs, durationMs]);
 
   const shownValues: Record<RangeFieldName, string> = {
     start: formatClipTime(range.startMs),
@@ -494,7 +499,7 @@ function ExportSetup({ state, run, savedNote }: { state: ClipRecorderState; run?
     if (name !== "length" && typed.text.trim() === "") {
       next = name === "start" ? withClipStart(range, 0, durationMs) : withClipEnd(range, durationMs, durationMs);
     } else if (name === "length") {
-      const seconds = parseSeconds(typed.text);
+      const seconds = parseClipSeconds(typed.text);
       if (seconds === undefined) return;
       next = withClipLength(range, seconds, playbackRate, durationMs);
     } else {
@@ -528,6 +533,10 @@ function ExportSetup({ state, run, savedNote }: { state: ClipRecorderState; run?
 
   const exportClip = async () => {
     if (!framePlan || !format || clipRecorder.isBusy) return;
+    if (needsPair && (!canSplit || gameSimulator.replayComparison$?.value !== pair)) {
+      setExportError("The comparison changed. Review the two plays before exporting.");
+      return;
+    }
     setExportError(null);
     setOpenError(null);
     const options: ClipExportOptions = {
@@ -536,8 +545,8 @@ function ExportSetup({ state, run, savedNote }: { state: ClipRecorderState; run?
       width,
       fps,
       audio,
-      ...clipAppearanceOptions(clipSettings),
-      ...clipEndScreenOptions(clipSettings),
+      ...clipAppearanceOptions(clipSettings, pair, split, layout?.swapped, secondary),
+      endScreen: screenChoice,
       speed,
       ...(clipSettings.saveFolder ? { saveFolder: clipSettings.saveFolder } : {}),
     };
@@ -587,11 +596,14 @@ function ExportSetup({ state, run, savedNote }: { state: ClipRecorderState; run?
   const fieldProps = (name: RangeFieldName) => ({
     name,
     value: liveDraft(name, drafts)?.text ?? shownValues[name],
-    onType: (field: RangeFieldName, text: string) =>
+    onType: (field: RangeFieldName, text: string) => {
+      // Reject the entire edit. Stripping a sign or exponent can silently change the interval.
+      if (text !== "" && !/^[0-9:.,]+$/.test(text.trim())) return;
       setDrafts({
         ...draftsRef.current,
-        [field]: { text: allowedRangeText(field, text), bounds: liveDraft(field)?.bounds ?? boundsOf(field) },
-      }),
+        [field]: { text: text.trim(), bounds: liveDraft(field)?.bounds ?? boundsOf(field) },
+      });
+    },
     onLeave: leaveField,
     onKeyDown: keyInField,
   });
@@ -819,6 +831,10 @@ function ExportSetup({ state, run, savedNote }: { state: ClipRecorderState; run?
               </FolderButton>
             </Box>
           </ValueRow>
+          {canSplit && (
+            <TextToggle label="Side by side" checked={!!split} disabled={locked}
+              onChange={value => clipExportSettingsStore.split$.next(value)} />
+          )}
           <TextToggle
             label="Audio"
             checked={audio}
@@ -828,19 +844,20 @@ function ExportSetup({ state, run, savedNote }: { state: ClipRecorderState; run?
               })
             }
           />
-          <ValueRow label="End screen" disabled={locked || !clipReachesEnd}>
+          <ValueRow label="End screen" disabled={locked || secondary || !clipReachesEnd}>
             <Segmented
               label="End screen"
               describedBy={hintId}
               width={190}
-              value={clipSettings.endScreen}
-              options={END_SCREEN_CHOICES}
-              disabled={locked || !clipReachesEnd}
-              onChange={(next) =>
+              value={screenChoice}
+              options={autoplay ? END_SCREEN_CHOICES.filter(item => item.value !== "client") : END_SCREEN_CHOICES}
+              disabled={locked || secondary || !clipReachesEnd}
+              onChange={(next) => {
+                if (split) return setSplitScreen(next);
                 clipExportSettingsStore.changeSettings((settings) => {
                   settings.endScreen = next;
-                })
-              }
+                });
+              }}
             />
           </ValueRow>
           <Box
@@ -856,11 +873,14 @@ function ExportSetup({ state, run, savedNote }: { state: ClipRecorderState; run?
               "& strong": { color: REWIND_COLORS.textPrimary, fontWeight: 600 },
             }}
           >
-            {playEndMs === undefined ? (
-              "The replay's last judgement is unavailable."
+            {split && "Both sides use A’s audio and rate. "}
+            {secondary ? (
+              "B only. The clip uses A’s audio and rate and has no end card."
+            ) : playEndMs === undefined ? (
+              split ? "Waiting for both play endings." : "The replay's last judgement is unavailable."
             ) : !clipReachesEnd ? (
               <>
-                Only for clips that reach the end of the play.{" "}
+                {split ? "The end screen needs both plays to finish. " : "Only for clips that reach the end of the play. "}
                 <ButtonBase
                   disabled={locked}
                   onMouseDown={pressWithoutFocus}
@@ -878,20 +898,22 @@ function ExportSetup({ state, run, savedNote }: { state: ClipRecorderState; run?
                   Extend clip to the end
                 </ButtonBase>
               </>
+            ) : split && clientPair ? (
+              <strong style={{ display: "block" }}>
+                {(layout?.swapped ? [1, 0] : [0, 1])
+                  .map(i => `${i ? "B" : "A"} · osu!${clientPair[i].client}`).join("  /  ")}
+              </strong>
+            ) : split && resolution.fallback ? (
+              <>Using the paired Hindsight card for both plays because {SAVED_FALLBACK_REASONS[resolution.fallback]}
+                {resolution.fallbackSide && ` (${resolution.fallbackSide})`}.</>
+            ) : split ? (
+              screenChoice === "off" ? "No end card." : autoplay
+                ? "Autoplay has no recorded result. The Hindsight card shows its perfect-play reference."
+                : "Ends with a five-second side-by-side score card."
             ) : evidence ? (
               endScreenHint(resolution, evidence.client, evidence.skinName)
             ) : null}
           </Box>
-          <TextToggle
-            label="Hindsight logo on the card"
-            checked={clipSettings.endScreenLogo}
-            disabled={locked || kind !== "hindsight"}
-            onChange={(next) =>
-              clipExportSettingsStore.changeSettings((settings) => {
-                settings.endScreenLogo = next;
-              })
-            }
-          />
           <ValueRow label="Added to the video">
             <Box component="span" sx={{ fontFamily: REWIND_FONTS.mono, fontSize: 12, color: REWIND_COLORS.textPrimary }}>
               {kind === "off"

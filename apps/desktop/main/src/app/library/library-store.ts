@@ -44,6 +44,7 @@ const LIBRARY_MANUAL_IMPORTER_CLOCK_VERSION:typeof ManualImporterClockVersion="s
 type Row = Record<string, SQLOutputValue>;
 const reviews = new Set<ReplayReview>(["not-reviewed", "reviewed", "needs-another-look"]);
 const sourceKinds = new Set(["stable", "replays", "lazer", "imported"]);
+const retryableStableScore = "available=0 AND json_extract(metadata,'$.fileState') IN ('missing','error')";
 
 function retainFailedObservation(prior: string, failure: Record<string, unknown>): string {
   const retained = JSON.parse(prior) as Record<string, unknown>;
@@ -291,6 +292,7 @@ export class LibraryStore {
       this.deletions.retireBlockedAnalysis();
       this.db.exec("CREATE INDEX IF NOT EXISTS import_intents_cursor ON import_intents(added_at,id)");
       this.db.exec("CREATE INDEX IF NOT EXISTS locations_replay_cursor ON locations(replay_id,source_id,source_key)");
+      this.db.exec("CREATE INDEX IF NOT EXISTS locations_source_path ON locations(source_id,locator)");
       // An interrupted scan does not establish removals or finish its historical baseline.
       this.db.exec("UPDATE sources SET generation=NULL");
       for(const row of this.db.prepare("SELECT source_id,pending_generation FROM map_scans WHERE pending_generation IS NOT NULL").all())
@@ -326,7 +328,8 @@ export class LibraryStore {
    * its current files are readable or a partial scan was a completed baseline. */
   sourceHasIndexHistory(sourceId:string):boolean {
     return !!this.db.prepare(`SELECT 1 FROM sources s WHERE s.id=? AND (s.baseline_complete=1 OR
-      EXISTS(SELECT 1 FROM locations l WHERE l.source_id=s.id LIMIT 1))`).get(sourceId);
+      EXISTS(SELECT 1 FROM locations l WHERE l.source_id=s.id LIMIT 1) OR
+      EXISTS(SELECT 1 FROM deleted_locations d WHERE d.source_id=s.id LIMIT 1))`).get(sourceId);
   }
   updateMode(): LibraryUpdateMode {
     const mode = this.db.prepare("SELECT value FROM settings WHERE key='update-mode'").get()?.value;
@@ -501,13 +504,18 @@ export class LibraryStore {
 
   /** A prepared primary-key lookup keeps discovery bounded and sees duplicates added earlier
    * in this pass. Only an interrupted initial observation has no settled file state to retain. */
-  quickScanLookup(sourceId: string, generation: string): (sourceKey: string) => boolean {
+  quickScanLookup(sourceId: string, generation: string, recovered?: ReadonlySet<string>): (sourceKey: string) => boolean {
     const source = this.scan(sourceId, generation);
     if (source.kind === "imported" || source.baseline_complete !== 1)
       throw new Error("Quick scan requires a completed initial scan of a replay source");
     const known = this.db.prepare(`SELECT 1 FROM locations WHERE source_id=? AND source_key=?
       AND (sha256 IS NOT NULL OR json_extract(metadata,'$.fileState') IS NOT 'indexing')`);
-    return key => !!known.get(sourceId, key);
+    if (source.kind !== "stable" || !recovered) return key => !!known.get(sourceId, key);
+    // Recheck eligibility after a viewer pause. Duplicate score records must
+    // not retry a still-locked file once its result was written in this pass.
+    const retryable = this.db.prepare(`SELECT 1 FROM locations WHERE source_id=? AND source_key=?
+      AND generation<>? AND ${retryableStableScore}`);
+    return key => recovered.has(key) && retryable.get(sourceId, key, generation) ? false : !!known.get(sourceId, key);
   }
 
   /** Discovery proves neither removals nor coverage of an initial baseline. */
@@ -744,6 +752,21 @@ export class LibraryStore {
     if (!Number.isInteger(limit) || limit < 1 || limit > 256) throw new Error("Invalid location page limit");
     return this.db.prepare("SELECT * FROM locations WHERE source_id=? AND source_key>? ORDER BY source_key LIMIT ?")
       .all(sourceId, after, limit).map(row => this.location(row));
+  }
+  /** One indexed lookup per recent cache filename, without parsing old replay metadata. */
+  stableCacheLookup(sourceId: string, recoverMissing?: (key: string) => void): (locator: string) => boolean {
+    // A temporary file and several saved scores can share a path. A first
+    // match could hide a locked score behind a cache entry or a conflict.
+    // Only the saved reader retries eligible keys, within Quick's 256-key cap.
+    const known = this.db.prepare(`SELECT CASE WHEN ${retryableStableScore}
+        THEN source_key END AS retryKey FROM locations WHERE source_id=? AND locator=?
+      AND (available=1 OR json_extract(metadata,'$.stableCache') IS NOT 1) LIMIT 256`);
+    if (!recoverMissing) return locator => !!known.get(sourceId, locator);
+    return locator => {
+      const rows = known.all(sourceId, locator);
+      for (const row of rows) if (row.retryKey) recoverMissing(String(row.retryKey));
+      return rows.length > 0;
+    };
   }
   sourceObservation(sourceId: string, sourceKey: string): LibraryLocationObservation | undefined {
     const row = this.db.prepare("SELECT * FROM locations WHERE source_id=? AND source_key=?").get(sourceId, sourceKey);
@@ -1416,7 +1439,22 @@ export class LibraryStore {
     const { sourceId, sourceKey, locator, sha256, generation, addedAt } = observation;
     if(!explicit){const suppressed=this.deletions.suppressed(sourceId,sourceKey,sha256);if(suppressed)return this.resolveId(suppressed);}
     const metadata = JSON.stringify(observation.metadata);
-      const previous = this.db.prepare("SELECT replay_id,sha256,locator,revision,explicit_sequence FROM locations WHERE source_id=? AND source_key=?").get(sourceId, sourceKey);
+      const previous = this.db.prepare("SELECT replay_id,sha256,locator,revision,explicit_sequence,available FROM locations WHERE source_id=? AND source_key=?").get(sourceId, sourceKey);
+      const cacheOnly = source.kind === "stable" && observation.metadata.stableCache === 1;
+      if (cacheOnly) {
+        // A rebuild or resumed iterator may predate a saved score or a
+        // conflict. The saved reader owns the path once either is established.
+        const bound = this.db.prepare(`SELECT replay_id FROM locations WHERE source_id=? AND locator=?
+          AND source_key<>? AND json_extract(metadata,'$.savedScore') IS NOT NULL LIMIT 1`).get(sourceId, locator, sourceKey);
+        if (bound) return this.resolveId(String(bound.replay_id));
+      }
+      const promote = source.kind === "stable" && !cacheOnly && (previous?.available !== 1 || previous.sha256 !== sha256) &&
+        observation.metadata.savedScore && /^[a-f0-9]{64}$/.test(sourceKey);
+      if (promote && observation.metadata.fileState === "indexing") {
+        const pending = this.db.prepare(`SELECT replay_id FROM locations WHERE source_id=? AND locator=? AND available=1
+          AND json_extract(metadata,'$.stableCache')=1`).get(sourceId, locator);
+        if (pending) return this.resolveId(String(pending.replay_id));
+      }
       // Paused iterators may have yielded a fresh/error row without a cache revision. A selected
       // refresh or explicit import published after this scan began always wins, including absence→insert.
       if (!explicit && previous && Number(previous.explicit_sequence) > Number(source.scan_explicit_cutoff))
@@ -1427,7 +1465,19 @@ export class LibraryStore {
       let id: string;
       if (content) {
         id = this.resolveId(String(content.replay_id));
-        if(this.deletions.deleted(id)){if(!explicit)return id;this.deletions.revive(id,sourceId,sourceKey);}
+        if(this.deletions.deleted(id)){
+          if(!explicit){
+            // A prior interrupted discovery can have left a provisional row at a new name.
+            // Preserve its edits under the verified identity without reviving its location.
+            if(previous?.sha256===null){
+              this.mergeProvisional(this.resolveId(String(previous.replay_id)),id);
+              this.db.prepare("DELETE FROM locations WHERE source_id=? AND source_key=? AND replay_id=? AND sha256 IS NULL")
+                .run(sourceId,sourceKey,id);
+            }
+            return id;
+          }
+          this.deletions.revive(id,sourceId,sourceKey);
+        }
         if (previous?.sha256 === null) this.mergeProvisional(this.resolveId(String(previous.replay_id)), id);
       } else if (previous && (sha256 === null || previous.sha256 === sha256 || previous.sha256 === null)) {
         id = this.resolveId(String(previous.replay_id));
@@ -1452,6 +1502,30 @@ export class LibraryStore {
         revision=locations.revision+CASE WHEN locations.replay_id IS NOT excluded.replay_id OR locations.locator IS NOT excluded.locator
           OR locations.sha256 IS NOT excluded.sha256 OR locations.available IS NOT excluded.available OR locations.metadata IS NOT excluded.metadata THEN 1 ELSE 0 END`)
         .run(sourceId, sourceKey, id, locator, observedHash, generation, Number(observation.available), retainedMetadata);
+      if (promote && observation.metadata.fileState === "conflict") {
+        // Keep the earlier file's identity and labels, but a contradictory
+        // score rules out presenting its path as a playable, unclaimed file.
+        this.db.prepare(`UPDATE locations SET available=0,revision=revision+1,
+          metadata=json_set(metadata,'$.fileState','conflict','$.reason','Replay cache header disagrees with the saved score')
+          WHERE source_id=? AND locator=? AND available=1 AND json_extract(metadata,'$.stableCache')=1`)
+          .run(sourceId, locator);
+      }
+      if (promote && sha256 && observation.available) {
+        // Only retire the exact file proven by this score. Both changes are
+        // inside the same transaction, with the existing replay ID and labels.
+        const retired = this.db.prepare(`DELETE FROM locations WHERE source_id=? AND source_key<>? AND locator=?
+          AND replay_id=? AND sha256=? AND json_extract(metadata,'$.stableCache')=1`)
+          .run(sourceId, sourceKey, locator, id, sha256);
+        if (retired.changes) {
+          // A running preparation can still hold the retired location ticket.
+          // Release just those attempts here, in the promotion transaction.
+          // Their late publications/failures stay stale. The ordinary claim
+          // path gets the saved ticket and preserves priority and pause rules.
+          const released = this.db.prepare(`UPDATE analysis_requests SET state='queued',attempt=NULL,error=NULL
+            WHERE replay_id=? AND state='running' AND stage IN ('P','S')`).run(id);
+          if (released.changes) this.dirty |= 1 | 4;
+        }
+      }
       if(source.kind==="lazer"&&LibraryScoreSubmissionIndex.observeNative(this.db,sourceId,sourceKey,priorMetadata?String(observedHash):undefined,observation.metadata)){
         this.db.prepare("INSERT INTO query_projection_dirty(id,flags) VALUES(?,8) ON CONFLICT(id) DO UPDATE SET flags=flags|8").run(id);
         this.db.exec("UPDATE query_projection_state SET revision=revision+1 WHERE id=1");

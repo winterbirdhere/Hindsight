@@ -1,7 +1,7 @@
 import { Box, ButtonBase } from "@mui/material";
 import { useEventCallback } from "@mui/material/utils";
-import { type KeyboardEvent, memo, type Ref, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { useErrorNavigation, usePlayheadIncidentIndex } from "../../hooks/error-navigation";
+import { type KeyboardEvent, memo, type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { type ErrorNavigationState, useErrorNavigation, usePlayheadIncidentIndex } from "../../hooks/error-navigation";
 import { useGameClockControls } from "../../hooks/game-clock";
 import { useAnalysisApp } from "../../providers/TheaterProvider";
 import { nearestIncidentIndex, summarizeIncident } from "../../services/analysis/incident-summary";
@@ -12,9 +12,11 @@ import { REWIND_COLORS, REWIND_FONTS } from "../../styles/tokens";
 import { preventPointerFocus } from "../../utils/focus";
 import { ChainedGlyph } from "./ChainedGlyph";
 import { GoToTime } from "./GoToTime";
+import { LetterChip } from "./LetterChip";
+import { usePrimaryCauseOnly } from "./use-primary-cause-only";
 import { chainMessage, ERROR_TYPE_COLOR, memberLabeller, splitErrorTime, visuallyHidden } from "./incident-format";
 
-/** The list never gives up less than this to a tall incident above it (about two rows). */
+/** Reserve two rows normally and one in short windows so the replay controls stay above the list. */
 const INCIDENT_LIST_MIN_HEIGHT = 160;
 
 /** The title and the time share this fixed line height; a row's height never depends on the playback mark. */
@@ -49,6 +51,7 @@ interface RowProps {
   playing: boolean;
   rowRef?: Ref<HTMLButtonElement>;
   onSelect(incidentIndex: number): void;
+  children?: ReactNode;
 }
 
 // Apply the button's layout and states at its own root, after the standard ButtonBase resets.
@@ -98,7 +101,7 @@ const incidentListStyles = {
 
 // Memoised on plain values: an inspection or playback change re-renders only the rows it affects, and a
 // regrouping only the rows whose text changed.
-const IncidentRow = memo(function IncidentRow({ index, title, types, chainNote, leadType, time, selected, playing, rowRef, onSelect }: RowProps) {
+const IncidentRow = memo(function IncidentRow({ index, title, types, chainNote, leadType, time, selected, playing, rowRef, onSelect, children }: RowProps) {
   return (
     <li>
       <ButtonBase
@@ -129,8 +132,9 @@ const IncidentRow = memo(function IncidentRow({ index, title, types, chainNote, 
             <span className="incident-clock">{splitErrorTime(time).join("")}</span>
           </span>
         </span>
-        <span className="incident-types">{types}</span>
+        {types && <span className="incident-types">{types}</span>}
       </ButtonBase>
+      {children}
     </li>
   );
 });
@@ -147,21 +151,33 @@ interface Anchor {
  * The list scrolls on its own only after an explicit navigation (`revealToken`), never because of playback
  * or Follow. It keeps its position through hiding/showing the inspector and through a regrouping.
  */
-export function IncidentsList() {
-  const { errors, incidents, selectedIndex, selectIncident, causes, displayMode, revealToken, listScrollTop } = useErrorNavigation();
+type ListSource = Pick<ErrorNavigationState,
+  "errors" | "incidents" | "selectedIndex" | "selectIncident" | "causes" | "displayMode" | "revealToken" | "listScrollTop">;
+interface ListProps {
+  side?: "A" | "B";
+  selector?: ReactNode;
+  source?: ListSource;
+  detail?: ReactNode;
+  status?: string;
+}
+export function IncidentsList({ side, selector, source, detail, status }: ListProps = {}) {
+  const primaryOnly = usePrimaryCauseOnly();
+  const primary = useErrorNavigation();
+  const { errors, incidents, selectedIndex, selectIncident, causes, displayMode, revealToken, listScrollTop } = source ?? primary;
   const { baseRate } = useGameClockControls();
   // Re-rendered with the provider whenever a replay loads or closes.
-  const hasReplay = Boolean(useAnalysisApp().gameSimulator.getPrimaryReplay());
+  const primaryReplay = useAnalysisApp().gameSimulator.getPrimaryReplay();
+  const hasReplay = !!source || Boolean(primaryReplay);
   // Changes when playback reaches another incident, not on every clock tick.
-  const playingIncident = usePlayheadIncidentIndex();
+  const playingIncident = usePlayheadIncidentIndex(source);
   const selectedIncident = selectedIndex >= 0 ? incidentIndexOf(incidents, selectedIndex) : -1;
   const summaries = useMemo(() => {
-    const labelOf = memberLabeller(errors, causes, displayMode);
+    const labelOf = memberLabeller(errors, causes, displayMode, primaryOnly);
     return incidents.map((incident) => {
       const chain = labelOf(incident.leadIndex).chain;
       return { ...summarizeIncident(incident, labelOf), chainNote: chain && chainMessage(chain.startMs, chain.cause, baseRate) };
     });
-  }, [incidents, errors, causes, displayMode, baseRate]);
+  }, [incidents, errors, causes, displayMode, baseRate, primaryOnly]);
   // Keep unchanged rows memoized when analysis regroups incidents. Clicks use the latest committed grouping.
   const onSelect = useEventCallback((incidentIndex: number) => selectIncident(incidentIndex, { reveal: false }));
   const goToTime = useCallback(
@@ -179,12 +195,22 @@ export function IncidentsList() {
   const selectedRow = useRef<HTMLButtonElement | null>(null);
 
   // Explicit navigation (arrows, density pick, time entry, member pick) brings the inspected row into view.
-  const revealed = useRef(revealToken);
+  const revealed = useRef(side && selectedIndex >= 0 ? -1 : revealToken);
   useEffect(() => {
     if (revealed.current === revealToken) return;
     revealed.current = revealToken;
-    selectedRow.current?.scrollIntoView?.({ block: "nearest" });
-  }, [revealToken]);
+    // B expands inline. Keep its timing with the heading. IncidentMembers reveals
+    // non-lead members itself, especially when the group is taller than the list.
+    const button = selectedRow.current;
+    if (!button) return;
+    if (detail && incidents[selectedIncident]?.leadIndex !== selectedIndex) return;
+    const row = detail ? button.closest("li") : null;
+    if (row && list.current && row.offsetHeight > list.current.clientHeight) {
+      row.scrollIntoView?.({ block: "start" });
+    } else {
+      (row ?? button).scrollIntoView?.({ block: "nearest" });
+    }
+  }, [revealToken, detail, incidents, selectedIncident, selectedIndex]);
 
   /** The inspected row when it is in view, else the first row in view. */
   const measureAnchor = useCallback((): Anchor | undefined => {
@@ -240,9 +266,12 @@ export function IncidentsList() {
   };
 
   return (
-    <Box component="section" aria-label="Incidents" sx={{ flex: 1, minHeight: INCIDENT_LIST_MIN_HEIGHT, display: "flex", flexDirection: "column" }}>
-      <Box sx={{ p: "10px 18px 6px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-        <Box component="span" sx={{ display: "flex", alignItems: "baseline", gap: "8px", minWidth: 0 }}>
+    <Box component="section" aria-label="Incidents" sx={{ flex: 1, minHeight: INCIDENT_LIST_MIN_HEIGHT,
+      "@media (max-height: 669px)": { minHeight: 104 }, display: "flex", flexDirection: "column" }}>
+      <Box sx={{ p: selector ? "10px 9px 6px" : "10px 18px 6px", display: "flex",
+        justifyContent: "space-between", alignItems: "center", gap: selector ? "4px" : "8px" }}>
+        <Box component="span" sx={{ display: "flex", alignItems: selector ? "center" : "baseline", gap: selector ? "4px" : "8px", minWidth: 0 }}>
+          {selector ?? (side && <Box component="span" sx={{ alignSelf: "center", display: "flex" }}><LetterChip letter={side} filled /></Box>)}
           <Box component="span" sx={{ flex: "none", fontWeight: 600, fontSize: 13.5 }}>
             Incidents
           </Box>
@@ -252,8 +281,9 @@ export function IncidentsList() {
             </Box>
           )}
         </Box>
-        {incidents.length > 0 && <GoToTime onGo={goToTime} />}
+        {incidents.length > 0 && <GoToTime onGo={goToTime} compact={!!selector} />}
       </Box>
+      {status && <Box role="status" sx={{ px: "18px", pb: "5px", fontSize: 12, color: REWIND_COLORS.textTertiary }}>{status}</Box>}
       <Box
         component="ul"
         ref={list}
@@ -272,7 +302,7 @@ export function IncidentsList() {
             key={incident.id}
             index={index}
             title={summaries[index].causeChain}
-            types={summaries[index].typeChain}
+            types={source && summaries[index].typeChain === summaries[index].causeChain ? "" : summaries[index].typeChain}
             chainNote={summaries[index].chainNote}
             leadType={errors[incident.leadIndex].type}
             time={errors[incident.leadIndex].time / baseRate}
@@ -280,7 +310,9 @@ export function IncidentsList() {
             playing={index === playingIncident}
             rowRef={index === selectedIncident ? selectedRow : undefined}
             onSelect={onSelect}
-          />
+          >
+            {index === selectedIncident ? detail : undefined}
+          </IncidentRow>
         ))}
       </Box>
     </Box>

@@ -1,6 +1,8 @@
 import { Box, SvgIcon, Tooltip, Typography } from "@mui/material";
 import type { FullMapPerformance } from "../../services/analysis/performance/PerformanceTimelineService";
+import { fullMapPpNotes } from "../../services/analysis/performance/pp-notes";
 import { REPLAY_STATS_STAR_PATH } from "../../services/analysis/replay-stats-design";
+import { formatStarRating } from "../../utils/format-star-rating";
 import { REWIND_COLORS, REWIND_FOCUS_RING } from "../../styles/tokens";
 import { FullMapHoverCard, fullMapHoverCardSlotProps } from "./FullMapHoverCard";
 import { fullMapFigure, fullMapFigureLabel, fullMapFigureUnit, fullMapLabel, fullMapStat, fullMapValue } from "./full-map-styles";
@@ -35,6 +37,7 @@ export function FullMapPerformanceSummary({
   const statusSentence = `${statusHeading} · ${performance.description}`;
   const { breakdown } = performance;
   const pp = performance.pp?.toFixed(2) ?? "—";
+  const ppNotes = fullMapPpNotes(performance, failed);
   // What the PP's own tooltip holds: the peak on the way, and the same play as a full combo.
   const ppExtras = [
     { key: "peak", label: "Peak", value: performance.peakPp },
@@ -55,7 +58,7 @@ export function FullMapPerformanceSummary({
     </Typography>
   );
   // Use the extension's truncated total so the displayed components add up exactly.
-  const sr = (breakdown?.total ?? Math.floor(((performance.sr ?? 0) + Number.EPSILON) * 100) / 100).toFixed(2);
+  const sr = formatStarRating(breakdown?.total ?? performance.sr);
   const components = breakdown
     ? [
         { key: "aim", label: "Aim", value: breakdown.aim },
@@ -189,6 +192,11 @@ export function FullMapPerformanceSummary({
               <Box component="span" sx={fullMapFigureLabel}>
                 Performance
               </Box>
+              {ppNotes.length > 0 && (
+                <Typography sx={{ ...noteStyle, maxWidth: 210, whiteSpace: "normal" }}>
+                  {ppNotes.join(" · ")}
+                </Typography>
+              )}
               {failed && <Typography sx={noteStyle}>Achieved before replay ended</Typography>}
             </Box>
           )}

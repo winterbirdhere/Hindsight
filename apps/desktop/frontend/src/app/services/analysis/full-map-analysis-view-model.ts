@@ -24,6 +24,8 @@ export interface FullMapSliderMetric {
 export interface FullMapReplayEvidence {
   /** An authoritative source value, when the replay container/API supplies one. */
   passed?: boolean | null;
+  savedRank?: string;
+  failureBasis?: "health-derived" | "aggregate-inferred";
   /** Last decoded replay-frame timestamp in beatmap coordinates. */
   lastFrameTimeMs?: number | null;
   mods?: readonly string[];
@@ -47,6 +49,8 @@ export interface FullMapBeatmapDifficultyEvidence {
 /** Built/effective beatmap values, after difficulty mods have been applied. */
 export interface FullMapBeatmapEvidence {
   durationMs?: number | null;
+  /** Playable duration at the replay rate, excluding breaks. Never a chart endpoint. */
+  drainTimeMs?: number | null;
   /** Last non-spinner object's start (slider head), used only as the graph endpoint. */
   chartEndTimeMs?: number | null;
   /** End of the final playable object; preferable to audio duration for completion checks. */
@@ -54,6 +58,7 @@ export interface FullMapBeatmapEvidence {
   objectCount?: number | null;
   hitCircleCount?: number | null;
   sliderCount?: number | null;
+  spinnerCount?: number | null;
   timingPoints?: readonly FullMapTimingPointEvidence[];
   difficulty?: FullMapBeatmapDifficultyEvidence | null;
 }
@@ -71,6 +76,7 @@ export interface FullMapFooterMetadata {
   objectCount: number | null;
   hitCircleCount: number | null;
   sliderCount: number | null;
+  spinnerCount: number | null;
   bpm: number | null;
   cs: number | null;
   ar: number | null;
@@ -103,7 +109,7 @@ export interface FullMapAnalysisViewModelInput {
 }
 
 export interface FullMapReplayMod {
-  readonly mod: OsuClassicMod | "CLASSIC" | "DIFFICULTY_ADJUST";
+  readonly mod: OsuClassicMod | "CLASSIC" | "DIFFICULTY_ADJUST" | "DAYCORE";
   readonly acronym: string;
   readonly name: string;
   readonly settingsLabel?: string;
@@ -119,6 +125,7 @@ const REPLAY_MOD_DISPLAY_ORDER: readonly FullMapReplayMod[] = [
   { mod: "DOUBLE_TIME", acronym: "DT", name: "Double Time" },
   { mod: "NIGHT_CORE", acronym: "NC", name: "Nightcore" },
   { mod: "HALF_TIME", acronym: "HT", name: "Half Time" },
+  { mod: "DAYCORE", acronym: "DC", name: "Daycore" },
   { mod: "HARD_ROCK", acronym: "HR", name: "Hard Rock" },
   { mod: "SUDDEN_DEATH", acronym: "SD", name: "Sudden Death" },
   { mod: "PERFECT", acronym: "PF", name: "Perfect" },
@@ -137,6 +144,7 @@ export function buildFullMapReplayMods(
   lazerMods: readonly LazerMod[] = [],
 ): readonly FullMapReplayMod[] {
   const requested = new Set([...mods, ...lazerMods.map((mod) => mod.acronym)].map((mod) => mod.trim().toUpperCase()));
+  if (requested.has("SV2")) requested.add("V2");
   const selected = new Set(
     REPLAY_MOD_DISPLAY_ORDER.filter((mod) => requested.has(mod.mod) || requested.has(mod.acronym)).map(
       (mod) => mod.mod,
@@ -144,10 +152,11 @@ export function buildFullMapReplayMods(
   );
   // Legacy replay masks also set the base mod's bit for these variants.
   if (selected.has("NIGHT_CORE")) selected.delete("DOUBLE_TIME");
+  if (selected.has("DAYCORE")) selected.delete("HALF_TIME");
   if (selected.has("PERFECT")) selected.delete("SUDDEN_DEATH");
   const settings = resolveLazerModSettings(lazerMods);
   return REPLAY_MOD_DISPLAY_ORDER.filter((mod) => selected.has(mod.mod)).map((mod) => {
-    if (["DT", "NC", "HT"].includes(mod.acronym) && settings.clockRate !== undefined) {
+    if (["DT", "NC", "HT", "DC"].includes(mod.acronym) && settings.clockRate !== undefined) {
       const rate = `${settings.clockRate.toFixed(2)}×`;
       return {
         ...mod,
@@ -214,6 +223,7 @@ export interface FullMapAnalysisViewModel {
   mods: readonly FullMapReplayMod[];
   resultPercentages: FullMapResultPercentages;
   completionStatus: ReplayCompletionStatus;
+  completionConflict?: true;
   grade: FullMapGrade | null;
   rankColor: string | null;
   sliderMetric: FullMapSliderMetric;
@@ -297,6 +307,11 @@ export function rankColorForGrade(grade: FullMapGrade, mods: readonly FullMapRep
   return RANK_COLORS[grade];
 }
 
+function noFailEnabled(replay?: FullMapReplayEvidence): boolean {
+  return !!(replay?.mods?.some((mod) => ["NO_FAIL", "NF"].includes(mod.toUpperCase())) ||
+    replay?.lazerMods?.some((mod) => mod.acronym.toUpperCase() === "NF"));
+}
+
 export function resolveReplayCompletionStatus(
   summary: Pick<FullMapAnalysisSummary, "judgements">,
   replay?: FullMapReplayEvidence,
@@ -304,6 +319,15 @@ export function resolveReplayCompletionStatus(
 ): ReplayCompletionStatus {
   if (replay?.passed === true) return "passed";
   if (replay?.passed === false) return "failed";
+
+  const rank = replay?.savedRank?.toUpperCase();
+  const noFail = noFailEnabled(replay);
+  const basis = noFail ? undefined : replay?.failureBasis;
+  if (rank === "F") return "failed";
+  if (rank && ["XH", "X", "SS", "SH", "S", "A", "B", "C", "D"].includes(rank)) {
+    return basis === "health-derived" ? "unknown" : "passed";
+  }
+  if (basis) return "failed";
 
   const objectCount = finiteNonNegative(beatmap?.objectCount);
   if (objectCount !== null && objectCount > 0 && countTotal(summary.judgements) >= objectCount) return "passed";
@@ -313,7 +337,6 @@ export function resolveReplayCompletionStatus(
   if (replayEnd === null || mapEnd === null || mapEnd <= 0) return "unknown";
   if (replayEnd >= mapEnd) return "passed";
 
-  const noFail = replay?.mods?.some((mod) => mod.toUpperCase() === "NO_FAIL") ?? false;
   return noFail ? "unknown" : "failed";
 }
 
@@ -347,16 +370,18 @@ export function buildFullMapFooterMetadata(
   const objectCount = suppliedObjectCount === null ? coveredObjectCount : Math.trunc(suppliedObjectCount);
   const hitCircleCount = finiteNonNegative(beatmap?.hitCircleCount);
   const sliderCount = finiteNonNegative(beatmap?.sliderCount);
+  const spinnerCount = finiteNonNegative(beatmap?.spinnerCount);
   const baseRate = finiteNonNegative(summary.baseRate);
   const completionTimeMs = finiteNonNegative(beatmap?.completionTimeMs);
   const beatLength = dominantBeatLength(beatmap?.timingPoints, completionTimeMs ?? durationMs);
   const difficulty = beatmap?.difficulty;
 
   return {
-    durationMs,
+    durationMs: beatmap?.drainTimeMs === undefined ? durationMs : finiteNonNegative(beatmap.drainTimeMs),
     objectCount,
     hitCircleCount: hitCircleCount === null ? null : Math.trunc(hitCircleCount),
     sliderCount: sliderCount === null ? null : Math.trunc(sliderCount),
+    spinnerCount: spinnerCount === null ? null : Math.trunc(spinnerCount),
     bpm: beatLength !== null && baseRate !== null && baseRate > 0 ? (60_000 / beatLength) * baseRate : null,
     cs: finiteDifficulty(difficulty?.circleSize),
     ar: finiteDifficulty(difficulty?.approachRate),
@@ -374,7 +399,8 @@ export function buildFullMapAnalysisViewModel({
   marks,
 }: FullMapAnalysisViewModelInput): FullMapAnalysisViewModel {
   const completionStatus = resolveReplayCompletionStatus(summary, replay, beatmap);
-  const grade = calculateFullMapGrade(summary, completionStatus);
+  const conflict = completionStatus === "unknown" && replay?.failureBasis === "health-derived" && !noFailEnabled(replay);
+  const grade = conflict ? null : calculateFullMapGrade(summary, completionStatus);
   const mods = buildFullMapReplayMods(replay?.mods, replay?.lazerMods);
   const identity: FullMapAnalysisContext = {};
   for (const key of ["title", "artist", "difficulty", "player"] as const) {
@@ -389,6 +415,7 @@ export function buildFullMapAnalysisViewModel({
     mods,
     resultPercentages: calculateResultPercentages(summary.judgements),
     completionStatus,
+    ...(conflict ? { completionConflict: true as const } : {}),
     grade,
     rankColor: grade === null ? null : rankColorForGrade(grade, mods),
     sliderMetric:

@@ -10,11 +10,12 @@ const stopKey = (event: KeyboardEvent) => event.stopPropagation();
  * A small time field: Enter inspects the incident nearest the typed time (`m:ss`, `m:ss.mmm` or seconds, in
  * displayed playback time). Typing never seeks; an entry that cannot be read is flagged until it is edited.
  */
-export function GoToTime({ onGo }: { onGo(displayedMs: number): boolean }) {
+export function GoToTime({ onGo, compact }: { onGo(displayedMs: number): boolean; compact?: boolean }) {
   const [value, setValue] = useState("");
   const [invalid, setInvalid] = useState(false);
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     event.stopPropagation();
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       setValue("");
       setInvalid(false);
@@ -35,10 +36,10 @@ export function GoToTime({ onGo }: { onGo(displayedMs: number): boolean }) {
     <Box
       component="input"
       type="text"
-      aria-label="Go to time"
+      aria-label="Nearest incident"
       aria-invalid={invalid ? "true" : undefined}
-      title="Jump to the incident nearest this time (m:ss)"
-      placeholder="Go to 0:00"
+      title="Find the nearest incident by time. Click the playback clock for an exact jump."
+      placeholder={compact ? "Nearest" : "Nearest time"}
       autoComplete="off"
       spellCheck={false}
       value={value}
@@ -50,14 +51,14 @@ export function GoToTime({ onGo }: { onGo(displayedMs: number): boolean }) {
       onKeyUp={stopKey}
       sx={{
         flex: "none",
-        width: 96,
+        width: compact ? 72 : 96,
         height: 24,
         boxSizing: "border-box",
-        px: "7px",
+        px: compact ? "5px" : "7px",
         border: 0,
         borderRadius: "4px",
         outline: "none",
-        fontFamily: REWIND_FONTS.mono,
+        fontFamily: REWIND_FONTS.ui,
         fontSize: 12,
         color: REWIND_COLORS.textPrimary,
         backgroundColor: REWIND_COLORS.inset,

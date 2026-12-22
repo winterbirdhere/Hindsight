@@ -18,13 +18,22 @@ export interface LibraryScoreParseObserver {
   onScore?(score: LibrarySavedScore, span: Readonly<LibraryScoreRecordSpan>): void;
 }
 
+/** Read-only source discovery has no rewrite observer or byte spans. */
+export function parseLibraryScoreIndexEvents(bytes: Buffer): Generator<LibrarySavedScore | null> {
+  return readScoreEvents(bytes, "scores-index");
+}
+
+export function parseLibraryScoreEvents(bytes: Buffer, observer?: LibraryScoreParseObserver): Generator<LibrarySavedScore | null> {
+  return readScoreEvents(bytes, "scores", observer);
+}
+
 /** Current documented scores.db layout has an Int64 online ID independent of each replay version.
  * https://github.com/ppy/osu/wiki/Legacy-database-file-structure/7720d37451313993c6b6a125b219918d5035630b#scoresdb
  * Exhaust the iterator to validate framing/EOF. Partial iteration never proves a completed source scan.
  */
-export function* parseLibraryScoreEvents(bytes: Buffer, observer?: LibraryScoreParseObserver): Generator<LibrarySavedScore | null> {
+function* readScoreEvents(bytes: Buffer, purpose: "scores-index" | "scores", observer?: LibraryScoreParseObserver): Generator<LibrarySavedScore | null> {
   const reader = new LibraryBinaryReader(bytes);
-  const databaseVersion = libraryDatabaseVersion(reader);
+  const databaseVersion = libraryDatabaseVersion(reader, purpose);
   const groups = reader.count(1_000_000);
   let total = 0;
   for (let group = 0; group < groups; group++) {

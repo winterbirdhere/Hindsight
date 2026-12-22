@@ -38,13 +38,13 @@ export function ScreenshotProvider({
   isBusy,
   children,
 }: {
-  takeScreenshot: () => Promise<void>;
+  takeScreenshot: () => Promise<void | "saved" | "save-failed">;
   /** True while a clip is exporting. */
   isBusy: () => boolean;
   children: ReactNode;
 }) {
   const [capturing, setCapturing] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [notice, setNotice] = useState<"saved" | "save-failed" | "capture-failed" | null>(null);
   const running = useRef(false);
   const queued = useRef(false);
   const menu = useRef<ScreenshotMenu | null>(null);
@@ -58,9 +58,12 @@ export function ScreenshotProvider({
   const capture = useCallback(async () => {
     queued.current = false;
     try {
-      if (!busy.current()) await take.current();
+      if (!busy.current()) {
+        const result = await take.current();
+        if (result === "saved" || result === "save-failed") setNotice(result);
+      }
     } catch {
-      setFailed(true);
+      setNotice("capture-failed");
     } finally {
       running.current = false;
       setCapturing(false);
@@ -71,7 +74,7 @@ export function ScreenshotProvider({
     if (running.current || busy.current()) return;
     running.current = true;
     setCapturing(true);
-    setFailed(false);
+    setNotice(null);
     if (menu.current?.isOpen() || menuVisible.current) {
       // Capture only once the menu has finished its exit transition.
       queued.current = true;
@@ -112,14 +115,20 @@ export function ScreenshotProvider({
     <ScreenshotContext.Provider value={control}>
       {children}
       <Snackbar
-        open={failed}
+        open={notice !== null}
         transitionDuration={capturing ? 0 : undefined}
-        autoHideDuration={6500}
-        onClose={() => setFailed(false)}
+        autoHideDuration={notice === "saved" ? 2500 : 6500}
+        onClose={() => setNotice(null)}
         anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
       >
-        <Alert severity="error" variant="filled" onClose={() => setFailed(false)}>
-          Could not take a screenshot. Please try again.
+        <Alert severity={notice === "saved" ? "success" : "error"} variant="filled" onClose={() => setNotice(null)}>
+          {notice === "saved"
+            ? "Screenshot saved."
+            : notice === "save-failed"
+            ? "Could not save the screenshot. Try a writable folder and a .png filename."
+            : notice === "capture-failed"
+            ? "Could not take a screenshot. Please try again."
+            : null}
         </Alert>
       </Snackbar>
     </ScreenshotContext.Provider>

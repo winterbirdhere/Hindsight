@@ -11,9 +11,9 @@ import { checkpointAfterExternal } from "./library-activity-gate";
 
 export type SourceScanState = "idle" | "queued" | "scanning" | "waiting-for-viewer" | "stopped" | "complete" | "error";
 export interface SourceScanStatus { sourceId: string; state: SourceScanState; observations: number; progress?: LibrarySourceScanProgress; error?: string; failureReason?: SourceScanFailureReason }
-export interface SourceScanOptions extends ReplayFolderScanOptions { resourceIntent?: LibraryResourceScanIntent }
+export interface SourceScanOptions extends ReplayFolderScanOptions { resourceIntent?: LibraryResourceScanIntent; recoverMissing?: (key: string) => void }
 export type SourceScanAdapter = (options: SourceScanOptions) => AsyncIterable<FileSourceObservation>;
-interface ScanTask { controller: AbortController; cleanup: ReturnType<typeof trackSourceCleanup>; dirty: boolean; done: Promise<void>; resourceIntent: LibraryResourceScanIntent; generation?: string; cleanupError?: string; lastProgressAt?: number }
+interface ScanTask { controller: AbortController; cleanup: ReturnType<typeof trackSourceCleanup>; dirty: boolean; done: Promise<void>; resourceIntent: LibraryResourceScanIntent; generation?: string; cleanupError?: string; lastProgressAt?: number; recovered?: Set<string> }
 
 function boundedValidationEnvelope(metadata: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const envelope: Record<string, unknown> = {};
@@ -48,11 +48,23 @@ export class LibraryScanCoordinator {
   private readonly cleanupErrors = new Set<string>();
   private drainFailure?: Error;
   private wake?: () => void;
+  private readonly cacheDue = new Map<string, number>();
+  private readingCache = false;
   private acknowledgements: (() => void)[] = [];
 
   constructor(private readonly store: LibraryStore, private readonly adapters: Readonly<Record<string, SourceScanAdapter>>,
     private readonly onStatus: (status: SourceScanStatus, statusOnly?: true, intent?: LibraryResourceScanIntent) => void = () => undefined,
-    private readonly sparse?:SparseObserver) {}
+    private readonly sparse?:SparseObserver,
+    private readonly discoverFirst: ReadonlySet<string> = new Set(),
+    private readonly cacheReaders: ReadonlyMap<string, SourceScanAdapter> = new Map()) {}
+
+  /** Native notifications carry no trusted pathname. Coalesce to one bit per
+   * admitted source. This never creates work after Stop or outside the queue. */
+  cacheChanged(sourceId: string): void {
+    const task = this.tasks.get(sourceId);
+    if (!this.closed && task && !task.controller.signal.aborted && this.cacheReaders.has(sourceId) &&
+        !this.cacheDue.has(sourceId)) this.cacheDue.set(sourceId, Date.now() + 300);
+  }
 
   private sparseScan(sourceId:string):SparseScan {
     const status=this.status(sourceId),task=this.tasks.get(sourceId);
@@ -110,6 +122,76 @@ export class LibraryScanCoordinator {
   }
 
   private async checkpoint(sourceId: string, signal: AbortSignal): Promise<void> {
+    await this.gate(sourceId, signal);
+    if (this.cacheDue.size && !this.readingCache) {
+      for (const [id, due] of this.cacheDue) {
+        if (due > Date.now()) continue;
+        const task = this.tasks.get(id);
+        if (!task || task.controller.signal.aborted) { this.cacheDue.delete(id); continue; }
+        if (id === sourceId && !task.generation) continue;
+        if (id !== sourceId && !this.store.sourceBaselineComplete(id)) {
+          this.cacheDue.set(id, Infinity);
+          continue;
+        }
+        this.cacheDue.delete(id);
+        await this.readCache(id, task, sourceId, signal);
+        await this.gate(sourceId, signal);
+        break;
+      }
+    }
+  }
+
+  /** Borrow only this queue's cooperative checkpoint. Never start a parallel
+   * scanner or replace a live Stable scan generation. A queued Stable task
+   * behind another source gets a short, additions-only generation. */
+  private async readCache(id: string, task: ScanTask, owner: string, signal: AbortSignal): Promise<void> {
+    const read = this.cacheReaders.get(id);
+    if (!read) return;
+    const borrowed = owner !== id;
+    const cacheSignal = task.controller.signal;
+    const gateSignal = borrowed ? AbortSignal.any([signal, cacheSignal]) : signal;
+    const check = async () => {
+      cacheSignal.throwIfAborted();
+      if (task.cleanup.failure) throw task.cleanup.failure;
+      await this.gate(owner, gateSignal);
+      cacheSignal.throwIfAborted();
+    };
+    this.readingCache = true;
+    try {
+      if (borrowed) task.generation = this.store.beginScan(id);
+      if (!task.generation) throw new Error("Missing Stable scan generation");
+      const generation = task.generation;
+      // Retain only missing score keys whose file actually turned up. Full
+      // verification covers older records and any overflow on large restores.
+      const recovered = task.recovered ??= new Set<string>();
+      for await (const row of read({ signal: cacheSignal, checkpoint: check,
+        recoverMissing: key => { if (recovered.size < 256) recovered.add(key); } })) {
+        await check();
+        if (!row.available || !row.sha256 || row.metadata.stableCache !== 1) continue;
+        const replayId = this.store.upsertObservation({ ...row, metadata: indexedSourceMetadata(row.metadata),
+          sourceId: id, generation, addedAt: Date.now() });
+        if (row.metadata.contentIdentity) await catchUpContentIdentity(this.store, replayId, cacheSignal, check);
+      }
+      await check();
+      if (borrowed) {
+        this.store.finishQuickScan(id, generation);
+        task.generation = undefined;
+      }
+    } catch (error) {
+      // An interrupted borrow must not consume this source's own discovery.
+      // Infinity parks the retry until its normal pass, even on repeated errors.
+      if (borrowed && !cacheSignal.aborted) this.cacheDue.set(id, Infinity);
+      if (!borrowed || signal.aborted || task.cleanup.failure) throw error;
+    } finally {
+      if (borrowed) {
+        this.invalidate(id, task);
+        task.generation = undefined;
+      }
+      this.readingCache = false;
+    }
+  }
+
+  private async gate(sourceId: string, signal: AbortSignal): Promise<void> {
     const failure = this.tasks.get(sourceId)?.cleanup.failure;
     if (failure) throw failure;
     signal.throwIfAborted();
@@ -134,6 +216,44 @@ export class LibraryScanCoordinator {
     return checkpointAfterExternal(work.finally(() => { this.waitingExternal = false; }), () => this.checkpoint(sourceId, signal), signal);
   }
 
+  private async scanPass(sourceId: string, task: ScanTask, resourceIntent: LibraryResourceScanIntent): Promise<void> {
+    const signal = task.controller.signal;
+    await this.checkpoint(sourceId, signal);
+    task.generation = this.store.beginScan(sourceId);
+    if (this.cacheDue.delete(sourceId)) await this.readCache(sourceId, task, sourceId, signal);
+    // A renamed deleted replay cannot be identified from its header. Wait for the
+    // adapter's final digest or failure instead of creating a visible provisional alias.
+    const deferHeaders=this.store.deletions.hasDeletedReplays();
+    const skipKnown = resourceIntent === "quick" ? this.store.quickScanLookup(sourceId, task.generation, task.recovered) : undefined;
+    this.progress(sourceId, task, { phase: "checking-replays", completed: 0, unit: "replay-observations" });
+    for await (const row of this.adapters[sourceId]({ signal, resourceIntent, skipKnown, checkpoint: () => this.checkpoint(sourceId, signal),
+      waitForNative:work=>this.waitForNative(sourceId,signal,work),
+      onProgress: value => this.progress(sourceId, task, value),
+      cached: async key => this.store.sourceObservation(sourceId, key) })) {
+      await this.checkpoint(sourceId, signal);
+      // Quick publishes one final observation. Recheck here after any viewer pause or
+      // explicit import, even when the adapter filtered the key before reading its bytes.
+      if (skipKnown && (row.metadata.fileState === "indexing" || skipKnown(row.sourceKey))) continue;
+      if (deferHeaders && row.sha256===null && row.metadata.fileState==="indexing") continue;
+      // A valid resource can have unusually large source JSON/header strings. Keep the
+      // identity/openability, explicitly omit the whole over-budget projection, and continue
+      // later records. Never truncate mod settings into different playable semantics.
+      const metadata = indexedSourceMetadata(row.metadata);
+      const replayId = this.store.upsertObservation({ ...row, metadata, sourceId, generation: task.generation, addedAt: Date.now() });
+      const previous = this.status(sourceId);
+      this.states.set(sourceId, { ...previous, observations: previous.observations + 1 });
+      if (previous.progress?.unit !== "source-records") this.progress(sourceId, task,
+        { phase: "checking-replays", completed: previous.observations + 1, unit: "replay-observations" });
+      if (row.available && row.sha256) await catchUpContentIdentity(this.store, replayId, signal, () => this.checkpoint(sourceId, signal));
+    }
+    await this.checkpoint(sourceId, signal);
+    const progress = this.status(sourceId).progress;
+    if (progress) this.progress(sourceId, task, { ...progress, phase: "committing" });
+    if (skipKnown) this.store.finishQuickScan(sourceId, task.generation);
+    else this.store.finishScan(sourceId, task.generation);
+    task.generation = undefined;
+  }
+
   scan(sourceId: string, resourceIntent: LibraryResourceScanIntent = "refresh"): Promise<void> {
     if (this.closed) return Promise.reject(new Error("Library scan coordinator is closed"));
     if (resourceIntent !== "check" && resourceIntent !== "quick") resourceIntent = "refresh";
@@ -148,39 +268,21 @@ export class LibraryScanCoordinator {
     const task: ScanTask = { controller, cleanup: trackSourceCleanup(controller.signal), dirty: false, done: Promise.resolve(), resourceIntent };
     this.states.set(sourceId, { sourceId, state: "queued", observations: 0 });
     this.tasks.set(sourceId, task);
+    if (this.cacheReaders.has(sourceId)) this.cacheDue.set(sourceId, 0);
     task.done = this.tail.then(async () => {
       this.active = sourceId;
       const signal = task.controller.signal;
       let complete = false;
       try {
-        await this.checkpoint(sourceId, signal);
-        task.generation = this.store.beginScan(sourceId);
-        const skipKnown = resourceIntent === "quick" ? this.store.quickScanLookup(sourceId, task.generation) : undefined;
-        this.progress(sourceId, task, { phase: "checking-replays", completed: 0, unit: "replay-observations" });
-        for await (const row of this.adapters[sourceId]({ signal, resourceIntent, skipKnown, checkpoint: () => this.checkpoint(sourceId, signal),
-          waitForNative:work=>this.waitForNative(sourceId,signal,work),
-          onProgress: value => this.progress(sourceId, task, value),
-          cached: async key => this.store.sourceObservation(sourceId, key) })) {
-          await this.checkpoint(sourceId, signal);
-          // Quick publishes one final observation. Recheck here after any viewer pause or
-          // explicit import, even when the adapter filtered the key before reading its bytes.
-          if (skipKnown && (row.metadata.fileState === "indexing" || skipKnown(row.sourceKey))) continue;
-          // A valid resource can have unusually large source JSON/header strings. Keep the
-          // identity/openability, explicitly omit the whole over-budget projection, and continue
-          // later records. Never truncate mod settings into different playable semantics.
-          const metadata = indexedSourceMetadata(row.metadata);
-          const replayId = this.store.upsertObservation({ ...row, metadata, sourceId, generation: task.generation, addedAt: Date.now() });
-          const previous = this.status(sourceId);
-          this.states.set(sourceId, { ...previous, observations: previous.observations + 1 });
-          if (previous.progress?.unit !== "source-records") this.progress(sourceId, task,
-            { phase: "checking-replays", completed: previous.observations + 1, unit: "replay-observations" });
-          if (row.available && row.sha256) await catchUpContentIdentity(this.store, replayId, signal, () => this.checkpoint(sourceId, signal));
+        // An existing Stable catalogue can serve new plays before the map walk.
+        // Both passes share this task's cancellation, queue position and viewer gate.
+        // A separate generation keeps additions from certifying full-scan coverage.
+        if (resourceIntent !== "quick" && this.discoverFirst.has(sourceId) && this.store.sourceBaselineComplete(sourceId)) {
+          await this.scanPass(sourceId, task, "quick");
+          signal.throwIfAborted();
+          this.states.set(sourceId, { ...this.status(sourceId), observations: 0, progress: undefined });
         }
-        await this.checkpoint(sourceId, signal);
-        const progress = this.status(sourceId).progress;
-        if (progress) this.progress(sourceId, task, { ...progress, phase: "committing" });
-        if (skipKnown) this.store.finishQuickScan(sourceId, task.generation);
-        else this.store.finishScan(sourceId, task.generation);
+        await this.scanPass(sourceId, task, resourceIntent);
         complete = true;
         this.update(sourceId, "complete");
       } catch (error) {
@@ -194,7 +296,7 @@ export class LibraryScanCoordinator {
           task.cleanupError ?? (signal.aborted ? undefined : error instanceof Error ? error.message : "Source scan failed"),
           !signal.aborted && !task.cleanupError && error instanceof LibrarySourceScanError ? error.failureReason : undefined);
       } finally {
-        this.active = undefined; this.tasks.delete(sourceId); this.acknowledge();
+        this.active = undefined; this.cacheDue.delete(sourceId); this.tasks.delete(sourceId); this.acknowledge();
         // Changes coalesce once after success. A failed source requires a later event/manual retry,
         // never an immediate page-zero restart loop.
         if (complete && task.dirty && !this.closed) void this.scan(sourceId);

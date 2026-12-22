@@ -14,6 +14,7 @@ import { BeatmapManager } from "../../../manager/BeatmapManager";
 import { sanitizeUrBarScale } from "../../../common/hit-error-bar";
 import { SkinHolder } from "../../../common/skin";
 import { ReplayDisplaySettings, ReplayDisplaySettingsStore } from "../../../analysis/replay-display-settings";
+import { accuracyPercent } from "../../../../utils/client-accuracy";
 import { TimingHitIndex } from "./TimingHitIndex";
 import { calculateAnalysisStageLayout, type HudAnchors } from "../stage/AnalysisStageLayout";
 
@@ -81,8 +82,8 @@ export class ForegroundHUDPreparer {
     const gameClockRate = beatmap.gameClockRate;
     const ruleset = this.gameSimulator.getRulesetFocus();
     const hits = this.gameSimulator.hits;
-    // Stable displays raw map-time UR, while lazer displays real-time UR.
-    // Keep the bias offsets unchanged and restore Stable's rate only for UR.
+    // Stable displays raw map-time UR, while lazer displays real-time UR. Bias uses the same unit, as it does on the
+    // full-map page and in the Library.
     if (
       !this.timingIndex ||
       this.indexedHits !== hits ||
@@ -133,17 +134,20 @@ export class ForegroundHUDPreparer {
     this.drawHitErrorBar(this.replayDisplaySettingsStore.settings);
   }
 
-  updateComboNumber(gameplayInfo = this.gameSimulator.getCurrentInfo()) {
+  private drawComboNumber(combo: number) {
     const skin = this.skinManager.getSkin();
+    const comboNumber = this.comboNumber;
+    const textures = skin.getComboNumberTextures();
+    const overlap = skin.config.fonts.comboOverlap;
+    comboNumber.prepare({ digits: calculateDigits(combo), textures, overlap });
+    comboNumber.position.set(this.anchors.combo.x, this.anchors.combo.y);
+    this.container.addChild(comboNumber);
+  }
 
-    if (gameplayInfo) {
-      const comboNumber = this.comboNumber;
-      const textures = skin.getComboNumberTextures();
-      const overlap = skin.config.fonts.comboOverlap;
-      comboNumber.prepare({ digits: calculateDigits(gameplayInfo.currentCombo), textures, overlap });
-      comboNumber.position.set(this.anchors.combo.x, this.anchors.combo.y);
-      this.container.addChild(comboNumber);
-    }
+  updateAutoplayCombo(combo: number) {
+    // The same slot can previously have held a recorded play with accuracy and timing.
+    this.container.removeChildren();
+    this.drawComboNumber(combo);
   }
 
   updateHUD(
@@ -157,7 +161,7 @@ export class ForegroundHUDPreparer {
     const needsGameplayInfo = displaySettings.currentComboEnabled || displaySettings.accuracyEnabled;
     const gameplayInfo = needsGameplayInfo ? this.gameSimulator.getCurrentInfo() : undefined;
 
-    if (displaySettings.currentComboEnabled) this.updateComboNumber(gameplayInfo);
+    if (displaySettings.currentComboEnabled && gameplayInfo) this.drawComboNumber(gameplayInfo.currentCombo);
     if (displaySettings.accuracyEnabled && gameplayInfo) this.updateAccuracy(gameplayInfo, displaySettings.keyOverlapEnabled);
 
     if (showTimingText || showHitErrorBar) {
@@ -178,7 +182,7 @@ export class ForegroundHUDPreparer {
     const accNumber = this.accuracyNumber;
     const slot = keysVisible ? this.anchors.accuracyWithKeys : this.anchors.accuracy;
     accNumber.prepare({
-      accuracy: gameplayInfo.accuracy,
+      accuracy: accuracyPercent(gameplayInfo.accuracy, this.gameSimulator.getRulesetFocus()) / 100,
       digitTextures: skin.getScoreTextures(),
       dotTexture: skin.getTexture("SCORE_DOT"),
       percentageTexture: skin.getTexture("SCORE_PERCENT"),

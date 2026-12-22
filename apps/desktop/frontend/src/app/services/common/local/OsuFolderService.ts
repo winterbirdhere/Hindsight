@@ -1,5 +1,5 @@
 import { injectable } from "inversify";
-import { access } from "fs/promises";
+import { access, stat } from "fs/promises";
 import { join } from "path";
 import { constants } from "fs";
 import { BehaviorSubject } from "rxjs";
@@ -121,7 +121,16 @@ export class OsuFolderService extends PersistentService<OsuSettings> {
   }
 
   async isValidOsuFolder(directoryPath: string) {
-    return osuFolderSanityCheck(directoryPath);
+    if (!(await osuFolderSanityCheck(directoryPath))) return false;
+    try {
+      // Match first-run setup, including a redirected BeatmapDirectory. Replays is optional.
+      const songs = directoryPath === this.getOsuFolder()
+        ? await this.whenReady()
+        : await determineSongsFolder(directoryPath, (await username().catch(() => "")) ?? "");
+      return !!songs && (await stat(songs)).isDirectory();
+    } catch {
+      return false;
+    }
   }
 
   async hasValidOsuFolderSet(): Promise<boolean> {

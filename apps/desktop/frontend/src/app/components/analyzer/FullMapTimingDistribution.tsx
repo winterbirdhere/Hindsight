@@ -41,11 +41,24 @@ interface DrawnBin extends HitErrorHistogramBin {
   width: number;
 }
 
-export function binColor(bin: { startMs: number; endMs: number }, windows: Windows): string {
-  const distance = Math.abs((bin.startMs + bin.endMs) / 2);
+function windowColor(distance: number, windows: Windows): string {
   if (distance <= windows.great) return REWIND_COLORS.judgement300;
   if (distance <= windows.ok) return REWIND_COLORS.judgement100;
   return REWIND_COLORS.judgement50;
+}
+
+type BinRange = Pick<HitErrorHistogramBin, "startMs" | "endMs" | "minAbsMs" | "maxAbsMs">;
+
+function spansWindows(bin: BinRange, windows: Windows): boolean {
+  return finite(bin.minAbsMs) && finite(bin.maxAbsMs) &&
+    windowColor(bin.minAbsMs, windows) !== windowColor(bin.maxAbsMs, windows);
+}
+
+/** A single bin can straddle a fractional window, particularly with clock-rate mods. */
+export function binColor(bin: BinRange, windows: Windows): string {
+  if (spansWindows(bin, windows)) return REWIND_COLORS.textPrimary;
+  const distance = finite(bin.minAbsMs) ? bin.minAbsMs : Math.abs((bin.startMs + bin.endMs) / 2);
+  return windowColor(distance, windows);
 }
 
 /** The three windows when they can carry a plot: numbers, in order, and wider than nothing. */
@@ -204,7 +217,7 @@ function DistributionPlot({
             key={`${bin.startMs}-${bin.endMs}-${bin.index}`}
             title={`${formatSignedMilliseconds(bin.startMs)} to ${formatSignedMilliseconds(bin.endMs)} · ${bin.count} ${
               bin.count === 1 ? "hit" : "hits"
-            }`}
+            }${spansWindows(bin, windows) ? " · Hits in multiple windows" : ""}`}
             sx={{ position: "absolute", bottom: 0, borderRadius: 0, opacity: 0.82 }}
             // Each bin's own geometry is inline: one class for all of them, not one per bin.
             style={{
@@ -326,6 +339,9 @@ export function FullMapTimingDistribution({
   const ur = formatMetric(timing.unstableRate);
   const mean = formatMeanOffset(timing.meanOffsetMs);
   const nothingToPlot = !windows ? "Timing windows unavailable" : total === 0 ? "No timing samples" : null;
+  const exactHits = timing.samples.reduce((count, hit) => count + Number(hit.offsetMs === 0), 0);
+  const directionalHits = timing.samples.length - exactHits;
+  const mixedWindows = windows !== null && bins.some((bin) => spansWindows(bin, windows));
 
   return (
     <Box
@@ -397,6 +413,18 @@ export function FullMapTimingDistribution({
               {" Late"}
             </Box>
           </Box>
+          {(exactHits > 0 || mixedWindows) && (
+            <Box sx={{ fontSize: 12, lineHeight: 1.3, color: REWIND_COLORS.textTertiary, mt: "3px" }}>
+              {exactHits > 0 && (
+                <span>
+                  {directionalHits === 0
+                    ? "All timed hits were exactly on time."
+                    : `Early and late exclude ${exactHits} ${exactHits === 1 ? "hit" : "hits"} at 0 ms.`}
+                </span>
+              )}
+              {mixedWindows && <span>{exactHits > 0 ? " " : ""}White bars span multiple hit windows.</span>}
+            </Box>
+          )}
         </>
       ) : (
         <Box role="status" sx={{ alignSelf: "center", color: REWIND_COLORS.textTertiary }}>

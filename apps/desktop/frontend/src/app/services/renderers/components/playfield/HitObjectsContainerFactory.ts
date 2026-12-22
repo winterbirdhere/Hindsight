@@ -1,11 +1,12 @@
 import { Container } from "pixi.js";
 import { injectable } from "inversify";
-import { HitCircle, isHitCircle, isSlider, Slider, Spinner } from "@osujs/core";
+import { type Beatmap, HitCircle, isHitCircle, isSlider, Slider, Spinner } from "@osujs/core";
 import { HitCircleFactory } from "./HitCircleFactory";
 import { SliderFactory } from "./SliderFactory";
 import { SpinnerFactory } from "./SpinnerFactory";
 import { BeatmapManager } from "../../../manager/BeatmapManager";
 import { GameplayClock } from "../../../common/game/GameplayClock";
+import { sliderBallVisibleAt } from "./SliderVisualState";
 import { HitObjectVisibilityIndex } from "./HitObjectVisibilityIndex";
 
 export class HitObjectsContainer {
@@ -29,40 +30,46 @@ export class HitObjectsContainer {
     });
   }
 
-  private createHitCircle(hitCircle: HitCircle) {
-    const { hitCircleArea, approachCircle } = this.hitCircleFactory.createHitCircle(hitCircle) ?? {};
+  private createHitCircle(hitCircle: HitCircle, autoplayMap?: Beatmap) {
+    const { hitCircleArea, approachCircle } = this.hitCircleFactory.createHitCircle(hitCircle, autoplayMap) ?? {};
     if (hitCircleArea) this.hitObjectContainer.addChild(hitCircleArea);
     if (approachCircle) this.approachCircleContainer.addChild(approachCircle);
   }
 
-  private createSlider(slider: Slider) {
-    const body = this.sliderFactory.create(slider);
+  private createSlider(slider: Slider, autoplayMap?: Beatmap) {
+    const body = this.sliderFactory.create(slider, autoplayMap);
     if (body) this.hitObjectContainer.addChild(body);
-    this.createHitCircle(slider.head);
+    this.createHitCircle(slider.head, autoplayMap);
   }
 
-  private createSpinner(spinner: Spinner) {
-    const spinnerGraphic = this.spinnerFactory.create(spinner);
+  private createSpinner(spinner: Spinner, autoplay: boolean) {
+    const spinnerGraphic = this.spinnerFactory.create(spinner, autoplay);
     if (spinnerGraphic) this.spinnerProxies.addChild(spinnerGraphic.container);
   }
 
-  updateHitObjects() {
+  updateHitObjects(autoplayMap?: Beatmap) {
     this.hitObjectContainer.removeChildren();
     this.spinnerProxies.removeChildren();
     this.approachCircleContainer.removeChildren();
 
-    for (const hitObject of this.visibility.at(this.gameClock.timeElapsedInMs)) {
+    const time = this.gameClock.timeElapsedInMs;
+    let tracking = false;
+    let spinner: Spinner | undefined;
+    for (const hitObject of this.visibility.at(time)) {
       if (isHitCircle(hitObject)) {
-        this.createHitCircle(hitObject);
+        this.createHitCircle(hitObject, autoplayMap);
       } else if (isSlider(hitObject)) {
-        this.createSlider(hitObject);
+        this.createSlider(hitObject, autoplayMap);
+        if (autoplayMap && sliderBallVisibleAt(hitObject, time)) tracking = true;
       } else {
-        this.createSpinner(hitObject);
+        this.createSpinner(hitObject, !!autoplayMap);
+        if (autoplayMap && hitObject.startTime <= time && time <= hitObject.endTime) spinner = hitObject;
       }
     }
 
     this.hitCircleFactory.freeResources();
     this.sliderFactory.postUpdate();
+    return autoplayMap ? { tracking, spinner } : undefined;
   }
 }
 

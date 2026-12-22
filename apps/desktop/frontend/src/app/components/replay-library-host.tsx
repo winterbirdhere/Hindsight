@@ -330,6 +330,7 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
       {...results}
       initialSourcesOpen={sourcesOnArrival}
       collections={auxiliary.collections.items}
+      collectionsRevision={auxiliary.collections.revision}
       collectionsNext={auxiliary.collections.next}
       scopeCounts={auxiliary.scopeCounts}
       scopeCountsRevision={auxiliary.countsRevision}
@@ -337,6 +338,7 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
       sourceCounts={auxiliary.sourceCounts}
       query={state.query}
       selected={state.selected}
+      pendingSelection={state.detailLoading ? state.selectedId ?? undefined : undefined}
       memberships={auxiliary.memberships}
       view={state.view}
       sidebarShown={state.sidebarShown}
@@ -352,7 +354,10 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
       paginationError={state.paginationError}
       resultsUnavailable={terminalPageFailure}
       updating={!terminalPageFailure && (state.updating || auxiliary.updating || (!!previous && !coherent))}
-      error={state.error ?? auxiliary.error}
+      error={state.error ?? undefined}
+      problem={auxiliary.problem ?? (auxiliary.error === undefined ? undefined
+        : { title: "Some Library details couldn't be read.", detail: auxiliary.error })}
+      onDismissProblem={() => coordinator.dismissProblem()}
       openError={auxiliary.openError}
       announcement={state.announcement ?? undefined}
       sources={auxiliary.sources}
@@ -370,9 +375,13 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
       sameMapError={auxiliary.sameMapError}
       nowPlaying={nowPlaying}
       failureReturnQuery={state.failureReturnQuery}
+      onRestoreSearch={(query, previous) => coordinator.restoreSearch(query, previous)}
       onQueryChange={(query, action) => void coordinator.commitQuery(query, action)}
       onSelect={(id) => void coordinator.select(id)}
       onOpen={(id, options) => void coordinator.open(id, options)}
+      onCompare={coordinator.supportsComparison
+        ? (primary, secondary) => void coordinator.open(primary, {}, { id: secondary, page: auxiliary.sameMap })
+        : undefined}
       onOpenReplayFile={openReplayFile.disabled ? undefined : openReplayFile.open}
       onRetryAnalysis={(id) => void coordinator.retryAnalysis(id)}
       onReturnToViewer={() => coordinator.returnToViewer()}
@@ -389,7 +398,9 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
       onLoadMoreBands={() => void coordinator.loadMoreBands(results.bandsNext, state.query)}
       onMembershipTarget={(id) => void coordinator.membershipTarget(id)}
       onLoadMoreMemberships={() => void coordinator.loadMoreMemberships()}
-      onLoadMorePlays={() => void coordinator.loadMorePlays()}
+      onLoadMorePlays={(id, fromStart) => {
+        if (id === coordinator.view.snapshot().selectedId) void coordinator.loadMorePlays(fromStart);
+      }}
       onPreview={(query, draft) => coordinator.query.preview(query, draft)}
       onFacets={(field, search, cursor) => coordinator.facets(field, search, cursor)}
       onReadFilterDatePage={query => coordinator.query.filterDatePage(query)}
@@ -402,10 +413,10 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
         void coordinator.mutate({ method: "collection-membership", replayId, collectionId, included })
       }
       onCollectionCreate={(name, parentId, replayId) =>
-        void coordinator.mutate({ method: "collection-create", name, parentId, replayId })
+        coordinator.mutate({ method: "collection-create", name, parentId, replayId })
       }
       onCollectionRename={(collectionId, name) =>
-        void coordinator.mutate({ method: "collection-rename", collectionId, name })
+        coordinator.mutate({ method: "collection-rename", collectionId, name })
       }
       onCollectionDelete={(collectionId) => void coordinator.mutate({ method: "collection-delete", collectionId })}
       onSourceAction={(input) => coordinator.sourceAction(input)}
@@ -484,47 +495,60 @@ export function LibraryViewerStepper() {
 }
 function ConnectedStepper({ coordinator }: { coordinator: LibraryUiCoordinator }) {
   const state = useObservable(() => coordinator.view.state$, coordinator.view.snapshot()),
+    openError = useObservable(() => coordinator.state$, coordinator.snapshot()).openError,
     navigation = state.navigation;
   if (!navigation) return null;
+  // Only a failed step is told here; an open that failed from the Library is told there.
+  const stepProblem = !openError ? undefined
+    : openError.replayId === navigation.passed?.id
+      ? `Replay ${navigation.passed.position + 1} couldn’t be opened: ${openError.message}`
+      : openError.replayId === "" ? `The next replay couldn’t be found: ${openError.message}` : undefined;
   return (
-    <Box
-      sx={{
-        display: "flex",
-        alignItems: "center",
-        gap: "2px",
-        mt: "8px",
-        mr: "-8px",
-        fontFamily: REWIND_FONTS.mono,
-        fontSize: 11,
-        color: REWIND_COLORS.textSecondary,
-      }}
-    >
+    <>
       <Box
-        component="span"
-        title={navigation.scopeLabel}
-        sx={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: "2px",
+          mt: "8px",
+          mr: "-8px",
+          fontFamily: REWIND_FONTS.mono,
+          fontSize: 11,
+          color: REWIND_COLORS.textSecondary,
+        }}
       >
-        {navigation.sortLabel}
+        <Box
+          component="span"
+          title={navigation.scopeLabel}
+          sx={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+        >
+          {navigation.sortLabel}
+        </Box>
+        <IconButton
+          aria-label="Previous replay in library order"
+          disabled={navigation.position === 0}
+          onClick={() => void coordinator.step(-1)}
+          sx={dockIconButton}
+        >
+          <ChevronLeft fontSize="small" />
+        </IconButton>
+        <span>
+          {navigation.position + 1} / {navigation.total}
+        </span>
+        <IconButton
+          aria-label="Next replay in library order"
+          disabled={navigation.position === navigation.total - 1}
+          onClick={() => void coordinator.step(1)}
+          sx={dockIconButton}
+        >
+          <ChevronRight fontSize="small" />
+        </IconButton>
       </Box>
-      <IconButton
-        aria-label="Previous replay in library order"
-        disabled={navigation.position === 0}
-        onClick={() => void coordinator.step(-1)}
-        sx={dockIconButton}
-      >
-        <ChevronLeft fontSize="small" />
-      </IconButton>
-      <span>
-        {navigation.position + 1} / {navigation.total}
-      </span>
-      <IconButton
-        aria-label="Next replay in library order"
-        disabled={navigation.position === navigation.total - 1}
-        onClick={() => void coordinator.step(1)}
-        sx={dockIconButton}
-      >
-        <ChevronRight fontSize="small" />
-      </IconButton>
-    </Box>
+      {stepProblem && (
+        <Box role="alert" sx={{ mt: "4px", fontSize: 12, lineHeight: 1.4, color: REWIND_COLORS.textSecondary, overflowWrap: "anywhere" }}>
+          {stepProblem}
+        </Box>
+      )}
+    </>
   );
 }

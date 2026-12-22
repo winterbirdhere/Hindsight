@@ -91,7 +91,7 @@ export function OsuDirectorySettings() {
       if (!mounted.current) return;
       if (!valid) {
         setCandidate(null);
-        setError("Select an osu!stable folder containing osu!.db, scores.db and Skins.");
+          setError("Select an osu!stable folder containing osu!.db, scores.db and Skins. Check that its Songs folder is available, including any custom location.");
         return;
       }
       setCandidate(folder === settings.osuStablePath ? null : folder);

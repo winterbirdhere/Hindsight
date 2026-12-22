@@ -69,7 +69,11 @@ export class LibraryDeletionStore {
       available:row.available===1,metadata:JSON.parse(String(row.metadata))}));
     const contents=this.db.prepare("SELECT sha256 FROM contents WHERE replay_id=? ORDER BY sha256 LIMIT 130").all(replayId).map(row=>String(row.sha256));
     if(contents.length>128)throw new Error("Replay has too many content identities to confirm safely");
-    const sources:LibraryDeletionSource[]=this.db.prepare("SELECT id,kind,directory,configured,enabled,config_revision FROM sources ORDER BY id LIMIT 129").all().map(row=>({
+    // A disconnected installation retains authority over its known locations only.
+    // Include every current installation, even when disabled or without a known match.
+    const sources:LibraryDeletionSource[]=this.db.prepare(`SELECT id,kind,directory,configured,enabled,config_revision FROM sources s
+      WHERE configured=1 OR EXISTS(SELECT 1 FROM locations l WHERE l.source_id=s.id AND l.replay_id=?)
+      ORDER BY id LIMIT 129`).all(replayId).map(row=>({
       id:String(row.id),kind:String(row.kind) as LibrarySourceKind,directory:String(row.directory),configured:row.configured===1,enabled:row.enabled===1,revision:Number(row.config_revision)}));
     if(sources.length>128)throw new Error("Configured and retained sources exceed the bounded deletion inspection limit");
     const result:LibraryDeletionSnapshot={replayId,aliases,contents,locations,sources};
@@ -106,6 +110,15 @@ export class LibraryDeletionStore {
   }
   private encoded(value:unknown):string {const payload=JSON.stringify(value);if(Buffer.byteLength(payload)>MAX_BYTES)throw new Error("Deletion plan exceeds its bounded journal limit");return payload;}
   deleted(replayId:string):boolean {return !!this.db.prepare("SELECT 1 FROM deleted_replays WHERE replay_id=?").get(replayId);}
+  hasDeletedReplays():boolean {return !!this.db.prepare("SELECT 1 FROM deleted_replays LIMIT 1").get();}
+  /** A scan must not advance a pinned location revision before receipt reconciliation.
+   * Keep the watcher attached and let the existing explicit outcome check release the hold. */
+  awaitingOutcome(sourceId:string):boolean {
+    return !!this.db.prepare(`SELECT 1 FROM deletion_intents d
+      WHERE (d.state IN ('committing','recovery-required') OR
+        (d.state='partial' AND json_type(d.payload,'$.reconciledAt') IS NULL))
+      AND EXISTS(SELECT 1 FROM locations l WHERE l.replay_id=d.replay_id AND l.source_id=?) LIMIT 1`).get(sourceId);
+  }
   analysisBlocked(replayId:string):boolean {
     if(this.deleted(replayId))return true;
     const unresolved=this.unresolved(replayId);if(!unresolved)return false;

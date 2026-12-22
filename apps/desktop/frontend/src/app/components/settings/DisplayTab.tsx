@@ -4,6 +4,7 @@ import { useObservable } from "rxjs-hooks";
 import { DisplayTarget, useInspector } from "../../providers/InspectorProvider";
 import { useAnalysisApp } from "../../providers/TheaterProvider";
 import type { ErrorPanelOpening } from "../../services/analysis/inspector-layout-settings";
+import { canOverlayComparison } from "../../services/analysis/clip-export-settings";
 import type {
   ErrorOutlineMode,
   KeyOverlayLength,
@@ -50,8 +51,7 @@ const CURSOR_TOGGLES: ReadonlyArray<{ key: CursorKey; label: string }> = [
 
 /**
  * The Display tab (design 17a): which readouts the live viewer shows, or which the exported clip draws. The switch
- * on top only chooses which of the two separate stores is edited; nothing is copied between them, and the stage
- * keeps showing the viewer's settings.
+ * on top chooses which store is edited. An active export session continues previewing the clip.
  */
 export function DisplayTab() {
   const analyzer = useAnalysisApp();
@@ -64,6 +64,8 @@ export function DisplayTab() {
     analyzer.gameSimulator.replayComparison$.value,
   );
 
+  const preview = useObservable(() => clipStore.preview$, clipStore.preview$.value);
+  const separateFields = preview?.splitComparison || preview?.secondaryComparison;
   const clip = displayTarget === "clip";
   const settings: ReplayDisplaySettings = clip ? clipSettings.displaySettings : viewerSettings;
   const edit = (change: (draft: ReplayDisplaySettings) => void) => {
@@ -195,6 +197,13 @@ export function DisplayTab() {
               onChange={(next) => viewerStore.changeSettings((draft) => void (draft.errorCauseDisplay = next))}
             />
           </ValueRow>
+          <ToggleRow>
+            <TextToggle
+              label="Primary cause only"
+              checked={viewerSettings.primaryCauseOnly}
+              onChange={(next) => viewerStore.changeSettings((draft) => void (draft.primaryCauseOnly = next))}
+            />
+          </ToggleRow>
         </SettingsSection>
       )}
       {sections.map((section) => (
@@ -206,8 +215,7 @@ export function DisplayTab() {
                   key={key}
                   label={label}
                   checked={clipSettings[key]}
-                  // Comparison has nothing to draw until a comparison is loaded; its saved choice stays as it is.
-                  disabled={key === "showComparisonCursor" && comparison.status !== "READY"}
+                  disabled={key === "showComparisonCursor" && (separateFields || !canOverlayComparison(comparison))}
                   onChange={(next) => clipStore.changeSettings((draft) => void (draft[key] = next))}
                 />
               ))}
@@ -216,6 +224,16 @@ export function DisplayTab() {
             toggles(section)
           )}
           {extras[section]}
+          {section === "cursors" && separateFields && (
+            <Box sx={{ fontSize: 12, color: REWIND_COLORS.textSecondary }}>
+              {preview?.secondaryComparison ? "Replay controls B’s cursor." : "Replay controls both playfield cursors."}
+            </Box>
+          )}
+          {section === "cursors" && !separateFields && comparison.status === "READY" && !canOverlayComparison(comparison) && (
+            <Box sx={{ fontSize: 12, color: REWIND_COLORS.textSecondary }}>
+              The playfields differ. This clip will omit the comparison cursor.
+            </Box>
+          )}
         </SettingsSection>
       ))}
     </>

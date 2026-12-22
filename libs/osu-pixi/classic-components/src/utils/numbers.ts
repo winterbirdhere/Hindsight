@@ -30,7 +30,8 @@ export function calculateAccuracyDigits(accuracy: number): [number[], number[]] 
   }
 
   // Same as FormatUtils.cs
-  const consideredAcc = Math.floor(accuracy * 10000);
+  // The nudge undoes products such as 0.57 * 10000 = 5699.999…, so a value already at two decimals keeps them.
+  const consideredAcc = Math.floor(accuracy * 10000 + 1e-6);
   const digits = calculateDigits(consideredAcc);
 
   if (digits.length === 1) {

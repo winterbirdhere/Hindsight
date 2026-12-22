@@ -1,4 +1,4 @@
-import { BehaviorSubject, Observable, Subscription } from "rxjs";
+import { BehaviorSubject, Observable, Subject, Subscription } from "rxjs";
 import { formatGameTime } from "@osujs/math";
 import type {
   LibraryCollectionPage,
@@ -35,11 +35,13 @@ import { retainLibraryPassiveResourceSnapshot, selectLibraryPassiveResourceSnaps
 interface UiTransport {
   request(input: LibraryRequest): Promise<unknown>;
   setViewerVisible(visible: boolean): void;
+  deferRetainedViewer?(): () => void;
   changes$?: Observable<LibraryChangedEvent>;
 }
 export interface LibraryUiOptions {
   navigate(path: "/app/analyzer" | "/app/library"): void;
   openReplay(id: string, options: { fullMap?: boolean }): Promise<void>;
+  compareReplay?: (id: string) => Promise<void | "cancelled">;
   locateStable?(): Promise<void>;
   revealFile?(id: string): Promise<void>;
   readResources?(
@@ -81,10 +83,11 @@ export interface LibraryUiSnapshot {
   };
   collections: LibraryCollectionPage;
   bands: LibraryQueryBandPage;
-  sameMap?: LibraryQueryPage;
+  sameMap?: LibraryQueryPage & { first?: LibraryQueryItem[]; skipped?: number };
   sameMapError?: string;
   memberships?: {
     replayId: string;
+    error?: string;
     ids: string[];
     items?: LibraryMembershipPage["items"];
     complete: boolean;
@@ -96,7 +99,10 @@ export interface LibraryUiSnapshot {
   sourceCounts?: Partial<Record<"stable" | "replays" | "lazer" | "imported", number>>;
   countsRevision?: string;
   updating: boolean;
+  /** A side read (counts, bands, collections, artwork) failed. The results have their own error in the view state. */
   error?: string;
+  /** An action or edit of the user's failed. */
+  problem?: { title: string; detail: string };
   openError?: LibraryReplayOpenError;
   nowPlaying?: { id: string; title: string; artUrl?: string; position?: string };
 }
@@ -146,6 +152,8 @@ export class LibraryUiCoordinator {
   readonly query: LibraryQueryClient;
   readonly view: LibraryViewState;
   readonly fullMapRequest$ = new BehaviorSubject(0);
+  // The retained viewer consumes each explicit comparison once, never on a later mount.
+  readonly comparisonResult$ = new Subject<{ error?: string }>();
   readonly stableSettingsRequest$ = new BehaviorSubject(0);
   readonly state$ = new BehaviorSubject<LibraryUiSnapshot>({
     deletionPending: { items: [], loading: false },
@@ -201,6 +209,7 @@ export class LibraryUiCoordinator {
     this.query = new LibraryQueryClient(transport);
     this.view = new LibraryViewState(this.query, {
       openReplay: options.openReplay,
+      waitForIndex: (signal, delay, purpose) => this.waitForIndex(signal, delay, purpose),
       sidebarShown: options.sidebarShown,
       persistSidebar: options.persistSidebar,
       preferences: options.preferences,
@@ -328,6 +337,25 @@ export class LibraryUiCoordinator {
   setNavigationLocked(locked: boolean): void {
     this.navigationLocked = locked;
   }
+  private waitForIndex(signal: AbortSignal, delay: number, purpose?: "detail"): Promise<void> {
+    // A notification can race the rejection. A missed one must not strand the opening screen.
+    return new Promise(resolve => {
+      const subscription = new Subscription();
+      const done = () => {
+        subscription.unsubscribe();
+        resolve();
+      };
+      const timer = setTimeout(done, delay);
+      subscription.add(() => clearTimeout(timer));
+      if (purpose !== "detail") subscription.add(this.transport.deferRetainedViewer?.());
+      signal.addEventListener("abort", done, { once: true });
+      subscription.add(() => signal.removeEventListener("abort", done));
+      subscription.add(this.transport.changes$?.subscribe(change => {
+        if (change.ready && !change.statusOnly) done();
+      }));
+      if (signal.aborted) done();
+    });
+  }
   private canNavigate(): boolean {
     return !this.closed && !this.navigationLocked && this.options.canNavigate?.() !== false;
   }
@@ -345,6 +373,12 @@ export class LibraryUiCoordinator {
   private report(error: unknown): void {
     if (libraryQueryErrorCode(error) === "library-query-updating") this.patch({ updating: true, error: undefined });
     else this.patch({ error: message(error) });
+  }
+  private reportAction(title: string, error: unknown): void {
+    this.patch({ problem: { title, detail: message(error) } });
+  }
+  dismissProblem(): void {
+    this.patch({ problem: undefined, error: undefined });
   }
   private clearOpenError(): void {
     this.openingEvidenceSequence++;
@@ -414,6 +448,18 @@ export class LibraryUiCoordinator {
       if (this.dirty) this.scheduleRefresh();
     }
   }
+  private namesSequence = 0;
+  private async refreshPlayerNames(): Promise<void> {
+    const sequence = ++this.namesSequence;
+    const current = () => !this.closed && this.namesSequence === sequence && this.view.snapshot().route === "library";
+    try {
+      const names = await this.transport.request({ method: "query-player-names" }) as LibraryPlayerNames;
+      if (current()) this.patch({ myNames: { ...names, loading: false } });
+    } catch (error) {
+      if (current()) this.patch({ myNames: { ...this.snapshot().myNames, loading: false, error: message(error) } });
+    }
+  }
+
   async enterLibrary(): Promise<void> {
     if (!this.canNavigate()) return;
     const navigation = ++this.openSequence;
@@ -430,12 +476,16 @@ export class LibraryUiCoordinator {
     this.dirty = false;
     this.waitingForReadyRead = !this.ready;
     const query = this.view.snapshot().query;
-    await this.view.returnToLibrary();
+    const retained = this.view.snapshot().selectedId;
+    const returning = this.view.returnToLibrary();
+    // Saved names are independent of pagination, band and map publication.
+    const names = this.snapshot().myNames.loading ? this.refreshPlayerNames() : undefined;
+    await returning;
     if (!this.ownsVisibleQuery(query, navigation) || this.interactiveRead) return;
-    await this.refreshAuxiliary();
+    await this.refreshAuxiliary(names);
     if (!this.ownsVisibleQuery(query, navigation)) return;
     const selected = this.view.snapshot().selectedId;
-    if (selected) await this.refreshSelected(selected, false);
+    if (selected) await this.refreshSelected(selected, selected === retained);
   }
   returnToViewer(): void {
     if (!this.canNavigate()) return;
@@ -443,13 +493,21 @@ export class LibraryUiCoordinator {
     this.view.showViewer();
     this.options.navigate("/app/analyzer");
   }
-  async commitQuery(query: LibraryQuery, action?: "review-failures"): Promise<void> {
+  async restoreSearch(query: LibraryQuery, failureReturnQuery?: LibraryQuery): Promise<boolean> {
+    const restored = await this.view.restoreSearch(query, failureReturnQuery);
+    if (!restored || !this.ownsVisibleQuery(restored.query)) return false;
+    this.auxiliarySequence++;
+    this.patch({ bands: restored.bands, updating: this.resultsPending });
+    if (this.snapshot().countsRevision !== restored.bands.revision) void this.refreshAuxiliary();
+    return true;
+  }
+  async commitQuery(query: LibraryQuery, action?: "review-failures" | "recent-stable"): Promise<void> {
     if (this.closed) return;
     const navigation = this.openSequence, owner = {};
     this.interactiveRead = owner;
     this.revisionRetryUsed = false;
     this.auxiliarySequence++;
-    this.patch({ bands: { items: [] } });
+    this.patch({ bands: { items: [] }, problem: undefined, error: undefined });
     try {
       const pending = this.view.commitQuery(query, action);
       const committed = this.view.snapshot().query;
@@ -485,37 +543,87 @@ export class LibraryUiCoordinator {
       this.view.snapshot().query === query;
   }
   async select(id: string | null): Promise<void> {
-    if (id === this.view.snapshot().selectedId && this.view.snapshot().selected) return;
+    if (id === this.view.snapshot().selectedId && (this.view.snapshot().selected || this.view.snapshot().detailLoading)) return;
     if (id !== this.view.snapshot().selectedId) this.clearOpenError();
     await this.view.select(id);
+    if (this.closed || this.view.snapshot().route !== "library") return;
     if (!id) {
       this.selectedSequence++;
       this.patch({ sameMap: undefined });
       return;
     }
-    if (this.view.snapshot().selectedId !== id) return;
+    if (this.view.snapshot().selectedId !== id || !this.view.snapshot().selected) return;
     await Promise.all([this.refreshSelected(id, false), this.requestAnalysis(id, "selection")]);
   }
   private async requestAnalysis(replayId: string, reason: "selection" | "open"): Promise<void> {
     try {
       await this.transport.request({ method: "analysis-request", replayId, reason });
     } catch (error) {
-      if (!this.closed) this.report(error);
+      this.reportAction("Analysis couldn't be started for this replay.", error);
     }
   }
-  async open(id: string, options: { fullMap?: boolean } = {}): Promise<void> {
+  get supportsComparison(): boolean {
+    return !!this.options.compareReplay;
+  }
+  async open(id: string, options: { fullMap?: boolean } = {},
+    comparison?: { id: string; page: LibraryUiSnapshot["sameMap"] }): Promise<void> {
     if (!this.canNavigate()) return;
+    const compare = this.options.compareReplay;
+    const selected = this.view.snapshot().selected;
+    if (comparison) {
+      const { page, id: other } = comparison;
+      const { openError, sameMap } = this.snapshot();
+      const row = page?.items.find(item => item.id === other) ?? page?.first?.find(item => item.id === other);
+      if (!compare || options.fullMap || !other || other === id || !row?.available || page !== sameMap ||
+        this.view.snapshot().route !== "library" || this.view.snapshot().selectedId !== id ||
+        !selected?.mapIdentity || selected.item.id !== id || !selected.item.available ||
+        (openError?.replayId === id && openError.reason === "exact-map-unavailable")) return;
+    }
     this.clearOpenError();
     const sequence = ++this.openSequence, evidence = this.openingEvidenceSequence;
     const resourceRevision = this.ready ? this.resourceRevision : undefined;
     const selection = this.view.snapshot().selectedId;
     try {
-      const opening = this.view.openInViewer(id, options);
+      const owner = resourceOwner(resourceRevision);
+      const opening = this.view.openInViewer(id, options, () => {
+        const view = this.view.snapshot();
+        return sequence === this.openSequence && this.canNavigate() && view.selectedId === selection &&
+          (owner === undefined || owner === resourceOwner(this.resourceRevision)) &&
+          (!comparison || (this.snapshot().sameMap === comparison.page && view.selected?.item.id === id &&
+            view.selected.item.available && view.selected.mapIdentity === selected?.mapIdentity));
+      });
       this.options.navigate("/app/analyzer");
       if (await opening) {
         if (this.closed || sequence !== this.openSequence) return;
         if (options.fullMap) this.fullMapRequest$.next(this.fullMapRequest$.value + 1);
-        await this.requestAnalysis(id, "open");
+        const analysis = this.requestAnalysis(id, "open");
+        if (comparison && compare) {
+          const current = () => {
+            const view = this.view.snapshot();
+            return !this.closed && sequence === this.openSequence && view.route === "viewer" &&
+              view.nowPlayingId === id && !view.openingId && view.selectedId === id &&
+              this.snapshot().sameMap === comparison.page;
+          };
+          // A pending Library refresh can publish a fresh detail object while A opens.
+          // Keep the exact selected replay and chart, regardless of the object instance.
+          const matchesSelection = () => {
+            const detail = this.view.snapshot().selected;
+            return detail?.item.id === id && detail.item.available && detail.mapIdentity === selected?.mapIdentity;
+          };
+          if (current() && !matchesSelection()) {
+            this.comparisonResult$.next({ error: "The selected replay or beatmap changed. Select the pair again in the Library." });
+          } else if (current()) {
+            try {
+              if (!this.canNavigate()) throw new Error("Finish the capture before comparing replays.");
+              const result = await compare(comparison.id);
+              if (result !== "cancelled" && current() && matchesSelection()) this.comparisonResult$.next({});
+            } catch (error) {
+              // Primary is already installed. A secondary failure belongs to the viewer.
+              if (current() && matchesSelection()) this.comparisonResult$.next({ error: message(error) });
+            }
+          }
+        }
+        await analysis;
       } else if (!this.closed && sequence === this.openSequence && this.view.snapshot().route === "library")
         this.options.navigate("/app/library");
     } catch (error) {
@@ -586,7 +694,7 @@ export class LibraryUiCoordinator {
       }
     } finally { this.statusReading = false; }
   }
-  private async refreshAuxiliary(): Promise<void> {
+  private async refreshAuxiliary(earlyNames?: Promise<void>): Promise<void> {
     const sequence = ++this.auxiliarySequence, statusSequence = ++this.statusSequence;
     const query = this.view.snapshot().query;
     this.statusDirty = false;
@@ -595,10 +703,10 @@ export class LibraryUiCoordinator {
       this.transport.request({ method: "analysis-settings" }),
       this.query.bands(query, { limit: 100 }),
       this.refreshNavigation(),
-      this.transport.request({ method: "query-player-names" }),
+      earlyNames ?? this.refreshPlayerNames(),
     ]);
     if (sequence !== this.auxiliarySequence || !this.ownsVisibleQuery(query)) return;
-    const [status, analysis, bands, , names] = results,
+    const [status, analysis, bands] = results,
       sources = { ...this.snapshot().sources };
     if (statusSequence === this.statusSequence) {
       if (this.sourceError?.owner !== "action")
@@ -619,10 +727,6 @@ export class LibraryUiCoordinator {
     const matchingBands = candidate && this.matchesPageRevision(candidate) ? candidate : undefined;
     this.patch({
       sources,
-      myNames:
-        names.status === "fulfilled"
-          ? { ...(names.value as LibraryPlayerNames), loading: false }
-          : { ...this.snapshot().myNames, loading: false, error: message(names.reason) },
       bands: matchingBands ?? { items: [] },
       updating: this.resultsPending || !matchingBands,
     });
@@ -756,7 +860,8 @@ export class LibraryUiCoordinator {
     this.patch({ memberships: { replayId: id, ids: [], complete: false, loading: true } });
     try {
       const result = await this.query.memberships(id, { limit: 100 });
-      if (this.closed || sequence !== this.membershipSequence || !result) return;
+      if (this.closed || sequence !== this.membershipSequence) return;
+      if (!result) throw new Error("Membership read interrupted.");
       this.patch({
         memberships: {
           replayId: id,
@@ -769,19 +874,20 @@ export class LibraryUiCoordinator {
       });
     } catch (error) {
       if (sequence === this.membershipSequence) {
-        this.patch({ memberships: { replayId: id, ids: [], complete: false, loading: false } });
-        this.report(error);
+        this.patch({ memberships: { replayId: id, ids: [], complete: false, loading: false, error: message(error) } });
       }
     }
   }
   async loadMoreMemberships(): Promise<void> {
     const previous = this.snapshot().memberships;
-    if (!previous?.next || previous.loading) return;
+    if (!previous || previous.complete || previous.loading) return;
+    if (!previous.next) return this.membershipTarget(previous.replayId);
     const sequence = ++this.membershipSequence;
-    this.patch({ memberships: { ...previous, loading: true } });
+    this.patch({ memberships: { ...previous, loading: true, error: undefined } });
     try {
       const result = await this.query.memberships(previous.replayId, { limit: 100, after: previous.next });
-      if (this.closed || sequence !== this.membershipSequence || !result) return;
+      if (this.closed || sequence !== this.membershipSequence) return;
+      if (!result) throw new Error("Membership read interrupted.");
       this.patch({
         memberships: {
           replayId: previous.replayId,
@@ -794,12 +900,19 @@ export class LibraryUiCoordinator {
       });
     } catch (error) {
       if (sequence === this.membershipSequence) {
-        this.patch({ memberships: { ...previous, loading: false } });
-        this.report(error);
+        if (libraryQueryErrorCode(error) === "library-query-invalidated") return this.membershipTarget(previous.replayId);
+        this.patch({ memberships: { ...previous, loading: false, error: message(error) } });
       }
     }
   }
-  private async refreshSelected(id: string, refreshDetail: boolean): Promise<void> {
+  private appendHistory(previous: NonNullable<LibraryUiSnapshot["sameMap"]>, page: LibraryQueryPage) {
+    const rows = [...previous.items, ...page.items];
+    if (rows.length <= 128) return { ...page, items: rows };
+    return { ...page, items: rows.slice(-128), first: previous.first ?? rows.slice(0, 3),
+      skipped: (previous.skipped ?? 0) + rows.length - 128 };
+  }
+  private async refreshSelected(id: string, refreshDetail: boolean, restart = false): Promise<void> {
+    if (refreshDetail && this.view.snapshot().detailLoading) return;
     const sequence = ++this.selectedSequence;
     const navigation = this.openSequence;
     const current = () => !this.closed && navigation === this.openSequence && sequence === this.selectedSequence &&
@@ -807,13 +920,29 @@ export class LibraryUiCoordinator {
     if (refreshDetail) await this.view.refreshSelectedDetail();
     if (!current()) return;
     try {
-      const sameMap = await this.query.sameMap(id, { sort: "pp", direction: "desc", limit: 16 });
-      if (!current()) return;
-      if (sameMap) this.patch({ sameMap, sameMapError: undefined });
+      const prior = restart ? undefined : this.snapshot().sameMap;
+      const depth = Math.max(16, (prior?.skipped ?? 0) + (prior?.items.length ?? 0));
+      let history: LibraryUiSnapshot["sameMap"];
+      let read = 0;
+      do {
+        const cursor: string | undefined = history?.next;
+        const page = await this.query.sameMap(id, { sort: "pp", direction: "desc",
+          limit: Math.min(128, depth - read), ...(cursor ? { cursor } : {}) });
+        if (!current() || !page) return;
+        if (!history && prior?.revision !== undefined && page.revision === prior.revision) {
+          history = prior;
+          break;
+        }
+        if (history && history.revision !== page.revision) return this.refreshRevisionMismatch();
+        history = history ? this.appendHistory(history, page) : page;
+        read += page.items.length;
+        if (!page.items.length || page.next === cursor) break;
+      } while (history.next && read < depth);
+      this.patch({ sameMap: history, sameMapError: undefined });
       await this.refreshResources();
     } catch (error) {
       if (!current()) return;
-      if (libraryQueryErrorCode(error) === "library-query-updating") this.report(error);
+      if (navigationReadPending(error)) this.refreshRevisionMismatch();
       else this.patch({ sameMapError: message(error) });
     }
   }
@@ -876,10 +1005,12 @@ export class LibraryUiCoordinator {
       }
     }
   }
-  async loadMorePlays(): Promise<void> {
+  async loadMorePlays(fromStart = false): Promise<void> {
     const selectedId = this.view.snapshot().selectedId,
       previous = this.snapshot().sameMap;
-    if (!selectedId || !previous?.next) return;
+    if (!selectedId || this.view.snapshot().route !== "library") return;
+    if (fromStart) return this.refreshSelected(selectedId, false, true);
+    if (!previous?.next) return;
     const sequence = this.selectedSequence, navigation = this.openSequence;
     const current = () => !this.closed && navigation === this.openSequence && sequence === this.selectedSequence &&
       this.view.snapshot().route === "library" && this.view.snapshot().selectedId === selectedId && this.snapshot().sameMap === previous;
@@ -892,10 +1023,12 @@ export class LibraryUiCoordinator {
       });
       if (page && current()) {
         if (page.revision !== previous.revision) return this.refreshSelected(selectedId, false);
-        this.patch({ sameMap: { ...page, items: [...previous.items, ...page.items].slice(-128) }, sameMapError: undefined });
+        this.patch({ sameMap: this.appendHistory(previous, page), sameMapError: undefined });
       }
     } catch (error) {
-      if (current()) this.patch({ sameMapError: message(error) });
+      if (!current()) return;
+      if (libraryQueryErrorCode(error) === "library-query-invalidated") return this.refreshSelected(selectedId, false);
+      this.patch({ sameMapError: message(error) });
     }
   }
   facets(field: LibraryFilterField, search?: string, cursor?: string) {
@@ -922,7 +1055,9 @@ export class LibraryUiCoordinator {
   ): Promise<void> {
     const action = async () => {
       if (this.closed) return;
-      this.patch({ error: undefined });
+      const editing = input.method === "collection-create" || input.method === "collection-rename";
+      let written = false;
+      if (!editing) this.patch({ problem: undefined });
       try {
         const query = this.view.snapshot().query,
           filter = query.filters?.find((item) => item.field === "collection");
@@ -935,6 +1070,7 @@ export class LibraryUiCoordinator {
         const result = await this.transport.request(
           input.method === "collection-delete" ? { ...input, referencedIds } : input,
         );
+        written = true;
         if (input.method === "collection-delete")
           await this.view.collectionsDeleted((result as { deletedReferences: string[] }).deletedReferences);
         else await this.view.refreshAfterSelectedEdit();
@@ -942,7 +1078,9 @@ export class LibraryUiCoordinator {
         const membership = this.snapshot().memberships?.replayId;
         if (membership) await this.membershipTarget(membership);
       } catch (error) {
-        this.report(error);
+        if (editing && !written) throw error;
+        this.reportAction(written ? "The change was saved, but the Library couldn't be refreshed."
+          : input.method === "collection-delete" ? "The collection couldn't be deleted." : "That change couldn't be saved.", error);
       }
     };
     this.mutations = this.mutations.then(action, action);
@@ -1106,9 +1244,11 @@ export class LibraryUiCoordinator {
     const action = async () => {
       if (this.closed) throw new Error("The library is closed.");
       // Fence a settings read begun before this explicit save.
+      this.namesSequence++;
       this.auxiliarySequence++;
       const result = (await this.transport.request({ method: "player-names-set", names })) as LibraryPlayerNames;
       if (this.closed) return result.names;
+      this.namesSequence++;
       this.patch({ myNames: { ...result, loading: false } });
       this.query.invalidate();
       if (this.view.snapshot().route === "library") {
@@ -1132,8 +1272,8 @@ export class LibraryUiCoordinator {
   async welcomeNameCount(name: string): Promise<number | undefined> {
     const page = await this.query.welcomeNameFacets("player", { search: name, limit: 100, order: "count" });
     if (!page) return undefined;
-    const wanted = name.toLocaleLowerCase();
-    return page.items.filter(item => item.value.toLocaleLowerCase() === wanted).reduce((sum, item) => sum + item.count, 0);
+    const wanted = name.toLowerCase();
+    return page.items.filter(item => item.value.toLowerCase() === wanted).reduce((sum, item) => sum + item.count, 0);
   }
   async welcomeMostReplayedMaps(limit = 8): Promise<LibraryMostReplayedMap[]> {
     return (await this.query.mostReplayedMaps(limit))?.items ?? [];
@@ -1300,7 +1440,7 @@ export class LibraryUiCoordinator {
       if (!this.options.revealFile) throw new Error("The source file location is unavailable.");
       await this.options.revealFile(id);
     } catch (error) {
-      this.report(error);
+      this.reportAction("The replay file couldn't be shown.", error);
     }
   }
   dispose(): void {
@@ -1324,6 +1464,7 @@ export class LibraryUiCoordinator {
     this.query.dispose();
     this.state$.complete();
     this.fullMapRequest$.complete();
+    this.comparisonResult$.complete();
     this.stableSettingsRequest$.complete();
   }
 }

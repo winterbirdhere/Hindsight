@@ -1,5 +1,5 @@
 import { injectable } from "inversify";
-import { HitCircle } from "@osujs/core";
+import { type Beatmap, HitCircle } from "@osujs/core";
 import { hitWindowsForOD } from "@osujs/math";
 import { GameplayClock } from "../../../common/game/GameplayClock";
 import {
@@ -16,6 +16,7 @@ import { ModSettingsService } from "../../../analysis/mod-settings";
 import { SkinHolder } from "../../../common/skin";
 import { classicNotelockShakeOffset, directEarlyMissResolved } from "./HitObjectVisualState";
 import { HIT_OBJECT_FADE_OUT_MS } from "./HitObjectVisibilityIndex";
+import { comboColorIndex } from "./ComboColorIndex";
 
 /**
  * Connected to all the different components and knows how to create the corresponding hit circle components (area +
@@ -56,11 +57,11 @@ export class HitCircleFactory {
     this.approachPool.releaseUntouched();
   }
 
-  createHitCircle(hitCircle: HitCircle) {
+  createHitCircle(hitCircle: HitCircle, autoplayMap?: Beatmap) {
     const time = this.gameClock.timeElapsedInMs;
     const modSettings = this.modSettingsService.modSettings;
     const skin = this.stageSkinService.getSkin();
-    const gameplayState = this.gameSimulator.getCurrentState();
+    const gameplayState = autoplayMap ? undefined : this.gameSimulator.getCurrentState();
     const hitCircleState = gameplayState?.hitCircleVerdict[hitCircle.id];
 
     const modHidden = modSettings.hidden;
@@ -70,15 +71,16 @@ export class HitCircleFactory {
     if (!isVisible || directEarlyMissResolved(time, hitCircle.hitTime, hitCircleState)) return undefined;
 
     const area = this.getOsuClassicHitCircleArea(hitCircle.id);
-    // TODO: Replace this with a service that can also be mocked and simulate AUTO play
-    const hitResult = hitCircleState
+    // This is a render input only. A rewind before the nominal hit must draw the untouched object.
+    const hitResult = autoplayMap && time >= hitCircle.hitTime ? { hit: true, timing: 0 } : hitCircleState
       ? {
           hit: hitCircleState.type !== "MISS",
           timing: hitCircleState.judgementTime - hitCircle.hitTime,
         }
       : null;
-    const beatmap = this.gameSimulator.getPrimaryBeatmap();
+    const beatmap = autoplayMap ?? this.gameSimulator.getPrimaryBeatmap();
     const classic = this.gameSimulator.getRulesetFocus() === "lazer" ? beatmap?.lazerModSettings.classic : undefined;
+    const tint = skin.getComboColorForIndex(comboColorIndex(beatmap, hitCircle));
     let idleFadeOut: readonly [number, number] | undefined;
     if (classic && beatmap) {
       const [, ok, meh] = hitWindowsForOD(beatmap.difficulty.overallDifficulty, true);
@@ -89,6 +91,7 @@ export class HitCircleFactory {
         hitCircle,
         gameTime: time,
         skin,
+        tint,
         hitResult,
         modHidden: modHidden && !beatmap?.lazerModSettings.onlyFadeApproachCircles,
       }),
@@ -98,7 +101,7 @@ export class HitCircleFactory {
     });
 
     const approachCircle = this.getOsuClassicApproachCircle(hitCircle.id);
-    approachCircle.prepare(createApproachCircleSettings({ hitCircle, skin, gameTime: time, modHidden, hitResult }));
+    approachCircle.prepare(createApproachCircleSettings({ hitCircle, skin, tint, gameTime: time, modHidden, hitResult }));
 
     // Rewind's Stable view keeps slider heads fixed on rejected input while
     // retaining their notelock evidence. Lazer and standalone hit circles keep
@@ -121,18 +124,19 @@ export class HitCircleFactory {
 export function createApproachCircleSettings(s: {
   hitCircle: HitCircle;
   skin: ISkin;
+  tint: number;
   gameTime: number;
   modHidden?: boolean;
   hitResult?: HitResult | null;
 }): Partial<OsuClassicApproachCircleSettings> {
-  const { hitCircle, skin, gameTime, modHidden, hitResult } = s;
+  const { hitCircle, skin, tint, gameTime, modHidden, hitResult } = s;
   return {
     time: gameTime - hitCircle.hitTime,
     texture: skin.getTexture("APPROACH_CIRCLE"),
     approachDuration: hitCircle.approachDuration,
     scale: hitCircle.scale,
     position: hitCircle.position,
-    tint: skin.getComboColorForIndex(hitCircle.comboSetIndex),
+    tint,
     modHidden: modHidden,
     hitResult: hitResult ?? null,
     // fadeInDuration, numberScaling
@@ -142,11 +146,12 @@ export function createApproachCircleSettings(s: {
 function createHitCircleAreaSettings(s: {
   hitCircle: HitCircle;
   skin: ISkin;
+  tint: number;
   gameTime: number;
   modHidden?: boolean;
   hitResult: HitResult | null;
 }): Partial<OsuClassicHitCircleAreaSettings> {
-  const { gameTime, hitCircle, skin, modHidden, hitResult } = s;
+  const { gameTime, hitCircle, skin, tint, modHidden, hitResult } = s;
   return {
     time: gameTime - hitCircle.hitTime,
     numberTextures: skin.getHitCircleNumberTextures(),
@@ -156,7 +161,7 @@ function createHitCircleAreaSettings(s: {
     hitCircleTexture: skin.getTexture("HIT_CIRCLE"),
     hitCircleOverlayTexture: skin.getTexture("HIT_CIRCLE_OVERLAY"),
 
-    tint: skin.getComboColorForIndex(hitCircle.comboSetIndex),
+    tint,
 
     number: hitCircle.withinComboSetIndex + 1,
     approachDuration: hitCircle.approachDuration,

@@ -198,14 +198,15 @@ export function SkinTab() {
   const currentLabel = current?.label ?? currentId?.name ?? preferredSkinId;
   const activeIndex = Math.min(active, Math.max(visible.length - 1, 0));
 
-  const scan = useCallback(async () => {
+  const scan = useCallback(async (refreshCurrent = false) => {
     const run = ++scanRun.current;
+    const choice = choiceRun.current;
     setScanning(true);
     const folder = safeOsuFolder(() => osuFolderService.getOsuFolder());
     setOsuFolder(folder);
-    const listRead = skinManager.loadSkinList().then(
-      () => true,
-      () => false,
+    const listRead = skinManager.loadSkinList(refreshCurrent).then(
+      (failedSkin) => ({ ok: true, failedSkin }),
+      () => ({ ok: false, failedSkin: undefined }),
     );
     const cfgRead = userNameOrEmpty()
       .then((userName) => readOsuSkinInUse(folder, userName))
@@ -213,7 +214,8 @@ export function SkinTab() {
     const [listed, inUse] = await Promise.all([listRead, cfgRead]);
     // A scan that outlived the tab, or that a newer scan replaced, must not write.
     if (run !== scanRun.current) return;
-    setListFailed(!listed);
+    setListFailed(!listed.ok);
+    if (refreshCurrent && choice === choiceRun.current) setLoadFailure(listed.failedSkin ?? null);
     setSkinInUse(inUse);
     setScanning(false);
   }, [osuFolderService, skinManager]);
@@ -506,6 +508,11 @@ export function SkinTab() {
           {`Couldn't load ${loadFailure}. The previous skin is still in use.`}
         </Box>
       )}
+      {!scanning && !listFailed && !loadFailure && currentId?.source === "osu" && !current && (
+        <Box role="alert" sx={alertSx}>
+          {`Couldn't find ${currentLabel}. The previously loaded skin is still in use.`}
+        </Box>
+      )}
       {listFailed && (
         <Box role="alert" sx={alertSx}>
           Couldn't read the Skins folder.
@@ -527,7 +534,7 @@ export function SkinTab() {
         </Box>
         <ButtonBase
           disabled={scanning}
-          onClick={() => void scan()}
+          onClick={() => void scan(true)}
           onMouseDown={preventPointerFocus}
           sx={{
             flex: "none",

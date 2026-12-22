@@ -10,10 +10,12 @@ import { SkinLoader } from "../common/local/SkinLoader";
 import { SkinHolder, SkinSettingsStore } from "../common/skin";
 import { ScenarioManager } from "./ScenarioManager";
 import { EndScreenRenderer } from "./end-screen/EndScreenRenderer";
+import type { CardOptions } from "./end-screen/hindsight-card";
 import {
   createEndScreenFramePlan,
   END_SCREEN_FADE_SECONDS,
   resolveEndScreen,
+  type ClientPair,
   type EndScreenFallback,
   type EndScreenFramePlan,
   type EndScreenKind,
@@ -30,6 +32,7 @@ import { AudioCaptureSession, AudioEngine } from "../common/audio/AudioEngine";
 import { GameplayClock } from "../common/game/GameplayClock";
 import { BeatmapBackgroundSettingsStore } from "../common/beatmap-background";
 import { GameSimulator } from "../common/game/GameSimulator";
+import { canOverlayComparison } from "../analysis/clip-export-settings";
 import { PerformanceTimelineService } from "../analysis/performance/PerformanceTimelineService";
 import { ReplayDisplaySettings, ReplayDisplaySettingsStore } from "../analysis/replay-display-settings";
 import { ClipExportRenderer } from "./ClipExportRenderer";
@@ -56,6 +59,8 @@ export type {
 
 interface EndScreenEvidence {
   playEndMs: number | undefined;
+  mapEndMs?: number;
+  failureTimeMs?: number;
   client: "stable" | "lazer";
   completion: ReplayCompletion;
   stableCountsComplete: boolean;
@@ -117,9 +122,23 @@ export class ClipRecorder {
   ) {}
 
   /** Shared with the Export panel so the displayed eligibility and the encoded timeline agree. */
-  getEndScreenEvidence(): EndScreenEvidence | undefined {
-    const replay = this.simulator.getPrimaryReplay();
-    const map = this.simulator.getPrimaryBeatmap();
+  getEndScreenEvidence(): (EndScreenEvidence & { splitEndMs?: number; secondary?: EndScreenEvidence }) | undefined {
+    const primary = this.playEvidence(this.simulator);
+    const comparison = this.simulator.replayComparison$?.value;
+    if (primary?.playEndMs === undefined || comparison?.status !== "READY" || !comparison.playback) return primary;
+    const lane = this.simulator.comparisonReadout$?.value;
+    const other = comparison.playback.replay;
+    if (!lane || lane.result !== comparison.result || (lane.kind === "replay") !== (comparison.sourceKind === "replay")) return primary;
+    if (lane.kind === "replay" && (!other || lane.simulator.getPrimaryReplay() !== other)) return primary;
+    const secondary = lane.kind === "replay" ? this.playEvidence(lane.simulator) : undefined;
+    // Both lanes run on the same map clock. Keep each play's own cutoff for its timing statistics.
+    const last = lane.kind === "replay" ? secondary?.playEndMs : primary.mapEndMs;
+    return last === undefined ? primary : { ...primary, secondary, splitEndMs: Math.max(primary.playEndMs, last) };
+  }
+
+  private playEvidence(simulator: GameSimulator): EndScreenEvidence | undefined {
+    const replay = simulator.getPrimaryReplay();
+    const map = simulator.getPrimaryBeatmap();
     if (!replay || !map) return undefined;
     const client = endScreenClient(replay);
     const native = client === "lazer" ? replay.lazerScoreMetadata : undefined;
@@ -130,31 +149,27 @@ export class ClipRecorder {
     const count50 = primaryCounts ? primaryCounts.meh ?? 0 : saved?.count50 ?? 0;
     const countMiss = primaryCounts ? primaryCounts.miss ?? 0 : saved?.countMiss ?? 0;
     const lastFrame = replay.frames[replay.frames.length - 1]?.time;
-    const cutoff = this.simulator.getScoringFailureEndpoint();
-    const rank = native?.rank?.toUpperCase();
-    const savedPass = rank !== undefined && ["XH", "X", "SS", "SH", "S", "A", "B", "C", "D"].includes(rank);
-    const healthContradictsRank = savedPass && cutoff?.basis === "health-derived";
-    const passed = savedPass ? true : rank === "F" || cutoff ? false : undefined;
+    const cutoff = simulator.getScoringFailureEndpoint();
     const completionTimeMs = map.hitObjects.reduce<number | undefined>((last, object) => {
       const time = isHitCircle(object) ? object.hitTime : object.endTime;
       return Number.isFinite(time) && (last === undefined || time > last) ? time : last;
     }, undefined);
-    const mods = replay.lazerMods?.some((mod) => mod.acronym === "NF") ? ["NO_FAIL"] : replay.mods;
-    const completion = healthContradictsRank
-      ? "unknown"
-      : resolveReplayCompletionStatus(
-          { judgements: { count300, count100, count50, countMiss, total: count300 + count100 + count50 + countMiss } },
-          { passed, lastFrameTimeMs: lastFrame, mods },
-          { completionTimeMs, objectCount: map.hitObjects.length },
-        );
+    const completion = resolveReplayCompletionStatus(
+      { judgements: { count300, count100, count50, countMiss, total: count300 + count100 + count50 + countMiss } },
+      { savedRank: native?.rank, failureBasis: cutoff?.basis, lastFrameTimeMs: lastFrame,
+        mods: replay.mods, lazerMods: replay.lazerMods },
+      { completionTimeMs, objectCount: map.hitObjects.length },
+    );
     const scoringLimit = completion === "failed" ? cutoff?.timeMs ?? lastFrame ?? Infinity : Infinity;
-    const events = this.simulator.getEventsForRuleset(this.simulator.getRulesetFocus());
+    const events = simulator.getEventsForRuleset(simulator.getRulesetFocus());
     const last = findPlayEndMs(
       events.map((event) => event.judgementTime ?? event.time).filter((time) => time <= scoringLimit),
     );
     return {
       client,
       completion,
+      mapEndMs: completionTimeMs,
+      failureTimeMs: completion === "failed" ? cutoff?.timeMs : undefined,
       playEndMs: last === undefined ? undefined : Math.min(last, this.clock.durationInMs),
       stableCountsComplete: typeof saved?.countGeki === "number" && typeof saved?.countKatu === "number",
       skinName:
@@ -163,14 +178,18 @@ export class ClipRecorder {
     };
   }
 
-  private endScreenScore(replay: OsuReplay, evidence: EndScreenEvidence, kind: EndScreenKind) {
-    const map = this.simulator.getPrimaryBeatmap();
+  private endScreenScore(
+    replay: OsuReplay, evidence: EndScreenEvidence, kind: EndScreenKind,
+    simulator = this.simulator, performance = this.performanceTimeline,
+  ) {
+    const map = simulator.getPrimaryBeatmap();
     if (!map || evidence.playEndMs === undefined) throw new Error("The replay view changed during export");
     const metadata = this.scenario.getBeatmapMetadata();
-    const ur = Number(this.simulator.getTimingStatsAt(evidence.playEndMs).ur);
+    const ur = Number(simulator.getTimingStatsAt(evidence.playEndMs).ur);
     const score = buildEndScreenScore({
       replay,
       completion: evidence.completion,
+      failureTimeMs: evidence.failureTimeMs,
       lastFrameTimeMs: replay.frames[replay.frames.length - 1]?.time ?? NaN,
       beatmap: {
         artist: metadata?.artist ?? "",
@@ -182,7 +201,7 @@ export class ClipRecorder {
       fullMap:
         kind === "stable"
           ? { status: "unavailable", description: "" }
-          : this.performanceTimeline.fullMap(evidence.client),
+          : performance.fullMap(evidence.client),
       unstableRate: Number.isFinite(ur) ? ur : undefined,
     });
     const texture = this.background.texture;
@@ -194,22 +213,26 @@ export class ClipRecorder {
 
   private async prepareEndScreen(
     options: ClipExportOptions,
-    evidence: EndScreenEvidence,
+    evidence: EndScreenEvidence & { secondary?: EndScreenEvidence },
     replay: OsuReplay,
     signal: AbortSignal,
     checkView: () => void,
     waitForStats: () => Promise<void>,
-  ): Promise<{ screen: EndScreenRenderer; fallback?: EndScreenFallback }> {
+    comparison?: CardOptions["comparison"],
+  ): Promise<{ screen: EndScreenRenderer; fallback?: EndScreenFallback; clientPair?: ClientPair }> {
     const missing = { stable: false, lazer: false };
     const input = {
       choice: options.endScreen ?? "off",
       client: evidence.client,
+      playEndMs: evidence.playEndMs,
+      comparison: comparison ? evidence.secondary ?? null : undefined,
       completion: evidence.completion,
       clipReachesEnd: true,
       stableCountsComplete: evidence.stableCountsComplete,
     };
     const probe =
-      options.endScreen === "client" && evidence.completion !== "failed"
+      options.endScreen === "client" && input.comparison !== null &&
+        evidence.completion !== "failed" && input.comparison?.completion !== "failed"
         ? await whileExporting(
             frontendAPI.probeOsuClientAssets().catch(() => missing),
             signal,
@@ -229,8 +252,13 @@ export class ClipRecorder {
       try {
         const clientAssets = await whileExporting(frontendAPI.loadOsuClientAssets(kind), signal);
         checkView();
+        const other = resolution.clientPair?.[1].client;
+        const secondaryAssets = other && other !== kind
+          ? await whileExporting(frontendAPI.loadOsuClientAssets(other), signal)
+          : undefined;
+        checkView();
         const skinFolders =
-          kind === "stable"
+          kind === "stable" || other === "stable"
             ? {
                 skin: this.skinLoader.resolveToPath(stringToSkinId(this.skinSettings.settings.preferredSkinId)),
                 fallback: this.skinLoader.resolveToPath(DEFAULT_REWIND_SKIN_ID),
@@ -240,18 +268,19 @@ export class ClipRecorder {
           EndScreenRenderer.prepare({
             kind,
             score,
-            logo: false,
             width: options.width,
             clientAssets,
+            secondaryAssets,
+            comparison,
             skinFolders,
           }),
           signal,
           (late) => late.dispose(),
         );
-        return { screen };
+        return { screen, clientPair: resolution.clientPair };
       } catch {
         checkView();
-        fallback = kind === "stable" ? "stable-files-missing" : "lazer-files-missing";
+        fallback = comparison ? "pair-assets-missing" : kind === "stable" ? "stable-files-missing" : "lazer-files-missing";
       }
     }
     await waitForStats();
@@ -259,7 +288,7 @@ export class ClipRecorder {
       EndScreenRenderer.prepare({
         kind: "hindsight",
         score: this.endScreenScore(replay, evidence, "hindsight"),
-        logo: options.endScreenLogo ?? true,
+        comparison,
         width: options.width,
       }),
       signal,
@@ -338,6 +367,9 @@ export class ClipRecorder {
     let snapshot: { time: number; speed: number; playing: boolean; boundary: number | undefined } | undefined;
     const replay = this.simulator.getPrimaryReplay();
     const ruleset = this.simulator.getRulesetFocus();
+    const comparison = this.simulator.replayComparison$?.value;
+    const needsPair = options.splitComparison || options.secondaryComparison;
+    let pinnedLane: GameSimulator["comparisonReadout$"]["value"] = null;
     let session: { id: string; path: string } | null = null;
     let renderer: ClipExportRenderer | undefined;
     let endScreen: EndScreenRenderer | undefined;
@@ -364,12 +396,20 @@ export class ClipRecorder {
       if (
         this.simulator.getPrimaryReplay() !== replay ||
         this.simulator.getRulesetFocus() !== ruleset ||
+        ((options.showComparisonCursor || needsPair) && this.simulator.replayComparison$?.value !== comparison) ||
+        (pinnedLane && this.simulator.comparisonReadout$.value !== pinnedLane) ||
         !this.renderManager.getRenderer()
       )
         throw new Error("The replay view changed during export");
     };
     try {
       validateClipOptions(options, this.clock.durationInMs);
+      // This is the recorder's private copy. An omitted override must not inherit a live cursor.
+      if (needsPair) {
+        if (comparison?.status !== "READY" || !comparison.playback) throw new Error("Load both plays before exporting a comparison.");
+        if (options.secondaryComparison) options.endScreen = "off";
+      }
+      options.showComparisonCursor = !needsPair && options.showComparisonCursor === true && canOverlayComparison(comparison);
       if (!replay || !this.renderManager.getRenderer()) throw new Error("Load a replay before exporting a clip");
       const clipPlan = createClipFramePlan(
         options.startMs,
@@ -379,6 +419,7 @@ export class ClipRecorder {
       );
       const capturedSettings = { ...this.displaySettings.settings, ...options.displaySettings };
       let screenPlan: EndScreenFramePlan | undefined;
+      let clientPair: ClientPair | undefined;
       let fallback: EndScreenFallback | undefined;
       let settled = false;
       const waitForStats = async () => {
@@ -389,26 +430,52 @@ export class ClipRecorder {
         }
       };
       const evidence = options.endScreen && options.endScreen !== "off" ? this.getEndScreenEvidence() : undefined;
-      if (evidence?.playEndMs !== undefined && options.endMs >= evidence.playEndMs) {
-        const prepared = await this.prepareEndScreen(options, evidence, replay, signal, checkView, waitForStats);
+      const playEndMs = options.splitComparison ? evidence?.splitEndMs : evidence?.playEndMs;
+      if (evidence && playEndMs !== undefined && options.endMs >= playEndMs) {
+        let pair: CardOptions["comparison"];
+        if (options.splitComparison) {
+          // A known split ending means the stage has already installed B.
+          // Resolve both layouts before committing the audio and video lengths.
+          const lane = this.simulator.comparisonReadout$.value;
+          if (!lane || comparison?.status !== "READY" || !comparison.playback || lane.result !== comparison.result)
+            throw new Error("The comparison changed during export");
+          pinnedLane = lane;
+          await waitForStats();
+          await lane.performance.waitForSettled(signal);
+          checkView();
+          const other = comparison.playback.replay;
+          const reference = lane.kind === "autoplay" ? lane.performance.fullMap(comparison.ruleset) : undefined;
+          const secondary = lane.kind === "autoplay"
+            ? { perfect: true as const, pp: reference?.status === "ready" ? reference.pp : undefined,
+                maxCombo: theoreticalMaxCombo(comparison.playback.beatmap, comparison.ruleset) }
+            : other && evidence.secondary && lane.simulator.getPrimaryReplay() === other
+              ? this.endScreenScore(other, evidence.secondary, "hindsight", lane.simulator, lane.performance)
+              : undefined;
+          if (!secondary) throw new Error("The comparison changed during export");
+          pair = { secondary, swapped: !!options.swapComparison,
+            rates: [comparison.primary.baseRate, comparison.secondary.baseRate] };
+        }
+        const prepared = await this.prepareEndScreen(options, evidence, replay, signal, checkView, waitForStats, pair);
         endScreen = prepared.screen;
         checkView();
         fallback = prepared.fallback;
+        clientPair = prepared.clientPair;
         screenPlan = createEndScreenFramePlan({
           startMs: options.startMs,
           endMs: options.endMs,
-          playEndMs: evidence.playEndMs,
+          playEndMs,
           playbackRate: this.clock.baseRate * options.speed,
           fps: options.fps,
           kind: endScreen.kind,
+          clientPair,
           clockDurationMs: this.clock.durationInMs,
         });
       }
       const plan = screenPlan ?? clipPlan;
       const audioEndMs = screenPlan?.audioEndMs ?? options.endMs;
       this.run$.next({
-        ...(endScreen && screenPlan
-          ? { endScreen: { kind: endScreen.kind, ...(fallback && { fallback }), addedFrames: screenPlan.addedFrames } }
+        ...(screenPlan
+          ? { endScreen: { kind: endScreen?.kind ?? "hindsight", ...(fallback && { fallback }), addedFrames: screenPlan.addedFrames } }
           : {}),
         startMs: options.startMs,
         endMs: options.endMs,
@@ -419,8 +486,9 @@ export class ClipRecorder {
         frameCount: plan.frameCount,
         durationSeconds: plan.durationSeconds,
       });
-      if (options.showStats && (capturedSettings.performancePointsEnabled || capturedSettings.starRatingEnabled))
-        await waitForStats();
+      const needsPerformance = !!pinnedLane ||
+        (options.showStats && (capturedSettings.performancePointsEnabled || capturedSettings.starRatingEnabled));
+      if (needsPerformance && !options.secondaryComparison) await waitForStats();
       snapshot = {
         time: this.clock.timeElapsedInMs,
         speed: this.clock.speed,
@@ -434,11 +502,24 @@ export class ClipRecorder {
       this.clock.seekTo(options.startMs);
       await this.waitForFrame(signal);
       checkView();
+      // The first prepared frame installs B's performance timeline, including the perfect Autoplay input.
+      if (needsPair && !pinnedLane && needsPerformance && comparison?.status === "READY") {
+        const lane = this.simulator.comparisonReadout$?.value;
+        const expected = comparison.sourceKind === "replay" ? "replay" : "autoplay";
+        if (!lane || lane.kind !== expected || lane.result !== comparison.result)
+          throw new Error("The comparison statistics are unavailable. Reopen the comparison.");
+        pinnedLane = lane;
+        await lane.performance.waitForSettled(signal);
+        checkView();
+      }
       renderer = this.createRenderer(document.createElement("canvas"), options, capturedSettings);
-      renderer.render();
+      if (!needsPair) renderer.render();
+      const player = options.secondaryComparison && comparison?.status === "READY"
+        ? comparison.sourceKind === "replay" ? comparison.secondary.label : "Autoplay"
+        : replay.player;
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       session = await frontendAPI.beginClipExport({
-        fileName: `Hindsight ${replay.player} ${stamp}.mp4`,
+        fileName: `Hindsight ${player} ${stamp}.mp4`,
         extension: "mp4",
         ...(options.saveFolder ? { directory: options.saveFolder } : {}),
         video: {
@@ -500,8 +581,9 @@ export class ClipRecorder {
         const deltaMs = index === 0 ? 0 : 1000 / options.fps;
         if (screenPlan && endScreen) {
           const scene = screenPlan.sceneAt(index);
-          const visible =
-            scene.screenSeconds === undefined || overlayAt(endScreen.kind, scene.screenSeconds).replayOpacity > 0;
+          const visible = scene.screenSeconds === undefined ||
+            overlayAt(endScreen.kind, scene.screenSeconds).replayOpacity > 0 ||
+            (!!clientPair && overlayAt(clientPair[1].client, scene.screenSeconds).replayOpacity > 0);
           const replayMs = Math.min(scene.replayMs, this.clock.durationInMs);
           if (visible && replayMs !== lastReplayMs) {
             offline.renderFrame(replayMs, deltaMs);

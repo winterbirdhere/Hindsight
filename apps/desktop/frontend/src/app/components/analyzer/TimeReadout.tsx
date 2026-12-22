@@ -1,11 +1,12 @@
 import { Box, IconButton, Tooltip, Typography } from "@mui/material";
-import { useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { formatGameTime } from "@osujs/math";
 import { BaseCurrentTime, GameCurrentTimeHandle } from "./BaseCurrentTime";
 import { useInspector } from "../../providers/InspectorProvider";
 import { useAnalysisApp } from "../../providers/TheaterProvider";
 import { useClipExportRange, useTransportToggle } from "../../hooks/clip-export";
 import { useGameClockControls } from "../../hooks/game-clock";
+import { parseTimeEntry } from "../../services/analysis/incident-summary";
 import { clipElapsedSeconds, clipVideoSeconds, formatClipTime } from "../../services/manager/clip-range";
 import { preventPointerFocus } from "../../utils/focus";
 import { REWIND_COLORS, REWIND_FONTS } from "../../styles/tokens";
@@ -15,6 +16,61 @@ import { PauseIcon, PlayIcon } from "./icons";
 export function CurrentTime() {
   const analyzer = useAnalysisApp();
   const timeRef = useRef<GameCurrentTimeHandle>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const message = useId();
+  const editing = draft !== null;
+  const clock = analyzer.gameClock;
+  const available = () => !clock.controlsLocked && !analyzer.clipRecorder?.isBusy &&
+    analyzer.isViewerVisible?.() !== false && clock.durationInMs > 0 &&
+    !trigger.current?.closest("fieldset:disabled");
+
+  useLayoutEffect(() => {
+    if (!editing) return;
+    field.current?.focus();
+    field.current?.select();
+    // A replacement replay must never inherit the previous replay's draft.
+    const subscription = analyzer.scenarioManager?.loadState$?.subscribe(state => {
+      if (state.phase !== "ready") setDraft(null);
+    });
+    return () => subscription?.unsubscribe();
+  }, [analyzer, editing]);
+
+  const cancel = () => {
+    setDraft(null);
+    setError("");
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    event.stopPropagation();
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      cancel();
+      return;
+    }
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    if (!available()) {
+      cancel();
+      return;
+    }
+    const displayedMs = parseTimeEntry(event.currentTarget.value);
+    if (displayedMs === undefined || !Number.isSafeInteger(displayedMs)) {
+      setError("Enter seconds or m:ss, such as 84.065 or 1:24.065.");
+      return;
+    }
+    // Displayed time follows the map's mod rate, independent of viewer speed or held Q.
+    const mapMs = displayedMs * clock.baseRate;
+    if (!Number.isFinite(mapMs) || mapMs > clock.durationInMs) {
+      setError(`Choose a time up to ${formatGameTime(clock.durationInMs / clock.baseRate, true)}.`);
+      return;
+    }
+    clock.pause();
+    clock.seekTo(mapMs);
+    cancel();
+  };
 
   useLayoutEffect(
     () =>
@@ -25,12 +81,60 @@ export function CurrentTime() {
   );
 
   return (
-    <Box
-      title="Elapsed replay time at the modded rate"
-      // 8ch fits "0:00.000" in the mono face exactly; longer maps grow by one character.
-      sx={{ minWidth: "8ch", flexShrink: 0, fontVariantNumeric: "tabular-nums" }}
-    >
-      <BaseCurrentTime ref={timeRef} />
+    <Box sx={{ position: "relative", minWidth: "8ch", flexShrink: 0, fontVariantNumeric: "tabular-nums" }}>
+      <Box
+        component="button"
+        type="button"
+        ref={trigger}
+        title="Elapsed replay time at the modded rate"
+        aria-label="Jump to exact replay time"
+        onClick={() => {
+          if (!available()) return;
+          setError("");
+          setDraft(formatGameTime(clock.timeElapsedInMs / clock.baseRate, true));
+        }}
+        sx={{
+          display: "block", visibility: editing ? "hidden" : "visible",
+          p: 0, border: 0, borderRadius: "3px", background: "transparent",
+          color: "inherit", font: "inherit", fontVariantNumeric: "inherit", cursor: "text",
+          "&:hover": { color: REWIND_COLORS.accentSoft, textDecoration: "underline dotted" },
+          "&:focus-visible": { outline: `2px solid ${REWIND_COLORS.focus}`, outlineOffset: 3 },
+        }}
+      >
+        <BaseCurrentTime ref={timeRef} />
+      </Box>
+      {editing && (
+        <Box
+          component="input"
+          ref={field}
+          type="text"
+          aria-label="Exact replay time"
+          aria-invalid={!!error}
+          aria-describedby={error ? message : undefined}
+          title="Seconds or m:ss.mmm · Enter to jump · Esc to cancel"
+          autoComplete="off"
+          spellCheck={false}
+          value={draft}
+          onChange={event => { setDraft(event.target.value); setError(""); }}
+          onKeyDown={onKeyDown}
+          onKeyUp={event => event.stopPropagation()}
+          onBlur={cancel}
+          sx={{
+            position: "absolute", inset: 0, width: "100%", height: "100%", boxSizing: "border-box",
+            p: 0, border: 0, borderRadius: "3px", font: "inherit", fontVariantNumeric: "inherit",
+            color: REWIND_COLORS.textPrimary, backgroundColor: REWIND_COLORS.inset,
+            outline: `2px solid ${error ? REWIND_COLORS.judgementMiss : REWIND_COLORS.focus}`,
+          }}
+        />
+      )}
+      {editing && error && (
+        <Box id={message} role="alert" sx={{
+          position: "absolute", left: 0, bottom: "calc(100% + 8px)", zIndex: 5,
+          width: "max-content", maxWidth: 260, whiteSpace: "normal", p: "6px 10px",
+          borderRadius: "5px", backgroundColor: REWIND_COLORS.surface, color: REWIND_COLORS.textPrimary,
+          font: `500 12px ${REWIND_FONTS.ui}`,
+        }}>{error}</Box>
+      )}
     </Box>
   );
 }

@@ -125,15 +125,15 @@ export function StageEmpty({ carried }: { carried?: CarriedLogo } = {}) {
             {lazerOnly ? "Install the matching beatmap in osu!lazer before opening the replay."
               : "In osu!, press F2 on a score or fail screen to send the replay here."}
           </Box>
-          {libraryReady && <LibraryReadyLine reducedMotion={reducedMotion} />}
+          {library && <LibraryReadyLine ready={libraryReady} reducedMotion={reducedMotion} />}
         </>
       )}
     </Box>
   );
 }
 
-/** Once the Library welcome would look full: a quiet line that opens the Library. */
-function LibraryReadyLine({ reducedMotion }: { reducedMotion: boolean }) {
+/** Opening the Library never depends on its welcome artwork or the size of the collection. */
+function LibraryReadyLine({ ready, reducedMotion }: { ready: boolean; reducedMotion: boolean }) {
   const library = useLibraryUi();
   return (
     <Box
@@ -169,8 +169,8 @@ function LibraryReadyLine({ reducedMotion }: { reducedMotion: boolean }) {
         }),
       }}
     >
-      <Box component="span" aria-hidden="true" sx={{ width: 6, height: 6, borderRadius: "50%", backgroundColor: REWIND_COLORS.accent }} />
-      Your Library is ready
+      {ready && <Box component="span" aria-hidden="true" sx={{ width: 6, height: 6, borderRadius: "50%", backgroundColor: REWIND_COLORS.accent }} />}
+      {ready ? "Your Library is ready" : "Open Library"}
       <Box component="span" sx={{ font: `500 12px ${REWIND_FONTS.mono}`, color: REWIND_COLORS.textSecondary }}>
         Ctrl+L
       </Box>
@@ -282,6 +282,23 @@ export function StageLoading({ state }: { state: ReplayLoadState }) {
 /** 7f: the replay could not be loaded. */
 export function StageError({ state }: { state: ReplayLoadState }) {
   const { open, disabled, lazerOnly } = useOpenReplay();
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState(false);
+  const pending = useRef(false);
+  const retry = async () => {
+    if (!state.retry || pending.current) return;
+    pending.current = true;
+    setRetrying(true);
+    setRetryError(false);
+    try {
+      await state.retry();
+    } catch {
+      setRetryError(true);
+    } finally {
+      pending.current = false;
+      setRetrying(false);
+    }
+  };
   const failure = state.failure;
   const notFound = failure?.kind === "beatmap-not-found";
   const beatmapUrl =
@@ -302,7 +319,12 @@ export function StageError({ state }: { state: ReplayLoadState }) {
     <Box sx={{ ...COLUMN, gap: "22px", maxWidth: 440 }}>
       <RewindLogo variant="broken" size={104} />
       <Heading title={title} body={body} />
-      <Box sx={{ display: "flex", gap: "6px", alignItems: "center" }}>
+      <Box sx={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", justifyContent: "center" }}>
+        {notFound && state.retry && (
+          <GhostButton disabled={disabled || retrying} onClick={() => void retry()}>
+            {retrying ? "Trying again…" : "Retry replay"}
+          </GhostButton>
+        )}
         {beatmapUrl ? (
           <>
             <GlowButton href={beatmapUrl}>
@@ -320,6 +342,7 @@ export function StageError({ state }: { state: ReplayLoadState }) {
           openAnother(GlowButton)
         )}
       </Box>
+      {retryError && <Box role="alert">Couldn’t retry this replay. Open the file again.</Box>}
     </Box>
   );
 }

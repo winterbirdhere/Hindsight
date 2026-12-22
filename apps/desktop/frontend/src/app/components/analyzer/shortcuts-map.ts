@@ -88,6 +88,7 @@ export const BINDINGS: readonly Binding[] = [
   { row: "open", group: "replay", label: "Open replay", keys: ["F2"], caps: [key("F2")] },
   { row: "hidden", group: "replay", label: "Hidden on / off", keys: ["KeyF"], caps: [key("F")] },
   { row: "shot", group: "replay", label: "Screenshot", keys: ["F12"], caps: [key("F12")] },
+  { row: "compare", group: "replay", label: "Previous / next error", keys: ["BracketLeft", "BracketRight"], caps: [key("["), key("]")] },
 ];
 
 /** The keys that take part in a shortcut: code -> the legend drawn on the cap and the group it is lit in. */
@@ -97,6 +98,8 @@ export const USED_KEYS: Readonly<Record<string, { legend: string; group: KeyGrou
   F12: { legend: "F12", group: "replay" },
   KeyQ: { legend: "Q", group: "playback" },
   KeyF: { legend: "F", group: "replay" },
+  BracketLeft: { legend: "[", group: "replay" },
+  BracketRight: { legend: "]", group: "replay" },
   Space: { legend: "Space", group: "playback" },
   ArrowUp: { legend: "↑", group: "playback" },
   ArrowDown: { legend: "↓", group: "playback" },

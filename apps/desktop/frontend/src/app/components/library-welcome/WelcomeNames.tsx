@@ -32,6 +32,7 @@ export function WelcomeNames(props: WelcomeNamesProps) {
   const max = Math.max(1, ...suggestions.map(row => row.count));
   const summary = welcomeNamesSummary(suggestions, picked);
   const isPicked = (name: string) => picked.some(value => same(value, name));
+  const uncertain = suggestions.some(row => row.checking && isPicked(row.value));
 
   const toggle = (name: string, event: MouseEvent<HTMLButtonElement>) => {
     const row = event.currentTarget.closest("li");
@@ -81,7 +82,8 @@ export function WelcomeNames(props: WelcomeNamesProps) {
         <kbd aria-hidden="true">Enter</kbd>
       </div>
       <p className="wl-summary">
-        {summary.names ? <>{summary.names} {summary.names === 1 ? "name" : "names"} · Me matches <b>{fmt(summary.replays)}</b> replays</> : "No names yet"}
+        {summary.names ? <>{summary.names} {summary.names === 1 ? "name" : "names"} · {uncertain
+          ? "Replay total unavailable" : <>Me matches <b>{fmt(summary.replays)}</b> replays</>}</> : "No names yet"}
       </p>
       {message && <p className="wl-error" role="alert">{message}</p>}
     </Box>

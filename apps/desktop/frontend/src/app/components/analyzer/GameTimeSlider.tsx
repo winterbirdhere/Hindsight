@@ -1,11 +1,12 @@
 import { Box } from "@mui/material";
 import { useCallback, useMemo } from "react";
+import { of } from "rxjs";
 import { useObservable } from "rxjs-hooks";
 import { BaseGameTimeSlider } from "./BaseGameTimeSlider";
 import { useAnalysisApp, useCommonManagers } from "../../providers/TheaterProvider";
 import { useGameClockControls } from "../../hooks/game-clock";
 import { DEFAULT_PLAY_BAR_SETTINGS } from "../../services/common/playbar";
-import { buildTimelineMarkerGroups } from "./timeline-markers";
+import { buildTimelineMarkerGroups, timelineTracks } from "./timeline-markers";
 import { ClipRangeOverlay } from "./ClipRangeOverlay";
 import { useClipExportRange } from "../../hooks/clip-export";
 import { useInspector } from "../../providers/InspectorProvider";
@@ -30,21 +31,28 @@ export function GameTimeSlider({ disabled = false }: { disabled?: boolean }) {
     replayDisplaySettingsStore.settings,
   );
 
-  const events = useMemo(
-    () => buildTimelineMarkerGroups(replayEvents, rulesetFocus, displaySettings),
-    [replayEvents, rulesetFocus, displaySettings],
-  );
+  const comparison = useObservable(() => gameSimulator.replayComparison$ ?? of(undefined), gameSimulator.replayComparison$?.value);
+  const layout = useObservable(() => gameSimulator.comparisonLayout$ ?? of(undefined), gameSimulator.comparisonLayout$?.value);
+  const preview = useObservable(() => analyzer.clipExportSettingsStore?.preview$ ?? of(undefined), undefined);
+  // The range picker follows the actual clip layout, including a split override from B view.
+  const view = exportSession && preview
+    ? preview.splitComparison ? "split" : preview.secondaryComparison ? "secondary" : "focus"
+    : layout?.mode;
+  const ready = comparison?.status === "READY" ? comparison : undefined;
+  const secondary = view === "secondary" ? ready : undefined;
+  const pair = (view === "split" || view === "overlay") && ready?.sourceKind === "replay" ? ready : undefined;
+  const swapped = view === "split" && (exportSession && preview ? preview.swapComparison : layout?.swapped);
+  const { events, errorTimes } = useMemo(() => {
+    if (secondary) return timelineTracks(secondary.sourceKind === "replay"
+      ? buildTimelineMarkerGroups(secondary.secondary.events, secondary.result.secondaryRuleset, displaySettings) : []);
+    if (!pair) return timelineTracks(buildTimelineMarkerGroups(replayEvents, rulesetFocus, displaySettings));
+    return timelineTracks(
+      buildTimelineMarkerGroups(pair.primary.events, pair.ruleset, displaySettings),
+      buildTimelineMarkerGroups(pair.secondary.events, pair.result.secondaryRuleset, displaySettings),
+      swapped,
+    );
+  }, [replayEvents, rulesetFocus, displaySettings, pair, secondary, swapped]);
 
-  // The lane can show one stretch of the map instead of all of it (right-click, right-drag, Alt and the wheel; Esc
-  // or `Full map` to go back). Not while it is the export range picker, and Esc only while the inspector is at rest.
-  const errorTimes = useMemo(
-    () =>
-      events
-        .filter((group) => group.placement === "above")
-        .flatMap((group) => group.timings)
-        .sort((a, b) => a - b),
-    [events],
-  );
   const zoom = useTimelineSection({ enabled: !exportSession && !disabled, escape: mode === "incidents", errorTimes });
 
   // During an export session the timeline is the range picker: a seek stays inside the clip's range.
@@ -56,7 +64,14 @@ export function GameTimeSlider({ disabled = false }: { disabled?: boolean }) {
   return (
     // The lane box is the containing block of the range overlay, so its percentages refer to the lane.
     <Box sx={{ position: "relative", flex: "1 1 auto", minWidth: 0 }}>
+      {pair && (swapped ? ["B", "A"] : ["A", "B"]).map((side, index) => (
+        <Box key={side} aria-hidden sx={{
+          position: "absolute", left: -12, top: index ? 30 : 8, pointerEvents: "none",
+          color: side === "A" ? "#ff99c9" : "#74ddff", fontSize: "10px", lineHeight: "14px", fontWeight: 700,
+        }}>{side}</Box>
+      ))}
       <BaseGameTimeSlider
+        comparisonDescription={pair ? (swapped ? "B above, A below" : "A above, B below") : undefined}
         backgroundEnable
         duration={duration}
         currentTime={gameClock.timeElapsedInMs}

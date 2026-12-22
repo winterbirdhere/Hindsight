@@ -1,4 +1,8 @@
 import { Box } from "@mui/material";
+import { useObservable } from "rxjs-hooks";
+import { of } from "rxjs";
+import { useAnalysisApp } from "../../providers/TheaterProvider";
+import { ComparePanel } from "./ComparePanel";
 import { useReplayLoadState } from "../../hooks/replay-load-state";
 import { useInspector } from "../../providers/InspectorProvider";
 import { REWIND_COLORS } from "../../styles/tokens";
@@ -17,6 +21,8 @@ export function Inspector() {
   const loadState = useReplayLoadState();
   const { mode } = useInspector();
   const ready = loadState.phase === "ready";
+  const { gameSimulator } = useAnalysisApp();
+  const comparison = useObservable(() => gameSimulator.replayComparison$ ?? of(undefined), gameSimulator.replayComparison$?.value);
   return (
     <Box
       component="aside"
@@ -39,6 +45,8 @@ export function Inspector() {
         <SettingsPanel />
       ) : mode === "export" ? (
         <ExportPanel />
+      ) : ready && comparison?.status === "READY" ? (
+        <ComparePanel state={comparison} />
       ) : (
         <>
           <InspectorHeader />

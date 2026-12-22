@@ -19,7 +19,7 @@ import { ClipExportSettingsStore } from "./clip-export-settings";
 import { InspectorLayoutSettingsStore } from "./inspector-layout-settings";
 import { readoutAt } from "./readout-source";
 import { ErrorOutlineStore } from "../common/error-outline";
-import type { Observable } from "rxjs";
+import { type Observable, Subject } from "rxjs";
 
 @injectable()
 export class AnalysisApp {
@@ -64,7 +64,9 @@ export class AnalysisApp {
     this.initialized = true;
     console.log("AnalysisApp: Initialize");
     this.clipRecorder.state$.subscribe(() => {
+      const wasLocked = this.gameClock.controlsLocked;
       this.gameClock.controlsLocked = this.clipRecorder.isBusy;
+      if (wasLocked && !this.gameClock.controlsLocked) queueMicrotask(() => this.scenarioManager.resumeArrival?.());
     });
     this.scenarioManager.setBeforeReplayChange(() => this.clipRecorder.cancel());
     this.scenarioManager.loadState$?.subscribe(state => {
@@ -87,6 +89,8 @@ export class AnalysisApp {
     }
   }
 
+  readonly viewerHidden$ = new Subject<void>();
+
   isViewerVisible(): boolean { return this.viewerVisible !== false; }
 
   /** Library navigation retains the scenario, comparison, canvas and resources. */
@@ -96,7 +100,7 @@ export class AnalysisApp {
     // Navigation must not interfere with the recorder's owned transport/capture.
     if (!visible && this.clipRecorder.isBusy) { this.observeVisibility("viewer-visibility-rejected", visible); return false; }
     this.viewerVisible = visible;
-    if (!visible) { this.gameClock.pause();this.gameClock.releaseSpeed?.();this.gameLoop.stopTicker(); }
+    if (!visible) { this.viewerHidden$?.next(); this.scenarioManager?.cancelComparisonLoad?.(); this.gameClock.pause();this.gameClock.releaseSpeed?.();this.gameLoop.stopTicker(); }
     else if (this.scenarioManager.scenario$.getValue().status === "DONE") this.gameLoop.startTicker();
     this.observeVisibility("viewer-visibility-accepted", visible);
     return true;

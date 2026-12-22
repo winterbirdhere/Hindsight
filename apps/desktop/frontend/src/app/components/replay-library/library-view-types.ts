@@ -79,6 +79,7 @@ export interface ReplayLibraryViewProps {
   page: LibraryQueryPage;
   selected: LibraryQueryDetail | null;
   collections: LibraryCollectionCount[];
+  collectionsRevision?: string;
   bands?: LibraryQueryBandPage["items"];
   view: "grid" | "list";
   sidebarShown: boolean;
@@ -98,18 +99,24 @@ export interface ReplayLibraryViewProps {
   /** No successful page exists after a terminal read/connection failure. */
   resultsUnavailable?: boolean;
   updating?: boolean;
+  /** The results themselves could not be read. */
   error?: string;
+  /** Something beside the results failed: an edit, an action or a side read. The results stay usable. */
+  problem?: { title: string; detail: string };
+  onDismissProblem?(): void;
   openError?: LibraryReplayOpenError;
   announcement?: string;
-  scopeCounts?: Partial<Record<"all" | "recent" | "favourites", number>>;
+  pendingSelection?: string;
+  scopeCounts?: Partial<Record<"all" | "recent" | "favourites" | "unnamedStable", number>>;
   scopeCountsRevision?: string;
   filterCountsUnavailable?: boolean;
   sourceCounts?: Partial<Record<"stable" | "replays" | "lazer" | "imported", number>>;
   resources?: Readonly<Record<string, LibraryViewResources | undefined>>;
-  sameMap?: { items: LibraryQueryItem[]; total: number; next?: string };
+  sameMap?: { items: LibraryQueryItem[]; total: number; next?: string; first?: LibraryQueryItem[]; skipped?: number };
   sameMapError?: string;
   memberships?: {
     replayId: string;
+    error?: string;
     ids: string[];
     items?: LibraryMembershipPage["items"];
     complete: boolean;
@@ -127,9 +134,11 @@ export interface ReplayLibraryViewProps {
   onRememberSelectionChange?(field: keyof LibraryRememberSelection, enabled: boolean): void;
   onSaveMyNames?(names: string[]): Promise<string[]>;
   failureReturnQuery?: LibraryQuery;
-  onQueryChange(query: LibraryQuery, action?: "review-failures"): void;
+  onRestoreSearch?(query: LibraryQuery, failureReturnQuery?: LibraryQuery): Promise<boolean>;
+  onQueryChange(query: LibraryQuery, action?: "review-failures" | "recent-stable"): void;
   onSelect(id: string | null): void;
   onOpen(id: string, options?: { fullMap?: boolean }): void;
+  onCompare?(primary: string, secondary: string): void;
   onOpenReplayFile?(): void | Promise<void>;
   onReturnToViewer(): void;
   /** The welcome's first-scan problem action: arrive with Sources open. Read once on mount. */
@@ -158,15 +167,15 @@ export interface ReplayLibraryViewProps {
   onDeletionAction?(action: LibraryDeletionUiAction): void;
   onFavourite(id: string, favourite: boolean): void;
   onMembership(id: string, collectionId: string, member: boolean): void;
-  onCollectionCreate(name: string, parentId: string | null, replayId?: string): void;
-  onCollectionRename(id: string, name: string): void;
+  onCollectionCreate(name: string, parentId: string | null, replayId?: string): void | Promise<void>;
+  onCollectionRename(id: string, name: string): void | Promise<void>;
   onCollectionDelete(id: string): void;
   onSourceAction(action: LibraryRequest): void | Promise<LibraryImportSummary | undefined>;
   onQuickRefresh?(): Promise<void>;
   onLocateStable(): void;
   onAnalysisSettings(settings: LibraryAnalysisSettings): void;
   onShowAllPlays?(id: string): void;
-  onLoadMorePlays?(id: string): void;
+  onLoadMorePlays?(id: string, fromStart?: boolean): void;
 }
 
 export const SOURCE_LABELS = {

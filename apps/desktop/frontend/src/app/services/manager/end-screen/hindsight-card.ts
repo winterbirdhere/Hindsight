@@ -14,9 +14,15 @@ import {
 } from "./end-screen-format";
 import { expo, out3, seg } from "./end-screen-motion";
 import { CARD_NUMERIC_FAMILY } from "./hindsight-card-assets";
+import { accuracyPercent } from "../../../utils/client-accuracy";
+import { formatStarRating } from "../../../utils/format-star-rating";
 
 export interface CardOptions {
-  logo: boolean;
+  comparison?: {
+    secondary: EndScreenScore | { perfect: true; maxCombo?: number; pp?: number };
+    swapped: boolean;
+    rates: readonly [number, number];
+  };
   modIcon?: (acronym: string) => CanvasImageSource | undefined;
 }
 export interface EndScreenPart {
@@ -40,7 +46,7 @@ interface TextStyle {
   colour: string;
 }
 interface Paint extends EndScreenPart {
-  type: "text" | "rect" | "badge" | "star" | "logo" | "mod";
+  type: "text" | "rect" | "badge" | "star" | "mod" | "chip" | "outline";
   opacity: number;
   baseline?: number;
   tracking?: number;
@@ -187,7 +193,7 @@ function ellipsize(full: string, available: number, width: (text: string) => num
     if (width(chars.slice(0, mid).join("").trimEnd() + "…") <= available) lo = mid;
     else hi = mid - 1;
   }
-  let cut = chars.slice(0, lo).join("");
+  let cut = chars.slice(0, lo).join("").trimEnd();
   if (atWord) {
     const sp = cut.lastIndexOf(" ");
     if (sp >= 0 && sp > cut.length - 12) cut = cut.slice(0, sp);
@@ -238,7 +244,7 @@ function mapBlock(frame: CardFrame, score: EndScreenScore, options: CardOptions,
     opacity,
   );
   const titleY = top + artistHeight - 2;
-  const star = map.stars === undefined ? undefined : decimalFormat.format(map.stars);
+  const star = map.stars === undefined ? undefined : formatStarRating(map.stars);
   let titleSize = 66,
     title = map.title;
   const natural = measureTitle(frame, title, 66, star);
@@ -282,7 +288,7 @@ function mapBlock(frame: CardFrame, score: EndScreenScore, options: CardOptions,
   });
   const iconWidth = (40 * 30) / 23;
   const modWidth = images.length ? iconWidth * images.length + 8 * (images.length - 1) + 24 : 0;
-  const author = "mapped by " + map.creator,
+  const author = ellipsize("mapped by " + map.creator, COLUMN / 2, t => frame.width(t, by)),
     authorWidth = frame.width(author, by);
   const available = Math.max(0, COLUMN - 18 - authorWidth - modWidth);
   const version = ellipsize("[" + map.version + "]", available, (t) => frame.width(t, d));
@@ -310,6 +316,19 @@ function mapBlock(frame: CardFrame, score: EndScreenScore, options: CardOptions,
   return { title, titleSize, bottom: diffY + h - (motion.dy ?? 0) };
 }
 
+function resultValues(score: EndScreenScore) {
+  const grade =
+    score.failedAtMs !== undefined ? "F" : score.client === "stable" ? stableGrade(score) : score.lazer?.rank ?? score.recordedLazer?.rank;
+  const gradeText = grade === "SH" ? "S" : grade === "XH" || grade === "X" ? "SS" : grade || "—";
+  const accuracy =
+    score.client === "stable" && score.stable
+      ? stableAccuracy(score.stable)
+      : score.client === "lazer" && score.lazer
+      ? lazerAccuracy(score.lazer)
+      : undefined;
+  return { grade, gradeText, accuracy: accuracy && accuracyPercent(accuracy, score.client) / 100 };
+}
+
 function heroBlock(frame: CardFrame, score: EndScreenScore, top: number, motion: Record<string, Motion>) {
   if (score.failedAtMs !== undefined) {
     const time = Math.max(0, Math.floor(score.failedAtMs / 1000));
@@ -321,9 +340,7 @@ function heroBlock(frame: CardFrame, score: EndScreenScore, top: number, motion:
     top += frame.height(style);
   }
   top += 58;
-  const grade =
-    score.failedAtMs !== undefined ? "F" : score.client === "stable" ? stableGrade(score) : score.lazer?.rank ?? score.recordedLazer?.rank;
-  const gradeText = grade === "SH" ? "S" : grade === "XH" || grade === "X" ? "SS" : grade || "—";
+  const { grade, gradeText, accuracy } = resultValues(score);
   const gradeStyle = ui(600, 288, hindsightGradeColour(grade ?? ""), -0.06 * 288);
   const gradeHeight = px(0.74 * 288),
     gradeWidth = frame.width(gradeText, gradeStyle);
@@ -343,12 +360,6 @@ function heroBlock(frame: CardFrame, score: EndScreenScore, top: number, motion:
   const big = ui(300, 138, c.white, -0.04 * 138, true),
     readHeight = px(0.8 * 138);
   const readY = baseline - frame.offset(big, readHeight);
-  const accuracy =
-    score.client === "stable" && score.stable
-      ? stableAccuracy(score.stable)
-      : score.client === "lazer" && score.lazer
-      ? lazerAccuracy(score.lazer)
-      : undefined;
   let x = LEFT + gradeWidth + 54;
   function read(
     name: "accuracy" | "pp",
@@ -484,34 +495,131 @@ function judgeBlock(frame: CardFrame, score: EndScreenScore, top: number, motion
   frame.box("judgements", LEFT, top, COLUMN, rowTop + rowHeight - top);
 }
 
-function footerBlock(frame: CardFrame, score: EndScreenScore, options: CardOptions, motion: Motion) {
+/** Same map, motion, typography and score evidence as the single-player card. Positions follow the exported stage. */
+function comparisonColumn(
+  frame: CardFrame,
+  side: NonNullable<CardOptions["comparison"]>["secondary"],
+  options: CardOptions,
+  motion: Record<string, Motion>,
+  letter: "A" | "B",
+  left: number,
+  rate: number,
+) {
+  const score = "perfect" in side ? undefined : side;
+  const key = letter + "-";
+  const width = 760;
+  const text = (name: string, value: string, x: number, y: number, style: TextStyle, opacity: number, max: number, gradient = false) => {
+    const display = ellipsize(value, max, t => frame.width(t, style));
+    return frame.text(key + name, display, left + x, y, style, opacity, gradient);
+  };
+  const show = motion.status.opacity;
+  const filled = letter === "A";
+  frame.shape(filled ? "chip" : "outline", frame.box(key + "chip", left, 350, 42, 42),
+    filled ? c.controlActive : c.white, show * (filled ? 1 : 0.35));
+  const chip = ui(600, 26);
+  text("letter", letter, (42 - frame.width(letter, chip)) / 2, 350 + frame.offset(chip, 42), chip, show, 42);
+  const mods = score?.mods ?? [];
+  const icons = mods.map(mod => options.modIcon?.(mod));
+  const useIcons = icons.length > 0 && icons.length <= 6 && icons.every(Boolean);
+  const modLabel = useIcons ? "" : mods.join(" ");
+  const modStyle = mono(500, 25, c.textSecondary);
+  const modWidth = useIcons ? icons.length * 54 : Math.min(320, frame.width(modLabel, modStyle));
+  text("player", score?.player || (score ? "Unknown player" : "Autoplay"), 58, 385,
+    ui(600, 40, c.white, -1), show, width - modWidth - 72);
+  if (useIcons) {
+    icons.forEach((image, i) => frame.shape("mod", frame.box(key + "mod-" + i,
+      left + width - modWidth + i * 54, 353, 47, 36), c.white, show, image));
+  } else if (modLabel) text("mods", modLabel, width - modWidth, 381, modStyle, show, modWidth);
+
+  const failed = score?.failedAtMs;
+  const seconds = failed !== undefined && Number.isFinite(failed) ? Math.max(0, Math.floor(failed / 1000)) : undefined;
+  const status = seconds === undefined ? "" : "Failed at " + Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+  const info = [
+    score ? score.client === "stable" ? "stable" : "lazer" : "Perfect reference",
+    Number.isFinite(rate) && rate !== 1 && Number(rate.toFixed(3)) + "×",
+    score?.map.stars !== undefined && "★ " + formatStarRating(score.map.stars),
+    status,
+    score?.playedAt !== undefined && Number.isFinite(score.playedAt) && niceDate(score.playedAt),
+  ].filter(Boolean).join(" · ");
+  text("detail", info, 0, 432, ui(400, 24, c.textSecondary), show, width);
+
+  const { grade, gradeText, accuracy } = score ? resultValues(score) : { grade: undefined, gradeText: "", accuracy: 1 };
+  if (score) text("grade", gradeText, 0, 576 + (motion.grade.dy ?? 0), ui(600, 132, hindsightGradeColour(grade ?? ""), -7),
+    motion.grade.opacity, 164);
+  const read = (name: "accuracy" | "pp", number: number, unit: string, x: number, max: number) => {
+    const m = motion[name];
+    const value = fmt(number, m.value ?? 0, name === "accuracy" ? 2 : 0);
+    const unitStyle = ui(500, 30, c.textSecondary);
+    const available = max - frame.width(unit, unitStyle) - 7;
+    let size = score ? 74 : 88;
+    const style = () => ui(300, size, c.white, -size * 0.04, true);
+    while (size > 36 && frame.width(value, style()) > available) size -= 2;
+    const w = text(name, value, x, 575, style(), m.opacity, available);
+    if (Number.isFinite(number)) text(name + "-unit", unit, x + w + 7, 575, unitStyle, m.opacity, max - w - 7);
+  };
+  read("accuracy", (accuracy ?? NaN) * 100, "%", score ? 183 : 0, score ? 310 : 390);
+  if (failed === undefined) read("pp", side.pp ?? NaN, "pp", score ? 520 : 425, score ? 240 : 335);
+
+  const recorded = score?.stable ?? score?.lazer ?? score?.recordedLazer;
+  const maximum = "perfect" in side ? side.maxCombo : side.map.maxCombo;
+  const combo = score ? recorded?.combo : maximum;
+  const tier = score ? comboTier(score) : "pfc";
+  const stats = motion.stats;
+  const stat = (name: string, label: string, value: number | undefined, x: number, max: number) => {
+    text(name + "-label", label, x, 646, mono(500, 20, c.textTertiary, 1.2), stats.opacity, max);
+    const display = fmt(value, stats.value ?? 0, name === "ur" ? 2 : 0);
+    const suffix = name === "combo" && value !== undefined ? "×" + (maximum && score ? " / " + fmt(maximum, 1) : "") : "";
+    const suffixStyle = mono(400, 23, c.textDim);
+    const available = max - frame.width(suffix, suffixStyle);
+    let size = 40;
+    while (size > 22 && frame.width(display, mono(500, size)) > available) size -= 2;
+    const w = text(name, display, x, 697, mono(500, size, name === "combo" && tier === "fc" ? "#f0a92e" : c.textPrimary),
+      stats.opacity, available, name === "combo" && tier === "pfc" && value !== undefined);
+    if (suffix) text("maximum", suffix, x + w, 697, suffixStyle, stats.opacity, max - w);
+  };
+  stat("combo", score ? "COMBO" : "MAX COMBO", combo, 0, 275);
+  if (score) {
+    stat("ur", "UR", score.ur, 298, 155);
+    stat("score", "SCORE", recorded?.score, 480, 280);
+  }
+  frame.shape("rect", frame.box(key + "divider", left, 742, width, 1), c.white, motion.divider.value ?? 0);
+  if (!score) {
+    text("reference", "Simulated full combo with A’s mods", 0, 807, ui(400, 28, c.textSecondary), motion.footer.opacity, width);
+    return;
+  }
+  const s = score.stable, z = score.lazer;
+  const entries = [
+    ["300", s?.n300 ?? z?.great, c.judgement300, 0, 202],
+    ["100", s?.n100 ?? z?.ok, c.judgement100, 222, 172],
+    ["50", s?.n50 ?? z?.meh, c.judgement50, 413, 148],
+    ["Miss", s?.miss ?? z?.miss, c.judgementMiss, 580, 180],
+    ["Tick", z?.tick?.[0], c.sliderBreak, 0, 350, z?.tick?.[1]],
+    ["End", z?.tail?.[0], c.sliderEnd, 381, 379, z?.tail?.[1]],
+  ] as const;
+  entries.forEach(([label, value, colour, x, max, total], i) => {
+    if (i >= 4 && total === undefined) return;
+    const m = motion["judge-" + i], y = i < 4 ? 810 : 877;
+    const w = text(label + "-label", label, x, y, ui(600, 26, colour), m.opacity, max);
+    const digits = fmt(value, m.value ?? 0) + (total === undefined ? "" : " / " + fmt(total, 1));
+    let size = i < 4 ? 36 : 30;
+    while (size > 18 && frame.width(digits, mono(500, size)) > max - w - 12) size -= 2;
+    text(label, digits, x + w + 12, y, mono(500, size), m.opacity, max - w - 12);
+  });
+}
+
+function footerBlock(frame: CardFrame, score: EndScreenScore, motion: Motion) {
   const normal = ui(400, 26, c.textSecondary),
     bold = ui(500, 26, c.textBright);
-  const logoText = ui(600, 32, c.white, -0.04 * 32);
-  const textHeight = frame.height(normal);
-  const height = Math.max(textHeight, options.logo ? 54 : 0);
-  const top = HEIGHT - 76 - height,
-    whoTop = top + (height - textHeight) / 2;
-  const baseline = whoTop + frame.offset(normal);
+  const height = frame.height(normal);
+  const top = HEIGHT - 76 - height;
+  const baseline = top + frame.offset(normal);
   const after = score.playedAt === undefined ? "" : " · " + niceDate(score.playedAt);
   let x = LEFT;
   x += frame.text("who-prefix", "Played by ", x, baseline, normal, motion.opacity);
   x += frame.text("player", score.player, x, baseline, bold, motion.opacity);
   x += frame.text("date", after, x, baseline, normal, motion.opacity);
-  frame.box("who", LEFT, whoTop, x - LEFT, textHeight, "Played by " + score.player + after);
+  frame.box("who", LEFT, top, x - LEFT, height, "Played by " + score.player + after);
   frame.box("footer", LEFT, top, RIGHT - LEFT, height);
-  if (options.logo) {
-    const width = 54 + 14 + frame.width("Hindsight", logoText);
-    frame.box("logo", RIGHT - width, top, width, height);
-    frame.shape(
-      "logo",
-      frame.box("logo-icon", RIGHT - width, top + (height - 54) / 2, 54, 54),
-      c.white,
-      motion.opacity,
-    );
-    const logoBaseline = top + (height - frame.height(logoText)) / 2 + frame.offset(logoText);
-    frame.text("logo-text", "Hindsight", RIGHT - width + 68, logoBaseline, logoText, motion.opacity);
-  }
 }
 
 /** Layout in 1920×1080 design pixels. The animated numbers participate in the flex layout each frame. */
@@ -523,15 +631,23 @@ export function layoutHindsightCard(
 ): HindsightCardLayout {
   const frame = new CardFrame(measure),
     motion = hindsightCardMotion(u);
-  const map = mapBlock(frame, score, options, motion.map);
-  const heroBottom = heroBlock(frame, score, map.bottom, motion);
-  const statsBottom = statsBlock(frame, score, heroBottom + 64, motion.stats);
-  judgeBlock(frame, score, statsBottom + 46, motion);
-  footerBlock(frame, score, options, motion.footer);
+  const pair = options.comparison;
+  const shared = pair ? { ...score, mods: [], map: { ...score.map, stars: undefined } } : score;
+  const map = mapBlock(frame, shared, options, motion.map);
+  if (pair) {
+    frame.shape("rect", frame.box("split", 960, 352, 1, 541), c.white, motion.status.opacity * 0.18);
+    comparisonColumn(frame, score, options, motion, "A", pair.swapped ? 1024 : LEFT, pair.rates[0]);
+    comparisonColumn(frame, pair.secondary, options, motion, "B", pair.swapped ? LEFT : 1024, pair.rates[1]);
+  } else {
+    const heroBottom = heroBlock(frame, score, map.bottom, motion);
+    const statsBottom = statsBlock(frame, score, heroBottom + 64, motion.stats);
+    judgeBlock(frame, score, statsBottom + 46, motion);
+    footerBlock(frame, score, motion.footer);
+  }
   return { title: map.title, titleSize: map.titleSize, parts: frame.parts, paint: frame.paint, measure, u };
 }
 
-function drawBackdrop(ctx: CanvasRenderingContext2D, image: CanvasImageSource | undefined, shadeOpacity: number) {
+function drawBackdrop(ctx: CanvasRenderingContext2D, image: CanvasImageSource | undefined, shadeOpacity: number, split: boolean) {
   ctx.fillStyle = c.stage;
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
   ctx.save();
@@ -547,7 +663,7 @@ function drawBackdrop(ctx: CanvasRenderingContext2D, image: CanvasImageSource | 
     [0.82, 0.22],
     [1, 0.12],
   ])
-    shade.addColorStop(at, `rgba(12,12,14,${opacity})`);
+    shade.addColorStop(at, `rgba(12,12,14,${split ? Math.max(0.8, opacity) : opacity})`);
   ctx.fillStyle = shade;
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
   ctx.globalAlpha = 1;
@@ -555,58 +671,6 @@ function drawBackdrop(ctx: CanvasRenderingContext2D, image: CanvasImageSource | 
     [0.55, "transparent"],
     [1, "rgba(0,0,0,.5)"],
   ]);
-}
-
-function drawLogo(ctx: CanvasRenderingContext2D, box: EndScreenPart) {
-  ctx.save();
-  ctx.translate(box.x, box.y);
-  ctx.scale(box.w / 100, box.h / 100);
-  const circle = (x: number, y: number, r: number, fill?: string | CanvasGradient, stroke?: string, line = 1) => {
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, 2 * Math.PI);
-    if (fill) {
-      ctx.fillStyle = fill;
-      ctx.fill();
-    }
-    if (stroke) {
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = line;
-      ctx.stroke();
-    }
-  };
-  const disk = ctx.createRadialGradient(45.4, 31.6, 0, 45.4, 31.6, 73.6);
-  disk.addColorStop(0, "#2e3039");
-  disk.addColorStop(1, "#0c0d10");
-  ctx.shadowColor = "rgba(0,0,0,.55)";
-  ctx.shadowOffsetY = 6;
-  ctx.shadowBlur = 14;
-  circle(50, 50, 46, disk);
-  ctx.shadowColor = "transparent";
-  ctx.shadowOffsetY = 0;
-  ctx.shadowBlur = 0;
-  circle(50, 50, 41, undefined, "rgba(255,255,255,.07)", 0.8);
-  circle(50, 50, 24, undefined, "rgba(255,255,255,.07)", 0.8);
-  const trail = ctx.createLinearGradient(38.37, 18.05, 76.05, 28.14);
-  trail.addColorStop(0, "rgba(255,84,104,0)");
-  trail.addColorStop(1, "#ff7aa0");
-  ctx.strokeStyle = trail;
-  ctx.lineWidth = 11;
-  ctx.lineCap = "round";
-  ctx.stroke(new Path2D("M38.37 18.05 A34 34 0 1 0 76.05 28.14"));
-  ctx.save();
-  ctx.filter = "blur(1.62px)";
-  circle(76.05, 28.14, 11, "#ff5f8f");
-  ctx.restore();
-  circle(76.05, 28.14, 7.5, "#fff", "#ffb3c9", 2.5);
-  circle(50, 50, 16, "#1c1d22", "#fff", 4);
-  ctx.fillStyle = "#fff";
-  ctx.strokeStyle = "#fff";
-  ctx.lineWidth = 1.15;
-  ctx.lineJoin = "round";
-  const arrows = new Path2D("M42.64 50l6.9-4.37v8.74z M49.54 50l6.9-4.37v8.74z");
-  ctx.fill(arrows);
-  ctx.stroke(arrows);
-  ctx.restore();
 }
 
 /** Draw on the exporter's design-space transform (1920×1080 coordinates at every resolution). */
@@ -623,7 +687,7 @@ export function drawHindsightCard(
     ctx.globalAlpha = 1;
     ctx.textBaseline = "alphabetic";
     ctx.textAlign = "left";
-    drawBackdrop(ctx, score.background, hindsightCardMotion(u).shade.opacity);
+    drawBackdrop(ctx, score.background, hindsightCardMotion(u).shade.opacity, !!options.comparison);
     for (const part of frame.paint) {
       if (!part.opacity) continue;
       ctx.globalAlpha = part.opacity;
@@ -646,6 +710,17 @@ export function drawHindsightCard(
           }
           ctx.fillText(part.text!, part.x, part.baseline!);
           break;
+        case "chip":
+        case "outline":
+          ctx.beginPath();
+          ctx.roundRect(part.x, part.y, part.w, part.h, 8);
+          if (part.type === "chip") ctx.fill();
+          else {
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = part.colour ?? c.white;
+            ctx.stroke();
+          }
+          break;
         case "badge":
           ctx.beginPath();
           ctx.roundRect(part.x, part.y, part.w, part.h, part.h / 2);
@@ -657,9 +732,6 @@ export function drawHindsightCard(
           ctx.scale(part.w / 24, part.h / 24);
           ctx.fill(new Path2D("M12 2.6l2.8 6 6.5.7-4.9 4.4 1.4 6.4L12 16.9l-5.8 3.2 1.4-6.4-4.9-4.4 6.5-.7z"));
           ctx.restore();
-          break;
-        case "logo":
-          drawLogo(ctx, part);
           break;
         case "mod":
           if (part.image) {

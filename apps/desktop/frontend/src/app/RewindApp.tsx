@@ -1,7 +1,7 @@
 import { Outlet, Routes, Route, useNavigate, useLocation } from "react-router-dom";
 import { SplashScreen } from "./screens/splash/SplashScreen";
 import { HomeScreen } from "./screens/home/HomeScreen";
-import { Box } from "@mui/material";
+import { Box, Snackbar } from "@mui/material";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ipcRenderer, webUtils } from "electron";
 import type { IpcRendererEvent } from "electron";
@@ -54,6 +54,8 @@ export function RewindApp() {
   const location = useLocation();
   const theater = useTheaterContext();
   const navigateRef = useRef(navigate);
+  const [notice, setNotice] = useState("");
+  const [folderWarning, setFolderWarning] = useState({ open: false, folder: "" });
   const [startup, setStartup] = useState<StartupProgress>({ stepIndex: 0 });
   const libraryUi = useMemo(() => {
     const resources = new LibraryPassiveResourceClient({
@@ -72,6 +74,14 @@ export function RewindApp() {
       revealFile: (id) => resources.revealFile(id),
       invalidateResources: (options) => resources.invalidate(options),
       disposeResources: () => resources.dispose(),
+      compareReplay: async (id) => {
+        const state = await theater.analyzer.scenarioManager.loadComparisonReplay(id, true);
+        if (!state) return "cancelled" as const;
+        if (state.status !== "READY") {
+          throw new Error(state.status === "ERROR" ? state.message : "The comparison was interrupted.");
+        }
+        return undefined;
+      },
       openReplay: async (id) => {
         const opened = await theater.analyzer.scenarioManager.loadLibraryReplay(id);
         if (!opened)
@@ -84,6 +94,8 @@ export function RewindApp() {
     if (!scenario?.loadState$) return;
     // ScenarioManager publishes the verified viewer URL while loading, then a
     // compact ready state. Keep the reference; ownership remains with the viewer.
+    const messages = scenario.notice$?.subscribe(setNotice);
+    const external = scenario.externalReplayCommitted$?.subscribe(() => libraryUi.setExternalReplay());
     let artUrl = scenario.loadState$.value.backgroundUrl;
     const subscription = scenario.loadState$.subscribe((state) => {
       if (
@@ -103,7 +115,7 @@ export function RewindApp() {
       } else if (state.phase === "idle") libraryUi.setExternalReplay();
       else if (state.phase === "failed") libraryUi.setNowPlayingMetadata();
     });
-    return () => subscription.unsubscribe();
+    return () => { subscription.unsubscribe(); messages?.unsubscribe(); external?.unsubscribe(); };
   }, [theater, libraryUi]);
 
   useEffect(() => {
@@ -116,6 +128,8 @@ export function RewindApp() {
     const startRoute = async () => {
       const folders = theater.analyzer.osuFolderService;
       if (await folders.hasValidOsuFolderSet()) return "/app/analyzer";
+      // An unplugged drive is not a first run. The Library still lists every play, and the saved folder stays saved.
+      if (folders.getOsuFolder()) return "/app/library";
       if (!folders.lazerOnly) return "/setup";
       const lazer = await inspectLazer();
       // A writer can temporarily lock a previously verified database. The Library can still show its index.
@@ -135,13 +149,19 @@ export function RewindApp() {
         const configured = folders.lazerOnly || await folders.hasValidOsuFolderSet();
         if (!active || request !== replayRequest) return;
         if (!configured) {
-          navigateRef.current("/setup");
+          const folder = folders.getOsuFolder();
+          navigateRef.current(folder ? "/app/library" : "/setup");
+          if (folder) setFolderWarning({ open: true, folder });
+          return;
+        }
+        if (theater.analyzer.clipRecorder.isBusy) {
+          setNotice("Finish or cancel the export before opening a replay.");
           return;
         }
         navigateRef.current("/app/analyzer");
-        libraryUi.setExternalReplay();
         libraryUi.view.showViewer();
-        await theater.analyzer.loadReplay(file);
+        const opened = await theater.analyzer.loadReplay(file);
+        if (opened !== false && !theater.analyzer.scenarioManager?.externalReplayCommitted$) libraryUi.setExternalReplay();
       } catch (error) {
         if (active) console.error("Could not open replay", error);
       }
@@ -200,7 +220,10 @@ export function RewindApp() {
       if (!active || replayRequest > 0) return;
       setStartup({ stepIndex: 2 });
 
+      if (route === "/app/analyzer") theater.analyzer.setViewerVisible?.(true);
       navigateRef.current(route);
+      const folder = theater.analyzer.osuFolderService.getOsuFolder();
+      if (route === "/app/library" && folder) setFolderWarning({ open: true, folder });
     }
     void initialize().catch((error) => {
       if (active) console.error("Could not initialize Hindsight", error);
@@ -220,6 +243,13 @@ export function RewindApp() {
       takeScreenshot={() => theater.library.foreground(() => theater.analyzer.screenshotTaker.takeScreenshot())}
       isBusy={() => theater.analyzer.clipRecorder.isBusy}
     >
+      <Snackbar open={!!notice} message={notice} autoHideDuration={6000} onClose={() => setNotice("")} />
+      {/* Stays until the next click: plays can't be opened from this folder until something is done about it. */}
+      <Snackbar
+        open={folderWarning.open && !notice}
+        message={`Hindsight can’t use your osu! folder (${folderWarning.folder}). Reconnect its drive, or choose the folder again in Settings → General.`}
+        onClose={() => setFolderWarning((warning) => ({ ...warning, open: false }))}
+      />
       <LibraryDemandBridge />
       <LibraryCaptureGuard library={libraryUi} />
       <LibraryHostProvider coordinator={libraryUi} viewerActive={location.pathname === "/app/analyzer"}>

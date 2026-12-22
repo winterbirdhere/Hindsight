@@ -38,11 +38,21 @@ const rendererAppDevPort = 4200;
 const desktopFrontendFile = (fileName: string) => join(__dirname, "frontend", fileName);
 
 function registerAppShortcuts(frontend: BrowserWindow) {
+  let previewingShortcuts = false;
+  frontend.webContents.on("ipc-message", (event, channel, active) => {
+    if (channel === "previewingShortcuts" && event.senderFrame === frontend.webContents.mainFrame &&
+        typeof active === "boolean") previewingShortcuts = active;
+  });
+  frontend.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) previewingShortcuts = false;
+  });
   frontend.webContents.on("before-input-event", (event, input) => {
     if (input.type !== "keyDown" || input.isAutoRepeat || input.alt) return;
 
     const key = input.key.toLowerCase();
     if (key === "f2" && !input.control && !input.meta && !input.shift) {
+      // Help needs the actual keydown so it can light the F2 key.
+      if (previewingShortcuts) return;
       event.preventDefault();
       void openReplay();
       return;
@@ -164,7 +174,17 @@ function handleActivate() {
 
   // Make sure that it's only started once
   const isLocked = app.requestSingleInstanceLock();
-  if (!isLocked) app.quit();
+  if (!isLocked) {
+    app.quit();
+    return;
+  }
+  app.on("second-instance", () => {
+    const frontend = windows.frontend;
+    if (!frontend || frontend.isDestroyed()) return;
+    if (frontend.isMinimized()) frontend.restore();
+    frontend.show();
+    frontend.focus();
+  });
 
   // Required for `electron.Notification` to work
   app.setAppUserModelId("dev.hindsight.app");

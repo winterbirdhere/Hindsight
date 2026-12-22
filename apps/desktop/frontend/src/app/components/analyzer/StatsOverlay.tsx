@@ -1,7 +1,8 @@
 import { Box } from "@mui/material";
 import { Fragment } from "react";
 import { useObservable } from "rxjs-hooks";
-import { useReadoutModel } from "../../hooks/readout";
+import { useAutoplayPerformance, useReadoutModel } from "../../hooks/readout";
+import { autoplayColumn, type ReadoutModel } from "../../services/analysis/readout-model";
 import { useCommonManagers } from "../../providers/TheaterProvider";
 import { STATS_OVERLAY } from "../../screens/analyzer/analyzer-layout";
 import { REWIND_COLORS, REWIND_FONTS } from "../../styles/tokens";
@@ -15,11 +16,43 @@ const SHADED_TEXT_SHADOW = statsTextShadowCss(true);
 const OUTLINED_TEXT_SHADOW = statsTextShadowCss(false);
 
 /** Live stats in the art margin left of the playfield (README §4.1). The live stage reserves its strip; the shell hides it only when the stage is under 460 px wide. */
-export function StatsOverlay() {
-  const model = useReadoutModel();
+/** `top` is in the column's own, unscaled CSS px; Split passes a value that lands it below the stage label. */
+/** Autoplay has a perfect pp projection. Only B-only view also needs the shared stars. */
+/** `shadeTop` (same px) starts the shade lower, fading in down to `top`: Split keeps it off the stage label. */
+export function StatsOverlay({ secondary = false, autoplay = false, split = false, top = STATS_OVERLAY.top, shadeTop }: {
+  secondary?: boolean;
+  autoplay?: boolean;
+  split?: boolean;
+  top?: number;
+  shadeTop?: number;
+}) {
+  const place = { top, shadeTop };
+  return autoplay ? <AutoplayStats place={place} split={split} /> : <ReplayStats secondary={secondary} place={place} />;
+}
+
+interface Place {
+  top: number;
+  shadeTop?: number;
+}
+
+function ReplayStats({ secondary, place }: { secondary: boolean; place: Place }) {
+  const model = useReadoutModel(secondary);
+  return model ? <StatsColumn label={secondary ? "Replay B stats" : "Replay stats"} model={model} place={place} /> : null;
+}
+
+function AutoplayStats({ place, split }: { place: Place; split: boolean }) {
+  const performance = autoplayColumn(useAutoplayPerformance(), split);
+  return performance ? <StatsColumn label="Autoplay stats" model={{ performance, rows: [], judgements: [] }} place={place} /> : null;
+}
+
+function StatsColumn({ label, model, place: { top, shadeTop } }: {
+  label: string;
+  model: Pick<ReadoutModel, "performance" | "rows" | "judgements">;
+  place: Place;
+}) {
+  const fadeIn = shadeTop === undefined ? undefined : `linear-gradient(to bottom, transparent, #000 ${Math.max(0, top - shadeTop)}px)`;
   const { beatmapBackgroundSettingsStore } = useCommonManagers();
   const { statsShade } = useObservable(() => beatmapBackgroundSettingsStore.settings$, beatmapBackgroundSettingsStore.settings);
-  if (!model) return null;
   // Without the shade the grey labels go one step brighter.
   const quiet = statsShade ? REWIND_COLORS.textSecondary : REWIND_COLORS.textBright;
   const { performance, rows, judgements } = model;
@@ -83,9 +116,10 @@ export function StatsOverlay() {
         sx={{
           position: "absolute",
           left: 0,
-          top: 0,
+          top: shadeTop ?? 0,
           bottom: 0,
           width: 150,
+          ...(fadeIn && { maskImage: fadeIn, WebkitMaskImage: fadeIn }),
           zIndex: 1,
           pointerEvents: "none",
           background: "linear-gradient(90deg, rgba(12,12,14,0.8), rgba(12,12,14,0.55) 72%, rgba(12,12,14,0))",
@@ -93,11 +127,11 @@ export function StatsOverlay() {
       />}
       <Box
         component="aside"
-        aria-label="Replay stats"
+        aria-label={label}
         sx={{
           position: "absolute",
           left: STATS_OVERLAY.left,
-          top: STATS_OVERLAY.top,
+          top,
           width: STATS_OVERLAY.width,
           zIndex: 2,
           display: "flex",
