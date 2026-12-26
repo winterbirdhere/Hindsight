@@ -9,6 +9,8 @@ import { preventPointerFocus } from "../../utils/focus";
 import { FULL_MAP_MOD_ICONS } from "../../../assets/full-map-mod-icons";
 import { REWIND_COLORS } from "../../styles/tokens";
 import { AudioIcon, AudioMutedIcon } from "./icons";
+import { useUpdates } from "../../hooks/updates";
+import { UpdateDot } from "../settings/UpdateDot";
 
 export const centerUp = {
   anchorOrigin: {
@@ -182,17 +184,21 @@ export function HiddenButton() {
   );
 }
 
-/** Settings: shows Settings in the inspector, or returns to the incidents. It is off while a clip is exporting. */
+/**
+ * Settings: shows Settings in the inspector, or returns to the incidents. It is off while a clip is exporting.
+ * A dot marks a newer version of Hindsight until the player has seen it in Settings → General.
+ */
 export function SettingsButton() {
   const { mode, locked, toggleSettings } = useInspector();
   const open = mode === "settings";
   const labelHidden = useDockLabelsHidden();
+  const { unseen, availableVersion } = useUpdates();
   return (
     <Button
       size="small"
       aria-label="Settings"
       // The label is its own explanation; with only the icon showing, the title is.
-      title={labelHidden ? "Settings" : undefined}
+      title={unseen ? `Hindsight ${availableVersion} is available` : labelHidden ? "Settings" : undefined}
       startIcon={<SettingsOutlined />}
       disabled={locked}
       onClick={toggleSettings}
@@ -200,6 +206,8 @@ export function SettingsButton() {
       aria-pressed={open}
       sx={{ ...dockTextButton, ...(open ? dockActiveButton : {}) }}
     >
+      {/* On the upper right corner of the 16 px icon, which starts 8 px in. */}
+      {unseen && <UpdateDot top={4} left={20} />}
       <DockButtonLabel>Settings</DockButtonLabel>
     </Button>
   );

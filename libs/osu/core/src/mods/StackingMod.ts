@@ -26,6 +26,9 @@ const hitTime = (o: StackableHitObject) => hitCircle(o).hitTime;
 const position = (o: StackableHitObject) => hitCircle(o).position;
 const endPosition = (o: StackableHitObject) => (isSlider(o) ? o.endPosition : o.position);
 const endTime = (o: StackableHitObject) => (isSlider(o) ? o.endTime : o.hitTime);
+/** osu! truncates the preempt time and keeps the product as a float. */
+const stackThresholdOf = (o: StackableHitObject, stackLeniency: number) =>
+  float32_mul(Math.trunc(approachDuration(o)), stackLeniency);
 
 function createStackingHeights(hitObjects: OsuHitObject[]) {
   const stackingHeights = new Map<string, number>();
@@ -62,14 +65,15 @@ function newStackingHeights(hitObjects: OsuHitObject[], stackLeniency: number): 
     let objectI = hitObjects[i];
     if (isSpinner(objectI) || H(objectI) !== 0) continue;
 
-    const stackThreshold = approachDuration(objectI) * stackLeniency;
+    const stackThreshold = stackThresholdOf(objectI, stackLeniency);
 
     if (isHitCircle(objectI)) {
       while (--n >= 0) {
         const objectN = hitObjects[n];
-        if (isSpinner(objectN)) break;
+        if (isSpinner(objectN)) continue;
 
-        if (hitTime(objectI) - endTime(objectN) > stackThreshold) break;
+        // Whole milliseconds, as in osu!. The slider branch below compares exact times.
+        if (Math.trunc(hitTime(objectI)) - Math.trunc(endTime(objectN)) > stackThreshold) break;
         if (n < extendedStartIndex) {
           setH(objectN, 0);
           extendedStartIndex = n;
@@ -120,7 +124,7 @@ function oldStackingHeights(hitObjects: OsuHitObject[], stackLeniency: number) {
     let sliderStack = 0;
 
     for (let j = i + 1; j < hitObjects.length; j++) {
-      const stackThreshold = approachDuration(currHitObject) * stackLeniency;
+      const stackThreshold = stackThresholdOf(currHitObject, stackLeniency);
       const nextHitObject = hitObjects[j];
 
       if (isSpinner(nextHitObject)) continue;
@@ -128,14 +132,18 @@ function oldStackingHeights(hitObjects: OsuHitObject[], stackLeniency: number) {
         break;
       }
 
-      const position2 = isSlider(currHitObject) ? currHitObject.endPosition : currHitObject.position;
-      if (Vec2.withinDistance(position(nextHitObject), position(currHitObject), STACK_DISTANCE)) {
+      // The end of the path, even when repeats bring the ball back to the head.
+      const position2 = isSlider(currHitObject)
+        ? Vec2.add(position(currHitObject), currHitObject.path.positionAt(1))
+        : currHitObject.position;
+      // The next object's start, not its end: Stable had not computed the end time yet at this point.
+      if (Vec2.distance(position(nextHitObject), position(currHitObject)) < STACK_DISTANCE) {
         setH(currHitObject, H(currHitObject) + 1);
-        startTime = endTime(nextHitObject);
-      } else if (Vec2.withinDistance(position(nextHitObject), position2, STACK_DISTANCE)) {
+        startTime = hitTime(nextHitObject);
+      } else if (Vec2.distance(position(nextHitObject), position2) < STACK_DISTANCE) {
         sliderStack++;
         setH(nextHitObject, H(nextHitObject) - sliderStack);
-        startTime = endTime(nextHitObject);
+        startTime = hitTime(nextHitObject);
       }
     }
   }

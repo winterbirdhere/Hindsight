@@ -1,4 +1,5 @@
 import { ChildProcess, spawn, SpawnOptions } from "child_process";
+import { statSync } from "fs";
 import { open, rename } from "fs/promises";
 import { isAbsolute } from "path";
 import { ClipExportVideo, MAX_CLIP_FRAME_CHUNK_BYTES, MAX_CLIP_VIDEO_FRAMES } from "../../../shared/clip-export";
@@ -17,6 +18,15 @@ export type ClipFrameEncoderFactory = (
 
 type ProcessFactory = (executable: string, args: string[], options: SpawnOptions) => ChildProcess;
 const PROCESS_IDLE_TIMEOUT_MS = 120_000;
+/** Saving reports no progress while it encodes the sound and moves the index to the front of the file. */
+const SLOWEST_SAVE_BYTES_PER_MS = 5 * 1024;
+const SLOWEST_SAVE_SPEED = 20;
+/**
+ * RGB becomes BT.709, which players assume for HD video. Without this FFmpeg uses BT.601 and every colour shifts.
+ * The tags state the same thing for players that read them.
+ */
+const CLIP_COLOUR_FILTER =
+  "scale=out_color_matrix=bt709:out_range=tv,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
 
 export function validateClipVideo(value: unknown): ClipExportVideo {
   const video = value as Partial<ClipExportVideo> | null;
@@ -75,7 +85,7 @@ class EncodingProcess {
     private readonly signal: AbortSignal,
     private readonly writable: boolean,
     createProcess: ProcessFactory,
-    private readonly idleTimeoutMs: number,
+    private idleTimeoutMs: number,
   ) {
     if (signal.aborted) throw new Error("Clip export cancelled.");
     this.child = createProcess(executable, args, {
@@ -202,7 +212,9 @@ class EncodingProcess {
     this.touch();
   }
 
-  async finish(): Promise<void> {
+  async finish(timeoutMs = this.idleTimeoutMs): Promise<void> {
+    this.idleTimeoutMs = timeoutMs;
+    this.touch();
     if (this.writable && !this.ended) {
       this.inputEnded = true;
       this.child.stdin?.end();
@@ -245,6 +257,13 @@ export class FFmpegClipFrameEncoder implements ClipFrameEncoder {
     return new EncodingProcess(executable, args, this.signal, writable, this.createProcess, this.idleTimeoutMs);
   }
 
+  /** The whole save must fit in one deadline, so allow for the size and length of this clip. */
+  private saveTimeout(): number {
+    const size = statSync(this.videoPath, { throwIfNoEntry: false })?.size ?? 0;
+    const lengthMs = (this.video.frameCount / this.video.fps) * 1000;
+    return this.idleTimeoutMs + size / SLOWEST_SAVE_BYTES_PER_MS + lengthMs / SLOWEST_SAVE_SPEED;
+  }
+
   async append(frameIndex: number, offset: number, data: Buffer): Promise<void> {
     this.checkActive();
     if (this.finishing || this.writing)
@@ -282,6 +301,8 @@ export class FFmpegClipFrameEncoder implements ClipFrameEncoder {
           "-i",
           "pipe:0",
           "-an",
+          "-vf",
+          CLIP_COLOUR_FILTER,
           "-c:v",
           "libx264",
           "-preset",
@@ -334,7 +355,7 @@ export class FFmpegClipFrameEncoder implements ClipFrameEncoder {
     )
       throw new Error("The clip audio input does not match the selected export settings.");
     this.finishing = true;
-    await this.process.finish();
+    await this.process.finish(this.saveTimeout());
     this.checkActive();
     await syncVideo(this.videoPath);
     this.checkActive();
@@ -376,7 +397,7 @@ export class FFmpegClipFrameEncoder implements ClipFrameEncoder {
       ],
       false,
     );
-    await this.mux.finish();
+    await this.mux.finish(this.saveTimeout());
     this.checkActive();
     await syncVideo(output);
     this.checkActive();

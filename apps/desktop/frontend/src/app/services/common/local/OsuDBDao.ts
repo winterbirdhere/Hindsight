@@ -6,6 +6,15 @@ import { BlueprintInfo } from "../../../model/BlueprintInfo";
 import { OsuFolderService } from "./OsuFolderService";
 import { injectable } from "inversify";
 
+/** Undefined when osu! recorded no usable time. The file is then read instead of trusted. */
+function modifiedMs(ticks: DBBeatmap["lastModifiedTime"]): number | undefined {
+  try {
+    return ticksToDate(ticks)[0].getTime();
+  } catch {
+    return undefined;
+  }
+}
+
 const mapToBlueprint = (b: DBBeatmap): BlueprintInfo => {
   return {
     md5Hash: b.md5Hash,
@@ -16,6 +25,7 @@ const mapToBlueprint = (b: DBBeatmap): BlueprintInfo => {
     artist: b.artist, // unicode?
     title: b.title,
     creator: b.creator,
+    osuFileModifiedMs: modifiedMs(b.lastModifiedTime),
   };
 };
 

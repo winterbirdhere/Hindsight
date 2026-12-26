@@ -1,6 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell, net } from "electron";
+import { pickReplayFile } from "./replay-picker";
 import { readReplayWithSource, REPLAY_SOURCE_FILE } from "./replay-source";
 import { lookupBeatmap } from "./beatmap-lookup";
+import { checkForUpdate } from "./update-check";
 import { randomUUID } from "crypto";
 import { dirname, extname, join } from "path";
 import { PerformanceWorker } from "./performance-worker";
@@ -30,18 +32,6 @@ async function userSelectFile(defaultPath: string) {
   } else {
     return filePaths[0];
   }
-}
-
-async function userSelectReplayFile(defaultPath: string) {
-  const { canceled, filePaths } = await dialog.showOpenDialog({
-    defaultPath,
-    properties: ["openFile"],
-    filters: [
-      { name: "osu! Replay", extensions: ["osr"] },
-      { name: "All Files", extensions: ["*"] },
-    ],
-  });
-  return canceled || filePaths.length === 0 ? null : filePaths[0];
 }
 
 /** How long the saved folder gets to answer before the dialog opens in Videos instead. */
@@ -223,10 +213,15 @@ export function setupEventListeners(currentOsuFolder: () => string | null = () =
   ipcMain.handle("getPath", (event, type) => getPath(type));
   ipcMain.handle("selectDirectory", (event, defaultPath) => userSelectDirectory(defaultPath));
   ipcMain.handle("selectFile", (event, defaultPath) => userSelectFile(defaultPath));
-  ipcMain.handle("selectReplayFile", (event, defaultPath) => userSelectReplayFile(defaultPath));
+  ipcMain.handle("selectReplayFile", (event, defaultPath) => pickReplayFile(BrowserWindow.fromWebContents(event.sender), defaultPath));
   ipcMain.handle("getPlatform", () => process.platform);
   ipcMain.handle("getAppVersion", () => app.getVersion());
   ipcMain.handle("lookupBeatmap", (_event, checksum) => lookupBeatmap(checksum, app.getVersion()));
+  // A local, unpackaged copy has an old version number, so by itself it never asks.
+  ipcMain.handle("checkForUpdate", (_event, automatic) =>
+    automatic !== false && !app.isPackaged
+      ? Promise.resolve({ status: "UNAVAILABLE" })
+      : checkForUpdate(app.getVersion(), (url, init) => net.fetch(url, init)));
   ipcMain.handle("reboot", () => {
     app.relaunch();
     app.quit();

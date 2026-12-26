@@ -1,16 +1,16 @@
-# Hindsight 0.9.7
+# Hindsight 0.9.8
 
-This archive contains the source for Hindsight 0.9.7. The desktop build targets Windows x64.
+This archive contains the source for Hindsight 0.9.8. The desktop build targets Windows x64.
 
-## What's new since 0.9.6
+## What's new since 0.9.7
 
-- **Compare two plays side by side.** Pick another replay of the same map or use Autoplay as a perfect reference. Swap sides and step through either player's mistakes. Each recording keeps its own Stable or lazer scoring rules.
-- **Export a comparison.** Put both playfields in one MP4 using the first replay's audio and playback rate. When both recorded plays finish, choose **Client** to show each player's Stable or lazer results side by side, or **Hindsight** for one shared card. Swapping sides also swaps the results. Failed plays or missing artwork use the shared card. Autoplay supports the shared card only. Solo and paired Hindsight cards no longer show a logo. Exports keep your music and effects balance even when Hindsight is muted or turned down.
-- **Find recent Stable plays sooner.** The Library can show recent replay files before Stable saves their scores. Quick refresh retries files that were still being written. Compare can open while indexing continues, and returning to the Library preserves your place. If an osu! folder is unavailable, the Library keeps the saved path and identifies the missing folder.
-- **Review plays more accurately.** Native lazer slider-end tracking is closer to recorded results. Accuracy, timing and bias displays are more consistent, and Full-map analysis selects the intended miss. Reconstructed results can still differ from the recording.
-- **Playback and controls.** Arrow keys work after a timeline click. The bracket keys step through incidents, and Next, Previous and Esc respond more reliably. Skin hit images, combo colours and spinners render more consistently.
-
-Stable score database version 20261217 is supported for reading only. Hindsight blocks deletion when it cannot safely check every score source, which can also affect replays from other sources.
+- **Save a Library view.** Give your filters a name and reopen them from the sidebar with the same sort order. In replay details, sort **Plays on this map** and choose a second recording, a replay file or Stable Autoplay to compare with your selected play.
+- **See which tap caused the error.** Turn on **Circle missed notes** under **Display → Misses on the playfield**. Rings mark the tap identified by the analysis. **Show numbers** includes early and late timing in milliseconds and marks notes you never tapped. Each side has its own marks in a comparison. Overlay shows A’s marks.
+- **Hear clips in sync.** Hindsight now builds clip audio from the song and hit sounds against the video timeline. Speed changes in the viewer use the same song processing. Very slow playback can still make sustained notes waver.
+- **Compare results in one frame.** Choose **Client** for a side-by-side export to see a shared map header and each play’s grade, stats and slider errors on one results screen.
+- **Find more Stable plays.** Hindsight reads newer score databases when their layout matches. Rewriting scores remains blocked on Stable builds 20261217 and newer. After installing a missing difficulty, use **Sources → Scan now** to reconnect it to a cached play.
+- **Recover your Library.** Hindsight keeps two daily database copies and a copy from before a database update. Back up your full profile to keep saved filters, settings and imported replays too.
+- **Get a heads-up about updates.** By default the packaged app checks GitHub at startup at most once a day. A dot on **Settings** indicates a newer release. Turn checks off or check manually under **Settings → General → Updates**. Hindsight never downloads or installs an update for you.
 
 ## Changes since 0.1.1
 

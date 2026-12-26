@@ -2,6 +2,7 @@ import { mkdir, lstat } from "fs/promises";
 import { lstatSync } from "fs";
 import { join, isAbsolute, resolve } from "path";
 import type { LibrarySourceRegistration, LibraryUpdateMode, LibraryImportSummary, LibraryStatus } from "../../../../shared/replay-library";
+import { backUpBeforeUpgrade, isDamagedDatabase, LibraryBackupSchedule } from "./library-backup";
 import { LibraryStore, LibraryLocationCursor, LibraryLocationTicket, LibraryLocationRefresh, LibraryMapTicket, LibraryAnalysisLease } from "./library-store";
 import { LibraryScanCoordinator, SourceScanAdapter, SourceScanOptions } from "./library-scan-coordinator";
 import { ReplayImporter, ImportResult } from "./import-replays";
@@ -85,6 +86,7 @@ export class LibraryService {
   private publishedResourceRevision?:string;
   private identityTurn=true;
   private viewerDemand=false;
+  private readonly backups:LibraryBackupSchedule;
   private originSnapshot: LibraryOriginSnapshot;
   private readonly mapErrors = new Map<string, string>();
   private readonly quickResults = new Map<string, Pick<LibraryStatus["sources"][number], "quickState" | "quickError">>();
@@ -112,11 +114,19 @@ export class LibraryService {
     // Required origin snapshot is bounded/cancellable, but never waits for viewer demand. Long
     // cached-row reconciliation is separate from metadata readiness and owns its own gate.
     const snapshot = await readLibraryOrigins(config.originFile, signal);
-    const service = new LibraryService(config, snapshot,nativeAdmission);
+    await backUpBeforeUpgrade(config.directory, undefined, signal);
+    let service: LibraryService;
+    try { service = new LibraryService(config, snapshot,nativeAdmission); }
+    catch (error) {
+      if (!isDamagedDatabase(error)) throw error;
+      console.error("The Library database is damaged", error);
+      throw new Error(`The Library database is damaged. Close Hindsight and restore a copy from ${join(config.directory, "backups")}.`);
+    }
     try {
       onCreated(service);
       signal?.throwIfAborted();
       service.indexMaintenance.wake();
+      service.backups.start();
       if (!service.store.hasPendingImports()) { service.importRecovery.state = "complete"; service.origins.start(); return service; }
       const abort = () => service.importAbort.abort();
       signal?.addEventListener("abort", abort, { once: true });
@@ -149,6 +159,7 @@ export class LibraryService {
     this.brokeredNative=!!nativeAdmission;
     this.store = new LibraryStore(join(config.directory, "library.sqlite"), config.sessionId, sha => this.originSnapshot.state === "error"
       ? { client: "unknown", provenance: "unavailable" } : this.originSnapshot.entries.get(sha));
+    this.backups = new LibraryBackupSchedule(config.directory, () => this.viewerDemand || this.deletionHeld || this.rebuilds.busy);
     this.metricApi = new LibraryMetricApi(this.store.metrics);
     this.preparationApi = new LibraryPreparationApi(this.store.preparations);
     this.queryApi=new LibraryQueryApi(this.store.createQueryReader());
@@ -512,6 +523,9 @@ export class LibraryService {
     if(this.nativeMapDrainFailure)throw this.nativeMapDrainFailure;
     if(!registration||!this.store.sourceEnabled(registration.id))return undefined;
     this.store.nativeMaps.synchronize(registration.id,source);
+    // A Stable-only install still has an automatic lazer registration. Its
+    // absence must not replace the actual result of the Stable map lookup.
+    if(!source && this.optionalNativeAbsent(registration.id))return undefined;
     if(!source)throw Error("Configured native chart source unavailable");
     if(this.rebuilds.busy||this.deletionHeld)throw Error("Native chart source is busy");
     return source;
@@ -654,8 +668,9 @@ export class LibraryService {
       this.importAbort.abort();
       this.closing = (async () => {
         try {
+          const backups = this.backups.close();
           await this.deletionCoordinator.close();
-          const outcomes = await Promise.allSettled([this.drainNativeMapRequests(),this.recovery,this.rebuilds.close(),this.scans.close(),this.native.close(),this.submissionDecoder.close(),this.sourceWatch.close(),this.origins.close(),this.indexMaintenance.close(),this.updates.idle(),...this.imports]);
+          const outcomes = await Promise.allSettled([backups,this.drainNativeMapRequests(),this.recovery,this.rebuilds.close(),this.scans.close(),this.native.close(),this.submissionDecoder.close(),this.sourceWatch.close(),this.origins.close(),this.indexMaintenance.close(),this.updates.idle(),...this.imports]);
           const failure = outcomes.find(outcome => outcome.status === "rejected" && outcome.reason?.name !== "AbortError");
           if (failure?.status === "rejected") throw failure.reason;
         }

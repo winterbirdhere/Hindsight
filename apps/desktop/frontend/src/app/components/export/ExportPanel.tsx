@@ -359,7 +359,8 @@ function ExportSetup({ state, run, savedNote }: { state: ClipRecorderState; run?
   const secondary = !split && layout?.mode === "secondary" && pair?.status === "READY";
   const needsPair = splitSelected || secondary;
   // A split export has its own choice. Switching back to one player restores Client, Hindsight or Off.
-  const [splitScreen, setSplitScreen] = useState(clipSettings.endScreen);
+  const splitScreen =
+    useObservable(() => clipExportSettingsStore.splitEndScreen$, undefined) ?? clipSettings.endScreen;
   const autoplay = split && pair?.status === "READY" && pair.sourceKind === "autoplay-reference";
   const screenChoice = split
     ? autoplay && splitScreen === "client" ? "hindsight" : splitScreen
@@ -853,7 +854,7 @@ function ExportSetup({ state, run, savedNote }: { state: ClipRecorderState; run?
               options={autoplay ? END_SCREEN_CHOICES.filter(item => item.value !== "client") : END_SCREEN_CHOICES}
               disabled={locked || secondary || !clipReachesEnd}
               onChange={(next) => {
-                if (split) return setSplitScreen(next);
+                if (split) return clipExportSettingsStore.splitEndScreen$.next(next);
                 clipExportSettingsStore.changeSettings((settings) => {
                   settings.endScreen = next;
                 });
@@ -901,7 +902,7 @@ function ExportSetup({ state, run, savedNote }: { state: ClipRecorderState; run?
             ) : split && clientPair ? (
               <strong style={{ display: "block" }}>
                 {(layout?.swapped ? [1, 0] : [0, 1])
-                  .map(i => `${i ? "B" : "A"} · osu!${clientPair[i].client}`).join("  /  ")}
+                  .map(i => `${i ? "B" : "A"} · ${clientPair[i].client === "stable" ? "Stable" : "lazer"}`).join("  /  ")}
               </strong>
             ) : split && resolution.fallback ? (
               <>Using the paired Hindsight card for both plays because {SAVED_FALLBACK_REASONS[resolution.fallback]}

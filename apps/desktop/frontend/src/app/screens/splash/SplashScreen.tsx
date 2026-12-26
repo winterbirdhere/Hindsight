@@ -1,14 +1,15 @@
-import { Box } from "@mui/material";
+import { Box, ButtonBase } from "@mui/material";
 import { useLayoutEffect, useRef, useState } from "react";
 import { RewindLogo } from "../../components/logo/RewindLogo";
 import { startupCaption, STARTUP_STEPS, StartupProgress } from "../../services/startup/startup-steps";
 import { REWIND_COLORS, REWIND_FONTS } from "../../styles/tokens";
+import { quietTextButton } from "../../components/analyzer/incident-format";
 import { markSplashLeft, recordSplashLogo } from "./splash-logo-handoff";
 
 const LOGO_SIZE = 220;
 
 /** Card 7a. The bar shows completed startup steps, never a timer. */
-export function SplashScreen({ progress }: { progress: StartupProgress }) {
+export function SplashScreen({ progress, onRetry }: { progress: StartupProgress; onRetry?: () => void }) {
   const { label, counter, fraction } = startupCaption(progress);
   const [logoStart] = useState(() => performance.now());
   const logoBox = useRef<HTMLDivElement>(null);
@@ -57,7 +58,17 @@ export function SplashScreen({ progress }: { progress: StartupProgress }) {
           >
             Hindsight
           </Box>
-          <Box sx={{ width: 240 }}>
+          {progress.failed ? (
+            <Box
+              role="alert"
+              sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "8px", fontSize: 13, color: REWIND_COLORS.textSecondary }}
+            >
+              <span>Hindsight couldn’t start. It stopped at “{label}”.</span>
+              <ButtonBase onClick={onRetry} sx={quietTextButton}>
+                Try again
+              </ButtonBase>
+            </Box>
+          ) : <Box sx={{ width: 240 }}>
             <Box
               role="progressbar"
               aria-label="Starting Hindsight"
@@ -90,7 +101,7 @@ export function SplashScreen({ progress }: { progress: StartupProgress }) {
                 {counter}
               </Box>
             </Box>
-          </Box>
+          </Box>}
         </Box>
       </Box>
     </Box>

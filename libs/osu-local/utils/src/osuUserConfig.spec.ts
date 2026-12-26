@@ -15,6 +15,7 @@ VolumeMusic = 30
 Skin = - Amaestric [1.1]
 SkinWithSpaceAtTheEnd = WhiteCat 1.0\u0020
 
+SkinWithSeparator = a = b
 # Comment = Should Be Ignored
 `;
   // \u0020 is the explicit space character
@@ -27,5 +28,6 @@ SkinWithSpaceAtTheEnd = WhiteCat 1.0\u0020
   expect(records["VolumeMusic"]).toEqual("30");
   expect(records["Skin"]).toEqual("- Amaestric [1.1]");
   expect(records["SkinWithSpaceAtTheEnd"]).toEqual("WhiteCat 1.0 ");
+  expect(records["SkinWithSeparator"]).toEqual("a = b");
   expect(records["Comment"]).toBeUndefined();
 });

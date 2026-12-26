@@ -23,6 +23,9 @@ import { HitSampleInfo } from "../audio/HitSampleInfo";
 import { SampleControlPoint } from "./ControlPoints/SampleControlPoint";
 import { StableSliderTiming, stableSliderTimingParameters } from "../gameplay/StableSliderTiming";
 
+/** Lazer's CONTROL_POINT_LENIENCY: a timing point slightly after a sound still sets its bank and volume. */
+const SAMPLE_POINT_LENIENCY_MS = 5;
+
 function copyPosition({ x, y }: Position): Position {
   return { x, y };
 }
@@ -38,6 +41,7 @@ function resolvedSamples(samples: readonly HitSampleInfo[], samplePoint: SampleC
         sample.volume || samplePoint.sampleVolume,
         sample.customFilename,
         sample.customSampleBank || samplePoint.customSampleBank,
+        sample.isLayered,
       ),
   );
 }
@@ -55,7 +59,10 @@ function createHitCircle(
   hitCircle.hitTime = hitCircleSettings.time;
   hitCircle.scale = circleSizeToScale(beatmapDifficulty.circleSize);
   hitCircle.approachDuration = approachRateToApproachDuration(beatmapDifficulty.approachRate);
-  hitCircle.samples = resolvedSamples(hitCircleSettings.samples, controlPointInfo.samplePointAt(hitCircle.hitTime));
+  hitCircle.samples = resolvedSamples(
+    hitCircleSettings.samples,
+    controlPointInfo.samplePointAt(hitCircle.hitTime + SAMPLE_POINT_LENIENCY_MS),
+  );
   return hitCircle;
 }
 
@@ -123,6 +130,7 @@ function createSlider(
   controlPointInfo: ControlPointInfo,
   difficulty: BeatmapDifficulty,
   beatmapVersion: number,
+  isLazer: boolean,
 ): Slider {
   const approachDuration = approachRateToApproachDuration(difficulty.approachRate);
   const scale = circleSizeToScale(difficulty.circleSize);
@@ -151,16 +159,19 @@ function createSlider(
   // Before v8, inherited slider velocity changed duration but not tick spacing.
   // Native Lazer's legacy decoder preserves that grid, as Stable does below.
   if (beatmapVersion < 8) slider.tickDistance /= difficultyPoint.speedMultiplier;
-  slider.path = new SliderPath(copyPathPoints(sliderSettings.pathPoints), sliderSettings.length);
+  slider.path = new SliderPath(copyPathPoints(sliderSettings.pathPoints), sliderSettings.length, isLazer);
   slider.sampleControlPointInfo = controlPointInfo;
   slider.nodeSamples = Array.from({ length: slider.spanCount + 1 }, (_, edgeIndex) => {
     const edgeTime = slider.startTime + edgeIndex * slider.spanDuration;
     return resolvedSamples(
       sliderSettings.nodeSamples[edgeIndex] ?? sliderSettings.samples,
-      controlPointInfo.samplePointAt(edgeTime),
+      controlPointInfo.samplePointAt(edgeTime + SAMPLE_POINT_LENIENCY_MS),
     );
   });
-  slider.loopSamples = resolvedSamples(sliderSettings.loopSamples, controlPointInfo.samplePointAt(slider.startTime));
+  slider.loopSamples = resolvedSamples(
+    sliderSettings.loopSamples,
+    controlPointInfo.samplePointAt(slider.startTime + SAMPLE_POINT_LENIENCY_MS + 1),
+  );
   slider.head.samples = slider.nodeSamples[0]?.map((sample) => ({ ...sample })) ?? [];
   slider.checkPoints = createSliderCheckPoints(slider);
   return slider;
@@ -178,7 +189,10 @@ function createSpinner(
   spinner.duration = settings.duration;
   spinner.approachDuration = approachRateToApproachDuration(difficulty.approachRate);
   spinner.fadeInDuration = 400 * Math.min(1, spinner.approachDuration / 450);
-  spinner.samples = resolvedSamples(settings.samples, controlPointInfo.samplePointAt(spinner.endTime));
+  spinner.samples = resolvedSamples(
+    settings.samples,
+    controlPointInfo.samplePointAt(spinner.endTime + SAMPLE_POINT_LENIENCY_MS),
+  );
   spinner.applyLazerDefaults(difficulty.overallDifficulty);
   return spinner;
 }
@@ -189,6 +203,7 @@ function createStaticHitObject(
   controlPointInfo: ControlPointInfo,
   beatmapDifficulty: BeatmapDifficulty,
   beatmapVersion: number,
+  isLazer: boolean,
 ): OsuHitObject {
   switch (hitObjectSetting.type) {
     case "HIT_CIRCLE":
@@ -205,6 +220,7 @@ function createStaticHitObject(
         controlPointInfo,
         beatmapDifficulty,
         beatmapVersion,
+        isLazer,
       );
     case "SPINNER":
       return createSpinner(index.toString(), hitObjectSetting as SpinnerSettings, controlPointInfo, beatmapDifficulty);
@@ -250,6 +266,7 @@ function findDifficultyApplier(mods: OsuClassicMod[]): BeatmapDifficultyAdjuster
 interface BeatmapBuilderOptions {
   addStacking: boolean;
   mods: OsuClassicMod[];
+  /** Present, even when empty, only for replays recorded in osu!lazer. */
   lazerMods?: readonly LazerMod[];
 }
 
@@ -271,6 +288,7 @@ const defaultBeatmapBuilderOptions: BeatmapBuilderOptions = {
 export function buildBeatmap(bluePrint: Blueprint, options?: Partial<BeatmapBuilderOptions>): Beatmap {
   const { beatmapVersion, stackLeniency } = bluePrint.blueprintInfo;
   const { mods, addStacking, lazerMods = [] } = { ...defaultBeatmapBuilderOptions, ...options };
+  const isLazer = options?.lazerMods !== undefined;
   const lazerSettings = resolveLazerModSettings(lazerMods);
   // DA is incompatible with HR/EZ in lazer. Its explicit values override the
   // original map, and must be in place before size, preempt and stacking.
@@ -284,7 +302,7 @@ export function buildBeatmap(bluePrint: Blueprint, options?: Partial<BeatmapBuil
   };
 
   const hitObjects: OsuHitObject[] = bluePrint.hitObjectSettings.map((setting, index) =>
-    createStaticHitObject(index, setting, bluePrint.controlPointInfo, finalDifficulty, beatmapVersion),
+    createStaticHitObject(index, setting, bluePrint.controlPointInfo, finalDifficulty, beatmapVersion, isLazer),
   );
   for (const object of hitObjects) {
     if (object instanceof Slider) object.stableGeometryVersion = beatmapVersion;

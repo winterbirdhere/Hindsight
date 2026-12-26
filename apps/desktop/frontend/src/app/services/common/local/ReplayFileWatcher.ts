@@ -43,6 +43,8 @@ export class ReplayFileWatcher {
       awaitWriteFinish: { stabilityThreshold: 500, pollInterval: 100 },
     });
     this.watcher = watcher;
+    // For example a disconnected drive. Without a listener this error would stop the window.
+    watcher.on("error", (error) => console.warn(`Could not watch the replay folder: ${folder}`, error));
     watcher.on("add", (path) => {
       if (this.watcher !== watcher || !path.toLowerCase().endsWith(".osr")) {
         return;

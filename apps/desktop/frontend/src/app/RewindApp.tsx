@@ -10,7 +10,7 @@ import { Analyzer } from "./screens/analyzer/Analyzer";
 import { SetupScreen } from "./screens/setup/SetupScreen";
 import { ScreenshotProvider, useScreenshot } from "./hooks/screenshot";
 import { releaseActiveActivationFocus } from "./utils/focus";
-import type { StartupProgress } from "./services/startup/startup-steps";
+import { STARTUP_STEPS, type StartupProgress } from "./services/startup/startup-steps";
 import { LibraryDemandBridge } from "./services/library/LibraryDemandBridge";
 import { LibraryHostProvider, LibraryScreenSwitch, useLibraryUi, usePrefersReducedMotion } from "./components/replay-library-host";
 import { readSetupLogo } from "./screens/setup/setup-logo-handoff";
@@ -57,6 +57,7 @@ export function RewindApp() {
   const [notice, setNotice] = useState("");
   const [folderWarning, setFolderWarning] = useState({ open: false, folder: "" });
   const [startup, setStartup] = useState<StartupProgress>({ stepIndex: 0 });
+  const retryStartup = useRef<(() => void) | undefined>(undefined);
   const libraryUi = useMemo(() => {
     const resources = new LibraryPassiveResourceClient({
       resource: (request) => frontendAPI.libraryPassiveResource(request),
@@ -74,8 +75,12 @@ export function RewindApp() {
       revealFile: (id) => resources.revealFile(id),
       invalidateResources: (options) => resources.invalidate(options),
       disposeResources: () => resources.dispose(),
-      compareReplay: async (id) => {
-        const state = await theater.analyzer.scenarioManager.loadComparisonReplay(id, true);
+      chooseComparisonFile: () => frontendAPI.selectReplayFile(theater.analyzer.osuFolderService.replaysFolder$.getValue()),
+      compareReplay: async (target) => {
+        const manager = theater.analyzer.scenarioManager;
+        const state = typeof target === "string" ? await manager.loadComparisonReplay(target, true)
+          : target.kind === "file" ? await manager.loadComparisonReplay(target.path)
+          : manager.compareWithAutoplayReference();
         if (!state) return "cancelled" as const;
         if (state.status !== "READY") {
           throw new Error(state.status === "ERROR" ? state.message : "The comparison was interrupted.");
@@ -163,7 +168,13 @@ export function RewindApp() {
         const opened = await theater.analyzer.loadReplay(file);
         if (opened !== false && !theater.analyzer.scenarioManager?.externalReplayCommitted$) libraryUi.setExternalReplay();
       } catch (error) {
-        if (active) console.error("Could not open replay", error);
+        if (!active) return;
+        console.error("Could not open replay", error);
+        if (request !== replayRequest) return;
+        setNotice(`Couldn’t open the replay. ${error instanceof Error ? error.message : ""}`.trim());
+        // Startup gave way to this replay. If the splash is still up, nothing else would move it on.
+        replayRequest = 0;
+        setStartup((progress) => (progress.stepIndex < STARTUP_STEPS.length ? { ...progress, failed: true } : progress));
       }
     };
     const onManualReplayOpen = (_event: IpcRendererEvent, file: string) => void openReplay(file);
@@ -225,9 +236,16 @@ export function RewindApp() {
       const folder = theater.analyzer.osuFolderService.getOsuFolder();
       if (route === "/app/library" && folder) setFolderWarning({ open: true, folder });
     }
-    void initialize().catch((error) => {
-      if (active) console.error("Could not initialize Hindsight", error);
+    const start = () => void initialize().catch((error) => {
+      if (!active) return;
+      console.error("Could not initialize Hindsight", error);
+      if (replayRequest === 0) setStartup((progress) => ({ ...progress, failed: true }));
     });
+    retryStartup.current = () => {
+      setStartup({ stepIndex: 0 });
+      start();
+    };
+    start();
 
     return () => {
       active = false;
@@ -254,7 +272,7 @@ export function RewindApp() {
       <LibraryCaptureGuard library={libraryUi} />
       <LibraryHostProvider coordinator={libraryUi} viewerActive={location.pathname === "/app/analyzer"}>
         <Routes>
-          <Route index element={<SplashScreen progress={startup} />} />
+          <Route index element={<SplashScreen progress={startup} onRetry={() => retryStartup.current?.()} />} />
           <Route path={"setup"} element={<SetupScreen />} />
           <Route path={"app"} element={<NormalView />}>
             <Route path={"home"} element={<HomeScreen />} />

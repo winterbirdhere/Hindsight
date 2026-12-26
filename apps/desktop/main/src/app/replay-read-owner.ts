@@ -16,7 +16,9 @@ export class ReplayReadOwner {
   private closed = false;
   private cleanupFailure?: Error;
   private closing?: Promise<void>;
-  constructor(private readonly spawn: () => Thread = () => new Worker(join(__dirname, "replay-read-worker.js"))) {}
+  // A replay that unpacks without end stops its own thread, never the app.
+  constructor(private readonly spawn: () => Thread = () =>
+    new Worker(join(__dirname, "replay-read-worker.js"), { resourceLimits: { maxOldGenerationSizeMb: 2048 } })) {}
 
   read<T>(owner: number, work: Work<T>): Promise<T> {
     if (this.cleanupFailure) return Promise.reject(this.cleanupFailure);

@@ -1,19 +1,18 @@
 import { Box } from "@mui/material";
-import { ReactNode, useId } from "react";
+import { ReactNode, useId, useRef } from "react";
 import { useObservable } from "rxjs-hooks";
 import { DisplayTarget, useInspector } from "../../providers/InspectorProvider";
 import { useAnalysisApp } from "../../providers/TheaterProvider";
 import type { ErrorPanelOpening } from "../../services/analysis/inspector-layout-settings";
 import { canOverlayComparison } from "../../services/analysis/clip-export-settings";
 import type {
-  ErrorOutlineMode,
   KeyOverlayLength,
   ReplayDisplaySettings,
   ReplayDisplayToggleKey,
 } from "../../services/analysis/replay-display-settings";
 import { UR_BAR_PERCENT, urBarPercentToScale, urBarScaleToPercent } from "../../services/common/hit-error-bar";
 import { REWIND_COLORS, REWIND_FONTS } from "../../styles/tokens";
-import { Segmented, SettingsSection, SliderRow, TextToggle, ToggleRow, ValueRow } from "./controls";
+import { Segmented, SettingsSection, SliderRow, SwitchRow, TextToggle, ToggleRow, ValueRow } from "./controls";
 import { DisplaySectionId, displaySections, displayToggles } from "./display-rows";
 
 const TARGET_OPTIONS: ReadonlyArray<{ value: DisplayTarget; label: string }> = [
@@ -23,11 +22,6 @@ const TARGET_OPTIONS: ReadonlyArray<{ value: DisplayTarget; label: string }> = [
 const ERROR_CAUSE_OPTIONS: ReadonlyArray<{ value: ReplayDisplaySettings["errorCauseDisplay"]; label: string }> = [
   { value: "concise", label: "Concise" },
   { value: "brief", label: "Brief" },
-];
-const ERROR_OUTLINE_OPTIONS: ReadonlyArray<{ value: ErrorOutlineMode; label: string }> = [
-  { value: "off", label: "Off" },
-  { value: "selected", label: "Selected" },
-  { value: "all", label: "All" },
 ];
 const KEY_OVERLAY_LENGTH_OPTIONS: ReadonlyArray<{ value: KeyOverlayLength; label: string }> = [
   { value: "short", label: "Short" },
@@ -127,34 +121,6 @@ export function DisplayTab() {
         />
       </>
     ),
-    // The rings on the playfield belong to the viewer; a clip never draws them.
-    gameplayHud: clip ? null : (
-      <>
-        <ValueRow label="Error outline">
-          <Segmented
-            label="Error outline"
-            value={settings.errorOutline}
-            options={ERROR_OUTLINE_OPTIONS}
-            onChange={(next) => edit((draft) => void (draft.errorOutline = next))}
-          />
-        </ValueRow>
-        {/* What goes with a ring: the cursor's path and the object's own taps, then the number beside each tap. */}
-        <ToggleRow>
-          <TextToggle
-            label="Miss trail"
-            checked={settings.missTrailEnabled}
-            disabled={settings.errorOutline === "off"}
-            onChange={(next) => setToggle("missTrailEnabled", next)}
-          />
-          <TextToggle
-            label="Tap numbers"
-            checked={settings.tapNumbersEnabled}
-            disabled={settings.errorOutline === "off" || !settings.missTrailEnabled}
-            onChange={(next) => setToggle("tapNumbersEnabled", next)}
-          />
-        </ToggleRow>
-      </>
-    ),
     timelineMarks: (
       <Box
         component="p"
@@ -206,6 +172,8 @@ export function DisplayTab() {
           </ToggleRow>
         </SettingsSection>
       )}
+      {/* The rings on the playfield belong to the viewer; a clip never draws them. */}
+      {!clip && <PlayfieldMissesSection />}
       {sections.map((section) => (
         <SettingsSection key={section} label={SECTION_LABELS[section]} variant="toggles" last={section === lastSection}>
           {section === "cursors" ? (
@@ -240,10 +208,50 @@ export function DisplayTab() {
   );
 }
 
+/**
+ * The error outline and what goes with it. A switch that would do nothing is left out rather than dimmed: a dimmed one
+ * that is still on reads as half on.
+ */
+function PlayfieldMissesSection() {
+  const { replayDisplaySettingsStore: store } = useAnalysisApp();
+  const { errorOutline, missTrailEnabled, tapNumbersEnabled } = useObservable(() => store.settings$, store.settings);
+  const ring = errorOutline !== "off";
+  return (
+    <SettingsSection label="Misses on the playfield">
+      <SwitchRow
+        label="Circle missed notes"
+        hint="Shows a ring on misses and slider breaks while the replay plays."
+        checked={ring}
+        onChange={(next) => store.changeSettings((draft) => void (draft.errorOutline = next ? "all" : "off"))}
+      />
+      {ring && (
+        <Box sx={{ pl: "16px" }}>
+          <SwitchRow
+            label="Show cursor path and taps"
+            hint="How the cursor moved and where it tapped."
+            checked={missTrailEnabled}
+            onChange={(next) => store.changeSettings((draft) => void (draft.missTrailEnabled = next))}
+          />
+          {/* The numbers stand beside the taps. */}
+          {missTrailEnabled && (
+            <SwitchRow
+              label="Show numbers"
+              hint="How early, late or far off the tap was, or “no tap”."
+              checked={tapNumbersEnabled}
+              onChange={(next) => store.changeSettings((draft) => void (draft.tapNumbersEnabled = next))}
+            />
+          )}
+        </Box>
+      )}
+    </SettingsSection>
+  );
+}
+
 function ErrorPanelSetting() {
   const { inspectorLayoutSettingsStore: store } = useAnalysisApp();
   const { autoOpen = "remember" } = useObservable(() => store.settings$, store.settings);
   const hint = useId();
+  const byPointer = useRef(false);
   return (
     <>
       <ValueRow label="Show error sidebar">
@@ -252,9 +260,13 @@ function ErrorPanelSetting() {
           aria-label="Show error sidebar"
           aria-describedby={hint}
           value={autoOpen}
+          onPointerDown={() => { byPointer.current = true; }}
+          onKeyDown={() => { byPointer.current = false; }}
           onChange={(event) => {
             const next = event.target.value as ErrorPanelOpening;
             store.changeSettings((draft) => { draft.autoOpen = next; });
+            // Like the other controls: after a mouse choice, Space and the arrow keys drive playback again.
+            if (byPointer.current) event.target.blur();
           }}
           sx={{
             colorScheme: "dark", color: REWIND_COLORS.textPrimary, backgroundColor: REWIND_COLORS.control,

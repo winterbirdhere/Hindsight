@@ -22,13 +22,16 @@ import {
   type ReplayCompletion,
 } from "./end-screen/end-screen-plan";
 import { buildEndScreenScore, endScreenClient, findPlayEndMs } from "./end-screen/end-screen-score";
+import { TimingHitIndex } from "../renderers/components/hud/TimingHitIndex";
 import { overlayAt } from "./end-screen/end-screen-motion";
 import { BehaviorSubject, Subscription } from "rxjs";
 import { frontendAPI } from "../../api";
 import { PixiRendererManager } from "../renderers/PixiRendererManager";
 import { AnalysisStage } from "../renderers/components/stage/AnalysisStage";
 import { GameLoop } from "../common/game/GameLoop";
-import { AudioCaptureSession, AudioEngine } from "../common/audio/AudioEngine";
+import { AudioEngine } from "../common/audio/AudioEngine";
+import { CLIP_SOUND_FRAME_BYTES, clipSoundBlocks, ClipSoundRange } from "../common/audio/clip-sound";
+import { HitSoundEngine } from "../common/audio/HitSoundEngine";
 import { GameplayClock } from "../common/game/GameplayClock";
 import { BeatmapBackgroundSettingsStore } from "../common/beatmap-background";
 import { GameSimulator } from "../common/game/GameSimulator";
@@ -38,7 +41,6 @@ import { ReplayDisplaySettings, ReplayDisplaySettingsStore } from "../analysis/r
 import { ClipExportRenderer } from "./ClipExportRenderer";
 import {
   createClipFramePlan,
-  ClipChunkWriter,
   ClipExportFormat,
   ClipExportOptions,
   ClipRecorderState,
@@ -119,6 +121,7 @@ export class ClipRecorder {
     private readonly skinHolder: SkinHolder,
     private readonly skinSettings: SkinSettingsStore,
     private readonly skinLoader: SkinLoader,
+    private readonly hitSounds: HitSoundEngine,
   ) {}
 
   /** Shared with the Export panel so the displayed eligibility and the encoded timeline agree. */
@@ -174,18 +177,31 @@ export class ClipRecorder {
       stableCountsComplete: typeof saved?.countGeki === "number" && typeof saved?.countKatu === "number",
       skinName:
         this.skinHolder.getSkin().config.general.name ||
-        stringToSkinId(this.skinSettings.settings.preferredSkinId).name,
+        this.skinIdOnScreen().name,
     };
+  }
+
+  private skinIdOnScreen() {
+    return this.skinHolder.skinId ?? stringToSkinId(this.skinSettings.settings.preferredSkinId);
   }
 
   private endScreenScore(
     replay: OsuReplay, evidence: EndScreenEvidence, kind: EndScreenKind,
-    simulator = this.simulator, performance = this.performanceTimeline,
+    simulator = this.simulator, performance = this.performanceTimeline, paired = false,
   ) {
     const map = simulator.getPrimaryBeatmap();
     if (!map || evidence.playEndMs === undefined) throw new Error("The replay view changed during export");
     const metadata = this.scenario.getBeatmapMetadata();
-    const ur = Number(simulator.getTimingStatsAt(evidence.playEndMs).ur);
+    let ur: number;
+    if (paired && simulator.getRulesetFocus() !== evidence.client) {
+      // The viewer may be inspecting an alternate ruleset. Keep this result on the recording's clock.
+      const rate = map.gameClockRate;
+      const index = new TimingHitIndex(simulator.getHitsForRuleset(evidence.client), rate, evidence.client === "lazer" ? 1 : rate);
+      const count = index.sampleCount(index.prefixEnd(evidence.playEndMs));
+      ur = count ? Number(index.unstableRate(count)) : NaN;
+    } else {
+      ur = Number(simulator.getTimingStatsAt(evidence.playEndMs).ur);
+    }
     const score = buildEndScreenScore({
       replay,
       completion: evidence.completion,
@@ -199,11 +215,17 @@ export class ClipRecorder {
         maxCombo: theoreticalMaxCombo(map, evidence.client),
       },
       fullMap:
-        kind === "stable"
+        kind === "stable" && !paired
           ? { status: "unavailable", description: "" }
           : performance.fullMap(evidence.client),
       unstableRate: Number.isFinite(ur) ? ur : undefined,
     });
+    if (paired) {
+      const stats = simulator.getFinalScoreStatsForRuleset(evidence.client);
+      if (stats) score.sliderErrors = evidence.client === "stable"
+        ? { breaks: stats.sliderBreakCount, ends: stats.sliderEndMissCount }
+        : { ticks: stats.sliderTickMissCount, ends: stats.sliderEndMissCount };
+    }
     const texture = this.background.texture;
     const resource = texture && texture !== Texture.EMPTY ? texture.baseTexture.resource : undefined;
     if (resource instanceof ImageResource && resource.source instanceof HTMLImageElement)
@@ -248,7 +270,7 @@ export class ClipRecorder {
     if (resolution.kind !== "hindsight") {
       const kind = resolution.kind;
       if (kind === "lazer") await waitForStats();
-      const score = this.endScreenScore(replay, evidence, kind);
+      const score = this.endScreenScore(replay, evidence, kind, this.simulator, this.performanceTimeline, !!resolution.clientPair);
       try {
         const clientAssets = await whileExporting(frontendAPI.loadOsuClientAssets(kind), signal);
         checkView();
@@ -260,7 +282,7 @@ export class ClipRecorder {
         const skinFolders =
           kind === "stable" || other === "stable"
             ? {
-                skin: this.skinLoader.resolveToPath(stringToSkinId(this.skinSettings.settings.preferredSkinId)),
+                skin: this.skinLoader.resolveToPath(this.skinIdOnScreen()),
                 fallback: this.skinLoader.resolveToPath(DEFAULT_REWIND_SKIN_ID),
               }
             : undefined;
@@ -302,8 +324,7 @@ export class ClipRecorder {
   }
 
   getFormat(): ClipExportFormat {
-    // Video is encoded by the bundled native encoder, independent of a display
-    // or MediaRecorder's real-time video throughput.
+    // Video is encoded by the bundled native encoder, independent of a display.
     return { mimeType: "video/mp4", extension: "mp4", label: "MP4 (H.264)" };
   }
 
@@ -373,8 +394,6 @@ export class ClipRecorder {
     let session: { id: string; path: string } | null = null;
     let renderer: ClipExportRenderer | undefined;
     let endScreen: EndScreenRenderer | undefined;
-    let audio: AudioCaptureSession | undefined;
-    let writer: ClipChunkWriter | undefined;
     let offline: ReturnType<GameLoop["beginOfflineCapture"]> | undefined;
     let offlineError: Error | undefined;
     let committed = false;
@@ -382,7 +401,6 @@ export class ClipRecorder {
     let outcome: ClipRecorderState = { status: "cancelled", progress: 0 };
     let abortWrite: Promise<void> | undefined;
     const abortSession = () => {
-      writer?.cancel();
       if (session && !committed && !abortWrite) {
         abortWrite = frontendAPI.abortClipExport(session.id).catch((error) => {
           console.warn("Could not discard clip export", error);
@@ -449,7 +467,7 @@ export class ClipRecorder {
             ? { perfect: true as const, pp: reference?.status === "ready" ? reference.pp : undefined,
                 maxCombo: theoreticalMaxCombo(comparison.playback.beatmap, comparison.ruleset) }
             : other && evidence.secondary && lane.simulator.getPrimaryReplay() === other
-              ? this.endScreenScore(other, evidence.secondary, "hindsight", lane.simulator, lane.performance)
+              ? this.endScreenScore(other, evidence.secondary, "hindsight", lane.simulator, lane.performance, options.endScreen === "client")
               : undefined;
           if (!secondary) throw new Error("The comparison changed during export");
           pair = { secondary, swapped: !!options.swapComparison,
@@ -539,27 +557,12 @@ export class ClipRecorder {
       }
       const recordingSession = session as { id: string; path: string };
       if (options.audio) {
-        audio = this.audioEngine.beginCapture(true);
-        this.clock.seekTo(options.startMs);
-        await this.audioEngine.prepareCapture(signal);
-        checkView();
-        if (!audio.stream?.getAudioTracks().length) throw new Error("Clip audio capture is unavailable");
-        const audioOptions = screenPlan ? { ...options, endMs: audioEndMs } : options;
-        await this.recordAudio(
-          audio.stream,
-          audioOptions,
-          signal,
-          recordingSession.id,
-          checkView,
-          (value) => {
-            writer = value;
-          },
-          Boolean(screenPlan),
-        );
-        await writer?.flush();
-        checkView();
-        audio.dispose();
-        audio = undefined;
+        const range = {
+          startMs: options.startMs,
+          rate: this.clock.baseRate * options.speed,
+          seconds: plan.durationSeconds,
+        };
+        await this.buildSound(range, recordingSession.id, checkView);
       }
       this.clock.pause();
       // One transport seek resets replay/audio state before acquiring the
@@ -582,8 +585,7 @@ export class ClipRecorder {
         if (screenPlan && endScreen) {
           const scene = screenPlan.sceneAt(index);
           const visible = scene.screenSeconds === undefined ||
-            overlayAt(endScreen.kind, scene.screenSeconds).replayOpacity > 0 ||
-            (!!clientPair && overlayAt(clientPair[1].client, scene.screenSeconds).replayOpacity > 0);
+            overlayAt(endScreen.kind, scene.screenSeconds, !!clientPair).replayOpacity > 0;
           const replayMs = Math.min(scene.replayMs, this.clock.durationInMs);
           if (visible && replayMs !== lastReplayMs) {
             offline.renderFrame(replayMs, deltaMs);
@@ -623,7 +625,6 @@ export class ClipRecorder {
         : { status: "error", progress: 0, error: error instanceof Error ? error.message : String(error) };
     } finally {
       signal.removeEventListener("abort", abortSession);
-      writer?.cancel();
       const cleanup = (action: () => void) => {
         try {
           action();
@@ -634,17 +635,9 @@ export class ClipRecorder {
       cleanup(() => renderer?.endCapture());
       cleanup(() => offline?.dispose());
       if (transportChanged) cleanup(() => this.clock.pause());
-      cleanup(() => audio?.dispose());
       cleanup(() => renderer?.destroy());
       cleanup(() => endScreen?.dispose());
-      if (session && !committed) {
-        abortSession();
-        try {
-          await writer?.flush();
-        } catch {
-          /* Abort discards incomplete audio too. */
-        }
-      }
+      if (session && !committed) abortSession();
       await abortWrite;
       const restoreSnapshot = snapshot;
       if (transportChanged && restoreSnapshot && this.simulator.getPrimaryReplay() === replay) {
@@ -659,137 +652,30 @@ export class ClipRecorder {
     }
   }
 
-  /** Capture the existing music/hitsound mix without the high-resolution video workload. */
-  private recordAudio(
-    stream: MediaStream,
-    options: ClipExportOptions,
-    signal: AbortSignal,
-    sessionId: string,
-    checkView: () => void,
-    setWriter: (writer: ClipChunkWriter) => void,
-    clampToClockEnd = false,
-  ): Promise<void> {
-    if (typeof MediaRecorder === "undefined") return Promise.reject(new Error("Audio recording is unavailable"));
-    const mimeType = ["audio/webm;codecs=opus", "audio/webm"].find((type) => MediaRecorder.isTypeSupported(type));
-    if (!mimeType) return Promise.reject(new Error("Audio recording is unavailable in this runtime"));
-    const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 192_000 });
-    return new Promise<void>((resolve, reject) => {
-      let settled = false;
-      let stopping = false;
-      let endpointReached = false;
-      let failed: Error | undefined;
-      let lastTime = options.startMs;
-      let lastAdvanceAt = performance.now();
-      let lastProgressAt = 0;
-      let recordingStartedAt = 0;
-      const recordedPlaybackRate = this.clock.playbackRate;
-      let stopTimeout: ReturnType<typeof setTimeout> | undefined;
-      const subscription = new Subscription();
-      const watchdog = setInterval(() => {
-        if (!stopping && performance.now() - lastAdvanceAt > 5_000)
-          stop(new Error("Playback stalled while recording audio"));
-      }, 500);
-      const cleanup = () => {
-        clearInterval(watchdog);
-        if (stopTimeout) clearTimeout(stopTimeout);
-        subscription.unsubscribe();
-        signal.removeEventListener("abort", abort);
-        recorder.ondataavailable = null;
-        recorder.onerror = null;
-        recorder.onstop = null;
-      };
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        if (!endpointReached) failed ??= new Error("The audio encoder stopped before the clip finished");
-        if (failed) reject(failed);
-        else resolve();
-      };
-      const stop = (error?: Error) => {
-        failed ??= error;
-        if (stopping) return;
-        stopping = true;
-        this.clock.pause();
-        subscription.unsubscribe();
-        try {
-          if (recorder.state === "inactive") {
-            failed ??= new Error("The audio encoder stopped before the clip finished");
-            finish();
-          } else {
-            stopTimeout = setTimeout(() => {
-              failed ??= new Error("The audio encoder did not finish");
-              finish();
-            }, 10_000);
-            recorder.stop();
-          }
-        } catch (error) {
-          failed = new Error(String(error));
-          finish();
-        }
-      };
-      const abort = () => stop(new Error("Clip export cancelled"));
-      const writer = new ClipChunkWriter(
-        (sequence, data) => frontendAPI.appendClipExport(sessionId, sequence, data),
-        stop,
-      );
-      setWriter(writer);
-      recorder.ondataavailable = (event) => writer.push(event.data);
-      recorder.onerror = () => stop(new Error("The audio encoder failed"));
-      recorder.onstop = finish;
-      signal.addEventListener("abort", abort, { once: true });
-      subscription.add(
-        this.gameLoop.frameRendered$.subscribe(() => {
-          try {
-            checkView();
-            const time = this.clock.timeElapsedInMs;
-            // The media element can report a shorter final duration at its ended event.
-            const endpoint = clampToClockEnd ? Math.min(options.endMs, this.clock.durationInMs) : options.endMs;
-            const now = performance.now();
-            // Fixed-grid video cannot follow a delayed/stalled media element.
-            // Allow the measured ~32 ms pitch-stretch/graph startup variation,
-            // but fail a disrupted audio pass instead of publishing shifted sound.
-            // Check before accepting B too: a late final tick can hide an overrun.
-            const expectedElapsed = (time - options.startMs) / recordedPlaybackRate;
-            const driftMs = now - recordingStartedAt - expectedElapsed;
-            if (!Number.isFinite(driftMs) || Math.abs(driftMs) > 100) {
-              stop(
-                new Error(
-                  `Audio playback lost sync with the clip (${Math.round(Math.abs(driftMs))} ms). Try exporting again.`,
-                ),
-              );
-              return;
-            }
-            if (time > lastTime + 0.01) {
-              lastTime = time;
-              lastAdvanceAt = now;
-            }
-            if (now - lastProgressAt >= 100) {
-              lastProgressAt = now;
-              this.state$.next({
-                status: "recording",
-                progress: Math.min(1, Math.max(0, (time - options.startMs) / (endpoint - options.startMs))),
-              });
-            }
-            if (time >= endpoint) {
-              endpointReached = true;
-              stop();
-            } else if (!this.clock.isPlaying) stop(new Error("Playback stopped before the clip finished"));
-          } catch (error) {
-            stop(error instanceof Error ? error : new Error(String(error)));
-          }
-        }),
-      );
-      try {
-        checkView();
-        recordingStartedAt = performance.now();
-        recorder.start(1000);
-        this.state$.next({ status: "recording", progress: 0 });
-        this.clock.start();
-      } catch (error) {
-        stop(error instanceof Error ? error : new Error(String(error)));
-      }
-    });
+  /** Works out the clip's sound from the song and hit sounds themselves. Nothing plays while this runs. */
+  private async buildSound(range: ClipSoundRange, sessionId: string, checkView: () => void): Promise<void> {
+    this.state$.next({ status: "recording", progress: 0 });
+    const mix = await this.audioEngine.clipMix();
+    checkView();
+    const bytesExpected = range.seconds * mix.sampleRate * CLIP_SOUND_FRAME_BYTES;
+    let sequence = 0;
+    let bytesSaved = 0;
+    const blocks = clipSoundBlocks(mix, range, (output) =>
+      this.hitSounds.clipTimeline(output, range.startMs, range.rate),
+    );
+    for await (const block of blocks) {
+      checkView();
+      const { byteLength } = block;
+      await frontendAPI.appendClipExport(sessionId, sequence, block);
+      checkView();
+      // The first piece is only the file header.
+      if (sequence > 0) bytesSaved += byteLength;
+      sequence++;
+      this.state$.next({ status: "recording", progress: Math.min(1, bytesSaved / bytesExpected) });
+      // Give cancellation and the window a turn between pieces.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+    checkView();
   }
 
   private waitForFrame(signal: AbortSignal): Promise<void> {

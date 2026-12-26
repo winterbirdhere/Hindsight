@@ -36,16 +36,35 @@ export class LibraryBinaryReader {
   finish(): void { if (this.position !== this.bytes.length) throw new Error("Unexpected trailing database bytes"); }
 }
 
-/** Project support fence for the documented layout, not an asserted upstream format transition. */
+const rewritable = (version: number) => version >= 20150204 && version <= 20261016 || version === 20261118;
+
+/** Builds whose layout was checked by the project. This does not assert an upstream format transition. */
+export function libraryDatabaseQualified(version: number): boolean {
+  return rewritable(version) || version === 20261217;
+}
+
+/** Stable stamps its databases with the client's build date. */
+function buildDate(version: number): boolean {
+  const month = Math.floor(version / 100) % 100, day = version % 100;
+  return version >= 20150204 && version < 21000000 && month >= 1 && month <= 12 && day >= 1 && day <= 31;
+}
+
+/**
+ * Stable raises this number with ordinary client updates, usually without changing the layout. The read-only
+ * readers therefore accept any build date, but an unqualified build counts as read only when the strict parse
+ * ends exactly at the end of the file. Deletion planning and rewrites stay on the builds listed here.
+ */
 export function libraryDatabaseVersion(reader: LibraryBinaryReader, database: "maps" | "scores-index" | "scores"): number {
-  const version = reader.int();
-  const historical = version >= 20150204 && version <= 20261016;
-  // The December map catalogue and read-only score scans are qualified independently.
-  // Keep the score reader used for deletion planning and rewrites on its existing builds.
-  const readDecember = database === "maps" || database === "scores-index";
-  if (!historical && version !== 20261118 && !(readDecember && version === 20261217)) {
-    const builds = readDecember ? "20150204–20261016, 20261118 and 20261217" : "20150204–20261016 and 20261118";
+  const version = reader.int(), rewrites = database === "scores";
+  if (rewrites ? !rewritable(version) : !buildDate(version)) {
+    const builds = rewrites ? "20150204–20261016 and 20261118" : "20150204 or later";
     throw new Error(`Unsupported database version ${version} (supported builds: ${builds})`);
   }
   return version;
+}
+
+/** A parse failure in an unqualified build most likely means a new layout, so report the version itself. */
+export function libraryLayoutError(version: number, error: unknown): unknown {
+  if (libraryDatabaseQualified(version)) return error;
+  return new Error(`Unsupported database version ${version} (its layout could not be verified: ${error instanceof Error ? error.message : String(error)})`);
 }

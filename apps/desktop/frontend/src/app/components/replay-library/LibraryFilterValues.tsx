@@ -36,7 +36,7 @@ const operators: Record<Operator, string> = { atLeast: "At least", atMost: "At m
 const bases = { replay: "Replay stars, with mods", map: "Map stars, no mods" } as const;
 const comparison = (field: string): field is "acc" | "miss" | "ur" => field === "acc" || field === "miss" || field === "ur";
 
-function formatValue(field: NumberField, value: number | null) {
+export function formatValue(field: NumberField, value: number | null) {
   if (value === null) return "";
   const raw = String(value);
   if (field !== "len" || raw.includes("e") || !Number.isSafeInteger(Math.trunc(value))) return raw;

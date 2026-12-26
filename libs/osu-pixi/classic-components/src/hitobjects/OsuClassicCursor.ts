@@ -22,6 +22,11 @@ export interface OsuClassicCursorSetting {
   cursorMiddleTexture: Texture;
   cursorTrailTexture: Texture;
 
+  // Skins can draw their images from the top-left corner instead (CursorCentre: 0).
+  centered: boolean;
+  // Of the main image only, in radians
+  rotation: number;
+
   // If motion blurring / similar gets implemented
   // velocity: Vec2;
 
@@ -35,6 +40,8 @@ const defaultSettings: OsuClassicCursorSetting = {
   cursorTexture: Texture.EMPTY,
   cursorMiddleTexture: Texture.EMPTY,
   cursorTrailTexture: Texture.EMPTY,
+  centered: true,
+  rotation: 0,
   // velocity: Vec2.Zero,
 };
 
@@ -73,8 +80,11 @@ export class OsuClassicCursor implements PrepareSetting<OsuClassicCursorSetting>
 
     const { cursorScale, cursorTexture, cursorMiddleTexture, cursorTrailTexture, trailPositions, position } =
       this.settings;
+    const anchor = this.settings.centered ? 0.5 : 0;
 
     this.cursorSprite.texture = cursorTexture;
+    this.cursorSprite.anchor.set(anchor);
+    this.cursorSprite.rotation = this.settings.rotation;
 
     // The cursor is centered in the container at (0, 0) and the container is the one that gets "moved" around.
     // The cursor trails have their positions relative to (0, 0) basically.
@@ -82,6 +92,7 @@ export class OsuClassicCursor implements PrepareSetting<OsuClassicCursorSetting>
     this.cursorSprite.scale.set(cursorScale);
 
     this.cursorMiddleSprite.texture = cursorMiddleTexture;
+    this.cursorMiddleSprite.anchor.set(anchor);
     this.cursorMiddleSprite.position.set(position.x, position.y);
     this.cursorMiddleSprite.scale.set(cursorScale);
     this.cursorMiddleSprite.visible = cursorMiddleTexture !== Texture.EMPTY;
@@ -92,6 +103,7 @@ export class OsuClassicCursor implements PrepareSetting<OsuClassicCursorSetting>
     // this.container.position.set(position.x, position.y);
     this.cursorTrailSprites.forEach((cts, i) => {
       cts.texture = cursorTrailTexture;
+      cts.anchor.set(anchor);
       if (i < trailPositions.length) {
         // const offset = Vec2.sub(trailPositions[i], position);
         cts.position.set(trailPositions[i].x, trailPositions[i].y);

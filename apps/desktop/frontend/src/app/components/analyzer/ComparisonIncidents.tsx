@@ -1,8 +1,6 @@
 import { Box, ButtonBase } from "@mui/material";
-import { useEffect, useMemo, type ReactNode } from "react";
-import { useObservable } from "rxjs-hooks";
-import { map, of, switchMap } from "rxjs";
-import { useAnalysisApp } from "../../providers/TheaterProvider";
+import { useMemo, type ReactNode } from "react";
+import { useSecondaryAnalysis } from "../../hooks/comparison-analysis";
 import { useComparisonInspection, type ComparisonInspection } from "../../hooks/comparison-inspection";
 import { useGameClockControls } from "../../hooks/game-clock";
 import { useErrorNavigation } from "../../hooks/error-navigation";
@@ -45,31 +43,15 @@ export function ComparisonIncidents({ state }: { state: Ready }) {
 /** B's renderer simulator is reused. A replacement must never inherit the previous session. */
 function RecordingIncidents({ inspection, selector }: { inspection: ComparisonInspection; selector: ReactNode }) {
   const { pair, errors, bIndex, selectB, scroll, reveal } = inspection;
-  const { gameSimulator } = useAnalysisApp();
   const { baseRate } = useGameClockControls();
   const { displayMode } = useErrorNavigation();
   const primaryOnly = usePrimaryCauseOnly();
-  const lanes = gameSimulator.comparisonReadout$;
   const ruleset = pair.result.secondaryRuleset;
-  const update = useObservable(() => lanes.pipe(switchMap(lane =>
-    lane?.kind === "replay" && lane.simulator ? lane.simulator.missExplanations$.pipe(
-      map(session => ({ lane, session }))) : of(null))), null);
-  const simulator = update?.lane.simulator;
-  const current = update && simulator && lanes.value === update.lane && update.lane.result === pair.result &&
-    pair.playback?.replay && simulator.getPrimaryReplay() === pair.playback.replay &&
-    simulator.rulesetFocus$.value === ruleset && simulator.missExplanations$.value === update.session;
-  const session = current ? update.session : undefined;
-  useEffect(() => {
-    if (errors.length && simulator && session?.status === "not-captured" && simulator.hasReplayForMissAnalysis() &&
-        gameSimulator.replayComparison$.value === pair && lanes.value === update?.lane &&
-        simulator.getPrimaryReplay() === pair.playback?.replay && simulator.rulesetFocus$.value === ruleset) {
-      void simulator.analyzeMisses();
-    }
-  }, [errors, simulator, session, gameSimulator, pair, ruleset, lanes, update]);
+  const { lane, session } = useSecondaryAnalysis(pair, errors.length > 0);
 
   const evidence = session && (session.status === "ready" || session.status === "partial") &&
     session.identity.analysisProfileId === ruleset ? session : EMPTY;
-  const events = current && simulator ? simulator.replayEvents$.value : pair.secondary.events;
+  const events = lane ? lane.simulator.replayEvents$.value : pair.secondary.events;
   const { causes, incidents } = useMemo(() => {
     const lookups = createErrorAnalysisLookups(events, ruleset, evidence);
     return {

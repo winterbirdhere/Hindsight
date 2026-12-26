@@ -2,6 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!-- Only Hindsight's own scripts run here: this page can use Node. PixiJS needs 'unsafe-eval' for its shaders. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' file: blob: data:; media-src 'self' file: blob: data:; connect-src 'self' file: blob: data:; form-action 'none'"
+    />
     <title>Hindsight</title>
     <base href="/" />
 

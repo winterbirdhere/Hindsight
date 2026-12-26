@@ -68,14 +68,15 @@ export class ReplayTraceObserver {
   component(observation: ErrorObservation, timeMs: number): void {
     if (!this.extended || this.stopped) return;
     try {
-      const complete =
-        observation.kind === "slider-checkpoint"
-          ? {
-              ...observation,
-              tracking: this.lastTracking.get(observation.parentId),
-              motion: (this.trackingMotion.get(observation.parentId) ?? []).filter((s) => s.timeMs < timeMs).slice(-3),
-            }
-          : observation;
+      let complete: ErrorObservation = observation;
+      if (observation.kind === "slider-checkpoint") {
+        const tracking = this.lastTracking.get(observation.parentId);
+        // Motion leads up to the tracking snapshot. A late head can resolve checkpoints after that snapshot's
+        // own sample was recorded, so the resolution time alone would let the sample through.
+        const before = Math.min(timeMs, tracking?.timeMs ?? timeMs);
+        const motion = (this.trackingMotion.get(observation.parentId) ?? []).filter((s) => s.timeMs < before);
+        complete = { ...observation, tracking, motion: motion.slice(-3) };
+      }
       this.emit({ ...complete, phase: observation.kind === "slider-tracking" ? "lifecycle" : "resolution", timeMs });
       if (observation.kind === "slider-parent") {
         this.lastTracking.delete(observation.componentId);

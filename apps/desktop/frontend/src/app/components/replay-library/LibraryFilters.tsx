@@ -1,14 +1,12 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { FULL_MAP_MOD_ICONS, LAZER_RULES_BADGE_ICON } from "../../../assets/full-map-mod-icons";
 import {
   LIBRARY_FILTER_FIELDS,
-  formatLibraryQueryText,
   validateLibraryFilter,
   type LibraryFilter,
   type LibraryFilterField,
   type LibraryFacetPage,
 } from "../../../../../shared/library-query";
-import { parseLibraryFilterInput } from "../../../../../shared/library-mod-filter";
 import type { ReplayLibraryViewProps } from "./library-view-types";
 import { ANALYSIS_LABELS, REVIEW_LABELS, SOURCE_LABELS } from "./library-view-types";
 import { LibraryButton, LibraryIcon, LibraryPopover } from "./library-view-controls";
@@ -16,36 +14,6 @@ import { LibraryChoiceFilterEditor, formatLibraryModsSummary } from "./LibraryCh
 import { LibraryNumericFilterEditor, libraryValueSummary } from "./LibraryFilterValues";
 import { useLibraryFilterDateOptions } from "./library-filter-date-options";
 import { libraryQueryErrorCode } from "../../services/library/library-query-client";
-
-// Only user edits enter this queue. Closing flushes; unmounting cancels.
-function useFilterPublication<T>(publish: (value: T) => void) {
-  const latest = useRef(publish);
-  latest.current = publish;
-  const mounted = useRef(true);
-  const pending = useRef<{ value: T } | undefined>(undefined);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const cancel = useCallback(() => {
-    if (timer.current !== undefined) clearTimeout(timer.current);
-    timer.current = undefined;
-    pending.current = undefined;
-  }, []);
-  const flush = useCallback(() => {
-    const next = pending.current;
-    cancel();
-    if (next && mounted.current) latest.current(next.value);
-  }, [cancel]);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; cancel(); };
-  }, [cancel]);
-  return { cancel, flush, queue(value: T, typed = false) {
-    if (!mounted.current) return;
-    cancel();
-    pending.current = { value };
-    if (typed) timer.current = setTimeout(flush, 250);
-    else flush();
-  } };
-}
 
 function filterValue(draft: LibraryFilter): LibraryFilter | null {
   if ("values" in draft && !draft.values.length && draft.field !== "grade" && !(draft.field === "player" && draft.me)) return null;
@@ -190,7 +158,18 @@ function facetLabel(field: LibraryFilterField, value: string): string {
       : ANALYSIS_LABELS[value as keyof typeof ANALYSIS_LABELS] ?? value;
   return value;
 }
-function filterSummary(filter: LibraryFilter, myNames?: string[]): string {
+/** The sidebar's collections. A name can only be called deleted once every page of them is here. */
+export interface LibraryCollectionNames { items: { id: string; name: string; parentId: string | null }[]; complete: boolean }
+function collectionLabel(id: string, { items, complete }: LibraryCollectionNames): string {
+  if (id === "fav") return "Favourites";
+  const item = items.find((collection) => collection.id === id);
+  if (!item) return complete ? "Deleted collection" : "…";
+  const parent = items.find((collection) => collection.id === item.parentId);
+  return parent ? `${parent.name} › ${item.name}` : item.name;
+}
+export function filterSummary(filter: LibraryFilter, myNames?: string[], collections?: LibraryCollectionNames): string {
+  if (filter.field === "collection" && collections)
+    return filter.values.map((id) => collectionLabel(id, collections)).join(", ") || "None";
   if (filter.field === "player")
     return [
         ...(filter.me ? [myNames?.length === 0 ? "Me · no names" : "Me"] : []),
@@ -200,12 +179,12 @@ function filterSummary(filter: LibraryFilter, myNames?: string[]): string {
     return filter.values.map(value => facetLabel(filter.field, value)).join(", ") || "None";
   return filter.field === "mods" ? formatLibraryModsSummary(filter) : libraryValueSummary(filter);
 }
-export function libraryFilterLabel(filter: LibraryFilter, myNames?: string[]): string {
-  return `${FILTER_LABELS[filter.field]}: ${filterSummary(filter, myNames)}`;
+export function libraryFilterLabel(filter: LibraryFilter, myNames?: string[], collections?: LibraryCollectionNames): string {
+  return `${FILTER_LABELS[filter.field]}: ${filterSummary(filter, myNames, collections)}`;
 }
 type Props = Pick<
   ReplayLibraryViewProps,
-  "query" | "page" | "collections" | "scopeCounts" | "scopeCountsRevision" | "loading" | "updating" | "resultsUnavailable" |
+  "query" | "page" | "collections" | "collectionsRevision" | "collectionsNext" | "scopeCounts" | "scopeCountsRevision" | "loading" | "updating" | "resultsUnavailable" |
   "onQueryChange" | "onPreview" | "onFacets" | "myNames" | "onSaveMyNames" | "onRefreshFilterPage" | "onReadFilterDatePage" |
   "rememberSelection" | "onRememberSelectionChange" | "rulesBadge" | "onRulesBadgeChange"
 > & {
@@ -213,12 +192,14 @@ type Props = Pick<
   anchor: HTMLElement;
   placementAnchor?: HTMLElement | null;
   initialField?: LibraryFilterField;
+  /** What to do next, for a player who came here to save filters. */
+  hint?: string;
   onClose(restoreFocus?: boolean): void;
 };
 export function LibraryFilters({
-  query, page, scopeCounts, scopeCountsRevision, loading, updating, resultsUnavailable, sources, collections, onQueryChange, onFacets, onRefreshFilterPage,
+  query, page, scopeCounts, scopeCountsRevision, loading, updating, resultsUnavailable, sources, collections, collectionsRevision, collectionsNext, onQueryChange, onFacets, onRefreshFilterPage,
   myNames, onSaveMyNames, onReadFilterDatePage, rememberSelection, onRememberSelectionChange,
-  rulesBadge = "stable", onRulesBadgeChange, anchor, placementAnchor, initialField, onClose,
+  rulesBadge = "stable", onRulesBadgeChange, anchor, placementAnchor, initialField, hint, onClose,
 }: Props) {
   const rulesBadgeLabelId = useId();
   const [field, setField] = useState<LibraryFilterField | null>(initialField ?? null);
@@ -545,7 +526,7 @@ export function LibraryFilters({
   })).filter(group => group.fields.length) : moreOpen ? MORE_GROUPS : [];
   const directoryRow = (key: LibraryFilterField) => {
     const applied = query.filters?.find(filter => filter.field === key);
-    const summary = applied && filterSummary(applied, savedNames);
+    const summary = applied && filterSummary(applied, savedNames, { items: collections, complete: collectionsRevision !== undefined && !collectionsNext });
     return <LibraryButton className="lib-filter-dir-row" key={key} data-field={key} data-set={!!applied}
       aria-label={summary ? `${FILTER_LABELS[key]}, ${summary}` : FILTER_LABELS[key]} onClick={() => choose(key)}>
       <span className="lib-filter-dir-name">{FILTER_LABELS[key]}</span>
@@ -573,6 +554,7 @@ export function LibraryFilters({
       {!field && !!query.filters?.length && <span className="lib-filter-active-count">{query.filters.length} {query.filters.length === 1 ? "filter" : "filters"} on</span>}
       <LibraryButton className="lib-filter-close" aria-label="Close filters" onClick={close}><LibraryIcon name="close" /></LibraryButton>
     </div>
+    {hint && !field && !managingNames && <p className="lib-note lib-filter-hint">{hint}</p>}
     {managingNames ? <div className="lib-filter-body">
       <LibraryMyNames names={savedNames} allPlayerCounts={allPlayerCounts} scope={facetScope}
         revision={updatingCounts ? undefined : page.revision} ready={updatingCounts || livePage}
@@ -699,16 +681,19 @@ function LibraryMyNames({
       current = false;
     };
   }, [term, searchKey, revision, ready]);
-  const add = (name: string) => {
+  /** Returns the list with this name, or nothing when it can't be added. */
+  const add = (name: string): string[] | undefined => {
     name = name.trim();
-    if (!name) return;
+    if (!name) return draft;
     if (name.length > 256 || draft.length >= 100) {
       setError("Use up to 100 names, each at most 256 characters.");
-      return;
+      return undefined;
     }
-    if (!draft.some((value) => value.toLowerCase() === name.toLowerCase())) setDraft([...draft, name]);
+    const next = draft.some((value) => value.toLowerCase() === name.toLowerCase()) ? draft : [...draft, name];
+    setDraft(next);
     setInput("");
     setError("");
+    return next;
   };
   return (
     <>
@@ -785,11 +770,14 @@ function LibraryMyNames({
         </LibraryButton>
         <LibraryButton
           className="lib-primary"
-          disabled={saving || (!names.length && !draft.length)}
+          disabled={saving || (!names.length && !draft.length && !term)}
           onClick={() => {
+            // A name still in the box was meant to be saved too.
+            const next = add(input);
+            if (!next) return;
             setSaving(true);
             setError("");
-            void onSave(draft).catch((reason) => {
+            void onSave(next).catch((reason) => {
               setError(reason instanceof Error ? reason.message : "My names couldn't be saved.");
               setSaving(false);
             });
@@ -799,48 +787,5 @@ function LibraryMyNames({
         </LibraryButton>
       </div>
     </>
-  );
-}
-export function LibraryQueryEditor({
-  query,
-  onQueryChange,
-  anchor,
-  onClose,
-}: Pick<Props, "query" | "onQueryChange" | "anchor" | "onClose">) {
-  const [text, setText] = useState(() => formatLibraryQueryText(query));
-  const [error, setError] = useState("");
-  const composing = useRef(false);
-  const publication = useFilterPublication((next: string) => {
-    try {
-      const parsed = parseLibraryFilterInput(next, { strict: true });
-      setError("");
-      if (formatLibraryQueryText(parsed) !== formatLibraryQueryText(query))
-        onQueryChange({ ...query, ...parsed, cursor: undefined });
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Invalid query");
-    }
-  });
-  const edit = (next: string) => {
-    setText(next);
-    setError("");
-    if (!composing.current) publication.queue(next, true);
-  };
-  const close = () => { if (!composing.current) publication.flush(); onClose(); };
-  return (
-    <LibraryPopover title="Edit filters as text" anchor={anchor} onClose={close}>
-      <p className="lib-note">Valid edits update results automatically. An incomplete query keeps the last applied results.</p>
-      <textarea
-        data-initial-focus
-        aria-label="Query text"
-        rows={6}
-        value={text}
-        style={{ width: "100%" }}
-        onChange={(e) => edit(e.target.value)}
-        onCompositionStart={() => { composing.current = true; publication.cancel(); }}
-        onCompositionEnd={(event) => { composing.current = false; edit(event.currentTarget.value); }}
-      />
-      {error && <p role="alert">{error}</p>}
-      <LibraryButton onClick={close}>Done</LibraryButton>
-    </LibraryPopover>
   );
 }

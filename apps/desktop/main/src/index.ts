@@ -1,11 +1,12 @@
 import "./app/application-bootstrap";
-import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, screen, shell } from "electron";
+import { pickReplayFile } from "./app/replay-picker";
 import { installNavigationGuards } from "./app/external-navigation";
 import { setupEventListeners } from "./app/events";
 import { windows } from "./app/windows";
 import { join } from "path";
 import { pathToFileURL } from "url";
-import { environment } from "./environments/environment";
+import { isDevelopmentMode } from "./app/development-mode";
 import log from "electron-log";
 import { trackLibraryWindowLayout } from "./app/library/library-window-layout";
 import {
@@ -15,14 +16,6 @@ import {
   WINDOW_STATE_FILE,
   writeWindowState,
 } from "./app/window-state";
-
-const { ELECTRON_IS_DEV } = process.env;
-
-// TODO: Refactor ???
-function isDevelopmentMode() {
-  if (ELECTRON_IS_DEV) return true;
-  return !environment.production;
-}
 
 let currentOsuFolder: string | null = null;
 let lazerOnly = false;
@@ -54,7 +47,7 @@ function registerAppShortcuts(frontend: BrowserWindow) {
       // Help needs the actual keydown so it can light the F2 key.
       if (previewingShortcuts) return;
       event.preventDefault();
-      void openReplay();
+      void openReplay().catch(error => console.error("Could not open the replay picker", error));
       return;
     }
 
@@ -212,13 +205,7 @@ function handleActivate() {
 async function openReplay() {
   const frontend = windows.frontend;
   if (!currentOsuFolder && !lazerOnly) return;
-  const { canceled, filePaths } = await dialog.showOpenDialog({
-    ...(currentOsuFolder ? { defaultPath: join(currentOsuFolder, "Replays") } : {}),
-    properties: ["openFile"],
-    filters: [
-      { name: "osu! Replay", extensions: ["osr"] },
-      { name: "All Files", extensions: ["*"] },
-    ],
-  });
-  if (!canceled && filePaths.length > 0) frontend?.webContents.send("onManualReplayOpen", filePaths[0]);
+  const file = await pickReplayFile(frontend, currentOsuFolder ? join(currentOsuFolder, "Replays") : undefined);
+  if (file && frontend && windows.frontend === frontend && !frontend.isDestroyed())
+    frontend.webContents.send("onManualReplayOpen", file);
 }

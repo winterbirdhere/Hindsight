@@ -8,7 +8,7 @@ export interface SkinOption {
 }
 
 const BUILT_INS: readonly SkinOption[] = [
-  { id: DEFAULT_REWIND_SKIN_ID, label: "Hindsight", note: "built in" },
+  { id: DEFAULT_REWIND_SKIN_ID, label: "YUGEN by Garin", note: "built in" },
   { id: DEFAULT_OSU_SKIN_ID, label: "osu! default", note: "built in" },
 ];
 

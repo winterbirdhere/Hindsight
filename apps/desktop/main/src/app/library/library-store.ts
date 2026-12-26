@@ -95,6 +95,9 @@ export type LibraryAnalysisLease=({kind:"metric";ticket:LibraryMetricTicket}|{ki
   {location?:Pick<LibraryLocationTicket,"sourceId"|"sourceConfigRevision">;map?:Pick<LibraryMapTicket,"sourceId"|"sourceConfigRevision">;
     score?:Pick<LibraryLocationTicket,"sourceId"|"sourceConfigRevision">};
 
+/** PRAGMA user_version after every step in the LibraryStore constructor. Raise it with each new step. */
+export const LIBRARY_SCHEMA_VERSION = 31;
+
 /** Own only app-created SQLite files. Construct in the library utility process, never Electron main/UI. */
 export class LibraryStore {
   private static readonly previousCapabilityKey = "library-capability-recovery-stable-prefix-dominant-tempo-v1";
@@ -133,7 +136,7 @@ export class LibraryStore {
       (id,generation)=>this.queueMapGarbage(id,generation),()=>this.touchSourceMapRevisionInTransaction());
     try {
       const version = Number(this.db.prepare("PRAGMA user_version").get()?.user_version);
-      if (version > 31) throw new Error("Unsupported library database version");
+      if (version > LIBRARY_SCHEMA_VERSION) throw new Error("Unsupported library database version");
       registerLibraryPlayerFold(this.db);
       // Give indexed library scans a 64 MiB pager-cache target on this connection only.
       // SQLite allocates on demand; this is not a process memory cap or a persisted database default.
@@ -370,7 +373,12 @@ export class LibraryStore {
     this.db.exec("BEGIN IMMEDIATE");
     let result:T;
     try { result = work();if(project)this.queryProjection?.flushInTransaction(1);this.db.exec("COMMIT"); }
-    catch (error) { this.dirty=0;this.db.exec("ROLLBACK"); throw error; }
+    catch (error) {
+      this.dirty=0;
+      // SQLite rolls back by itself after a full disk or a read error. The first error is the one to report.
+      try { this.db.exec("ROLLBACK"); } catch { /* already rolled back */ }
+      throw error;
+    }
     const dirty=this.dirty;this.dirty=0;if(dirty)this.dirtyObserver?.(dirty);
     if(notify)this.libraryChanged?.();if(wakeMaintenance&&(this.queryProjectionPending()||this.sourceAdmissionPending()||this.mapGarbagePending()||this.incidentIdentityPending()||this.capabilityRecoveryPending()))this.maintenanceNeeded?.();
     return result;
@@ -612,14 +620,38 @@ export class LibraryStore {
       truncated: rows.length > limit };
   }
 
-  /** Only prior checked alternate paths and failed preparations need a Stable file probe. */
+  /** Cache discoveries can precede both Stable databases. Only verified replay
+   * headers, previous repairs and failed preparations can request a file probe. */
   stableMapRecoveryInputs(sourceId:string) {
+    const pendingMaps = new Map<string, string | null>();
+    // The additions pass can already have promoted a cache row to a saved
+    // score. CROSS JOIN keeps the last 128 additions on the outside of the
+    // lookup so SQLite probes by replay ID instead of reading all saved scores.
+    const cached = this.db.prepare(`WITH candidates AS (
+      SELECT metadata
+      FROM locations WHERE source_id=? AND source_key GLOB 'stable-cache:*' AND available=1 AND sha256 IS NOT NULL
+        AND json_extract(metadata,'$.stableCache')=1
+      UNION ALL
+      SELECT l.metadata FROM (SELECT id FROM replays ORDER BY rowid DESC LIMIT 128) r
+      CROSS JOIN locations l ON l.replay_id=r.id AND l.source_id=?
+      WHERE l.available=1 AND l.sha256 IS NOT NULL AND json_extract(l.metadata,'$.savedScore') IS NOT NULL
+        AND json_extract(l.metadata,'$.header.mode')=0 AND json_extract(l.metadata,'$.header.sourceFormat')='stable'
+    ) SELECT json_extract(metadata,'$.header.beatmapMD5') AS md5 FROM candidates
+      GROUP BY md5 ORDER BY max(CAST(json_extract(metadata,'$.header.playedAtTicks') AS INTEGER)) DESC LIMIT 512`);
+    for (const row of cached.iterate(sourceId, sourceId)) {
+      if (typeof row.md5 === "string" && /^[a-f0-9]{32}$/.test(row.md5)) pendingMaps.set(row.md5, null);
+    }
     const prior=this.db.prepare(`SELECT m.md5,m.locator,m.metadata FROM map_scans g JOIN maps m ON
       m.source_id=g.source_id AND m.generation=g.current_generation WHERE g.source_id=? AND
       m.source_key>='stable-repair:' AND m.source_key<'stable-repair;' ORDER BY m.source_key`).iterate(sourceId);
     const previous=new Map<string,{locator:string;songsRoot:string;stamp:unknown;active:boolean}>();
     for(const row of prior){
       const metadata=JSON.parse(String(row.metadata));
+      if (metadata.stableUnlisted && row.locator) {
+        // Keep checking the exact file if scores.db catches up before osu!.db.
+        pendingMaps.set(String(row.md5), String(row.locator));
+        continue;
+      }
       previous.set(String(row.md5),{locator:String(row.locator??metadata.stableRepairPath),songsRoot:String(metadata.songsRoot),stamp:metadata.stableRepairStamp,
         active:row.locator!==null||metadata.stableNominalVerified===true});
     }
@@ -654,7 +686,7 @@ export class LibraryStore {
       after=failures.next;if(!after)break;
     }
     const next=JSON.stringify({...(after?{after}:{}),...(checkPrevious.size?{prior:[...checkPrevious].pop()}:{})});
-    return {hashes,previous,checkPrevious,families,mapReadFailed,cursor:next==="{}"&&!saved?undefined:next};
+    return {hashes,previous,checkPrevious,families,mapReadFailed,pendingMaps,cursor:next==="{}"&&!saved?undefined:next};
   }
 
   private assertNoRebuild(sourceId: string): void {

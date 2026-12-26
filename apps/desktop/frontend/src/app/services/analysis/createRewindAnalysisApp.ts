@@ -139,6 +139,7 @@ export function createRewindAnalysisApp(commonContainer: Container) {
       textures: second.get(SliderTextureManager),
       hud: second.get(ForegroundHUDPreparer), keys: second.get(KeyPressWithNoteSheetPreparer),
       performance: PerformanceTimelineService.forComparison(),
+      errorOutline: second.get(ErrorOutlineStore),
       mapText: () => app.scenarioManager.comparisonMapText(),
     };
   });

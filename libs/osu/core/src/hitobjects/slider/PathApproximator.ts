@@ -21,6 +21,12 @@ const toFloat = (x: number) => Math.fround(x);
 /**
  * Helper methods to approximate a path by interpolating a sequence of control points.
  */
+function arcPointCount({ radius, thetaRange }: CircularArcProperties): number {
+  return 2 * radius <= circularArcTolerance
+    ? 2
+    : Math.max(2, Math.ceil(thetaRange / (2 * Math.acos(1 - float32_div(circularArcTolerance, radius)))));
+}
+
 export class PathApproximator {
   /**
    * Creates a piecewise-linear approximation of a bezier curve, by adaptively repeatedly subdividing
@@ -174,6 +180,12 @@ export class PathApproximator {
     return { thetaStart, thetaRange, direction: dir, radius: r, center };
   }
 
+  /** How many points an arc through these control points needs, or 0 when no circle fits them. */
+  static circularArcPointCount(controlPoints: Vec2[]): number {
+    const properties = PathApproximator.circularArcProperties(controlPoints);
+    return properties ? arcPointCount(properties) : 0;
+  }
+
   /**
    * Creates a piecewise-linear approximation of a circular arc curve.
    * @returns A list of vectors representing the piecewise-linear approximation.
@@ -185,10 +197,7 @@ export class PathApproximator {
     }
 
     const { radius, center, thetaRange, thetaStart, direction } = properties;
-    const amountPoints =
-      2 * radius <= circularArcTolerance
-        ? 2
-        : Math.max(2, Math.ceil(thetaRange / (2 * Math.acos(1 - float32_div(circularArcTolerance, radius)))));
+    const amountPoints = arcPointCount(properties);
 
     // We select the amount of points for the approximation by requiring the discrete curvature
     // to be smaller than the provided tolerance. The exact angle required to meet the tolerance

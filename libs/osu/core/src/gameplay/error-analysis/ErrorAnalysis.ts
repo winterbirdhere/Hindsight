@@ -4,7 +4,7 @@ import { deriveCircleEvidence, reuseCircleEvidence } from "../miss-explanation/C
 import { ErrorAtom, ErrorInventory, inventoryErrors, countErrorAtoms } from "./ErrorInventory";
 import { errorCapabilities } from "./ErrorCapabilities";
 import { classifyCircleLoss } from "./CircleMechanisms";
-import { collectCanonicalControls, completeCanonicalControls } from "./CanonicalReplayVerifier";
+import { canonicalControlLimits, collectCanonicalControls, completeCanonicalControls } from "./CanonicalReplayVerifier";
 import { classifySliderLoss, classifySpinnerLoss, ComponentMechanism } from "./ComponentMechanisms";
 import {
   SavedScoreTimeline,
@@ -75,6 +75,12 @@ const unavailable = (reason: string): ComponentMechanism => ({
   limitations: [reason],
 });
 
+class AnalysisByteLimit extends Error {
+  constructor() {
+    super("analysis-byte-limit");
+  }
+}
+
 /** Cooperative per-target work; each indexed tracking history belongs to one parent. */
 export function assembleErrorAnalysis(
   trace: ReplayTrace,
@@ -110,9 +116,17 @@ function* assembleErrorAnalysisWorker(
   let retainedBytes = bytes(analysis);
   const reserve = (additional: number) => {
     retainedBytes += additional;
-    if (retainedBytes > Math.min(maxBytes, 64 * 1024 * 1024)) throw new Error("analysis-byte-limit");
+    if (retainedBytes > Math.min(maxBytes, 64 * 1024 * 1024)) throw new AnalysisByteLimit();
   };
-  reserve(0);
+  /** Each limitation is stored twice: here and among the captured session's reasons. */
+  const limit = (reason: string) => {
+    if (analysis.limitations.includes(reason)) return;
+    analysis.limitations.push(reason);
+    retainedBytes += 2 * (bytes(reason) + 1);
+  };
+  reserve(bytes(analysis.limitations));
+  // Room to say why the analysis stopped.
+  reserve(2 * (bytes("analysis-byte-limit") + 1));
   const byId = new Map<string, ReplayTraceRecord>();
   const tracking = new Map<string, Array<Extract<ReplayTraceRecord, { kind: "slider-tracking" }>>>();
   for (let i = 0; i < trace.records.length; i++) {
@@ -132,7 +146,7 @@ function* assembleErrorAnalysisWorker(
       saved.provenance.pairedReplaySha256 !== trace.identity.replayContentSha256 ||
       saved.provenance.mapMd5 !== trace.identity.beatmapMd5
     )
-      analysis.limitations.push("saved-score-provenance-mismatch");
+      limit("saved-score-provenance-mismatch");
     else {
       const candidates = stableSavedScoreCandidates(
         map,
@@ -150,15 +164,16 @@ function* assembleErrorAnalysisWorker(
       // A saved outcome disagreement is historical corroboration data, not a
       // concrete failure of the reconstructed input, routing or lifecycle.
       if (analysis.corroboration.conflictingComponentIds.length)
-        analysis.limitations.push("saved-outcome-model-conflict");
+        limit("saved-outcome-model-conflict");
       if (analysis.corroboration.status !== "complete")
-        analysis.limitations.push(`saved-association:${analysis.corroboration.status}`);
+        limit(`saved-association:${analysis.corroboration.status}`);
     }
   }
   yield;
   const lastIncident = new Map<string, ErrorIncident>();
   const atomsById = new Map(inventory.atoms.map((a) => [a.id, a]));
-  const addIncident = (atom: ErrorAtom, mechanism: ComponentMechanism) => {
+  /** Works out the change and its size first, so a full budget never leaves half of it behind. */
+  const planIncident = (atom: ErrorAtom, mechanism: ComponentMechanism): { bytes: number; commit: () => void } => {
     let previous = lastIncident.get(atom.parentId);
     if (previous && atom.component !== "circle" && atom.component !== "spinner") {
       const lastSequence =
@@ -175,8 +190,8 @@ function* assembleErrorAnalysisWorker(
       if (recovered || independentHead) previous = undefined;
     } else previous = undefined;
     if (previous) {
-      const beforeBytes = bytes(previous);
-      previous.atomIds.push(atom.id);
+      const target = previous;
+      const merged: ErrorIncident = { ...target, atomIds: [...target.atomIds, atom.id] };
       const codes = Array.from(new Set([...previous.mechanism.codes, ...mechanism.codes]));
       if (
         codes.length !== previous.mechanism.codes.length ||
@@ -184,7 +199,7 @@ function* assembleErrorAnalysisWorker(
       ) {
         const first = previous.mechanism;
         // Preserve all gate diagnoses. A group cannot silently discard a competing loss.
-        previous.mechanism = {
+        merged.mechanism = {
           status:
             first.status === "supported" && mechanism.status === "supported" ? "supported" : "unavailable",
           codes,
@@ -193,11 +208,11 @@ function* assembleErrorAnalysisWorker(
           limitations: Array.from(new Set([...first.limitations, ...mechanism.limitations])),
         };
       } else
-        previous.mechanism = {
+        merged.mechanism = {
           ...previous.mechanism,
           eventIds: Array.from(new Set([...previous.mechanism.eventIds, ...mechanism.eventIds])),
         };
-      reserve(bytes(previous) - beforeBytes);
+      return { bytes: bytes(merged) - bytes(target), commit: () => void Object.assign(target, merged) };
     } else {
       const incident: ErrorIncident = {
         id: `incident:${atom.id}`,
@@ -208,9 +223,13 @@ function* assembleErrorAnalysisWorker(
         resolutionTimeMs: atom.resolutionTimeMs,
         mechanism,
       };
-      reserve(bytes(incident) + 1);
-      analysis.incidents.push(incident);
-      lastIncident.set(atom.parentId, incident);
+      return {
+        bytes: bytes(incident) + 1,
+        commit: () => {
+          analysis.incidents.push(incident);
+          lastIncident.set(atom.parentId, incident);
+        },
+      };
     }
   };
   const primaryComparisons: Array<{
@@ -219,6 +238,7 @@ function* assembleErrorAnalysisWorker(
     primary: PrimaryCircleDiagnostics;
   }> = [];
   const chains = recordedInputChains(map, trace), ordinaryByAtom = new Map<string, ComponentMechanism>();
+  try {
   for (const atom of inventory.atoms) {
     if (atom.role === "consequence") continue;
     const record = byId.get(atom.eventId);
@@ -260,11 +280,12 @@ function* assembleErrorAnalysisWorker(
     else if (record?.kind === "spinner-resolution") mechanism = classifySpinnerLoss(record, capabilities);
     else mechanism = unavailable("missing-component-observation");
     if (!ordinaryByAtom.has(atom.id)) ordinaryByAtom.set(atom.id, mechanism);
-    const classification = { atomId: atom.id, mechanism };
-    reserve(bytes(classification) + 1);
+    const classification = { atomId: atom.id, mechanism },
+      incident = planIncident(atom, mechanism);
+    reserve(bytes(classification) + 1 + incident.bytes);
     analysis.classifications.push(classification);
-    if (mechanism.status !== "supported") analysis.limitations.push(`unclassified:${atom.componentId}`);
-    addIncident(atom, mechanism);
+    incident.commit();
+    if (mechanism.status !== "supported") limit(`unclassified:${atom.componentId}`);
     yield;
   }
   for (const atom of inventory.atoms.filter((a) => a.role === "consequence")) {
@@ -279,27 +300,28 @@ function* assembleErrorAnalysisWorker(
       new Set()
     );
     const classification = { atomId: atom.id, mechanism };
-    reserve(bytes(classification) + 1);
+    const linked = analysis.incidents.find((i) => i.atomIds.some((id) => atom.relatedAtomIds.includes(id)));
+    const incident = linked
+      ? { bytes: bytes(atom.id) + 1, commit: () => void linked.atomIds.push(atom.id) }
+      : planIncident(atom, mechanism);
+    reserve(bytes(classification) + 1 + incident.bytes);
     analysis.classifications.push(classification);
-    if (mechanism.status !== "supported") analysis.limitations.push(`unclassified:${atom.componentId}`);
-    const linked = analysis.incidents.filter((i) => i.atomIds.some((id) => atom.relatedAtomIds.includes(id)));
-    if (linked.length) {
-      reserve(bytes(atom.id) + 1);
-      linked[0].atomIds.push(atom.id);
-    } else {
-      addIncident(atom, mechanism);
-      analysis.limitations.push(`unclassified:${atom.componentId}`);
-    }
+    incident.commit();
+    if (!linked || mechanism.status !== "supported") limit(`unclassified:${atom.componentId}`);
     yield;
   }
   for (const [index, competition] of contestedPrimaryPresses(primaryComparisons).entries()) {
     const { targetId, ...diagnostic } = competition;
-    primaryComparisons[index].primary.contestedPress = diagnostic;
     // Circle classifications and incidents each serialize this one field.
     reserve(2 * (bytes({ contestedPress: diagnostic }) + 1));
+    primaryComparisons[index].primary.contestedPress = diagnostic;
   }
-  analysis.limitations = Array.from(new Set(analysis.limitations));
-  reserve(bytes(analysis.limitations));
+  } catch (error) {
+    // Everything finished so far still stands. The rest stays unclassified, which consumers can see.
+    if (!(error instanceof AnalysisByteLimit)) throw error;
+    analysis.limitations.push("analysis-byte-limit");
+  }
+  for (const reason of canonicalControlLimits(map, trace)) limit(reason);
   return analysis;
 }
 function bodyLapseCopy(codes: string[]): Pick<ComponentMechanism, "headline" | "description"> {

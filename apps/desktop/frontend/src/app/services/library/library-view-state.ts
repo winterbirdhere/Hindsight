@@ -9,17 +9,26 @@ import type {
   LibrarySort,
 } from "../../../../../shared/library-query";
 import { LIBRARY_SORTS, validateLibraryQuery } from "../../../../../shared/library-query";
+import { libraryFiltersKey } from "../../../../../shared/library-saved-filters";
 import { LibraryQueryClient, libraryQueryErrorCode } from "./library-query-client";
 import { normalizeLibraryPreferences, type LibraryPreferences, type LibraryRememberSelection, type LibraryRulesBadge } from "./library-preferences";
 
 export type LibraryFocusRequest = ({ kind: "item"; id: string } | { kind: "first-result" | "search" }) & {
   sequence: number;
 };
+/** `leave-saved` goes to the given view with the search and filters a saved filter set aside. */
+export type LibraryQueryAction = "review-failures" | "leave-saved" | { savedFilter: string };
+/** An open saved filter, with the search and filters that were on before the first one was opened. The sort beside them is
+ * the shared one, which every view but Recent and the saved filters uses. */
+export interface LibraryOpenSavedFilter { id: string; returnQuery: LibraryQuery }
 export interface LibraryViewSnapshot {
   route: "viewer" | "library";
   query: LibraryQuery;
   /** The whole-library failure shortcut temporarily sets aside the current search and filters. */
   failureReturnQuery?: LibraryQuery;
+  /** The saved filter failureReturnQuery goes back to. */
+  failureReturnSaved?: LibraryOpenSavedFilter;
+  savedFilter?: LibraryOpenSavedFilter;
   page: (LibraryQueryPage & { joinedBands?: LibraryQueryBandPage }) | null;
   pageStart: number;
   selectedId: string | null;
@@ -58,6 +67,7 @@ export interface LibraryViewStateOptions {
   /** Existing app opener owns cancellation, file/resource resolution and viewer readiness. */
   openReplay: (id: string, options: { fullMap?: boolean }) => Promise<void>;
   viewerVisibility?: (visible: boolean) => void;
+  savedFilterName?: (id: string) => string | undefined;
   waitForIndex?: (signal: AbortSignal, delay: number, purpose?: "detail") => Promise<void>;
 }
 type PendingAppend = {
@@ -82,13 +92,13 @@ const withBands = (pair: LibraryQueryPageWithBands): LibraryViewSnapshot["page"]
 export function libraryMeQuery(query: LibraryQuery): LibraryQuery {
   return { ...query, filters: [...(query.filters ?? []).filter(filter => filter.field !== "player"), { field: "player", values: [], me: true }] };
 }
+const sameOrder = (a: LibraryQuery, b: LibraryQuery) => a.sort === b.sort && a.direction === b.direction;
 function normalized(input: LibraryQuery, preferences: LibraryPreferences, current?: LibraryQuery): LibraryQuery {
   validateLibraryQuery(input);
   const recent = input.scope?.kind === "recent";
   const saved = recent ? { sort: preferences.recentSort, direction: preferences.recentDirection } : preferences;
   // Sidebar and failure-review navigation copy the departing view's sort into the new query.
-  const carried = current && recent !== (current.scope?.kind === "recent") &&
-    input.sort === current.sort && input.direction === current.direction;
+  const carried = current && recent !== (current.scope?.kind === "recent") && sameOrder(input, current);
   const order: LibraryQuery = carried ? {} : input;
   return copy({
     search: input.search ?? "",
@@ -100,26 +110,18 @@ function normalized(input: LibraryQuery, preferences: LibraryPreferences, curren
   });
 }
 function matchingKey(query: LibraryQuery): string {
-  const filters = (query.filters ?? [])
-    .map((filter) =>
-      "values" in filter
-        ? { ...filter, values: [...filter.values].sort() }
-        : filter.field === "mods"
-        ? { ...filter, mods: [...filter.mods].sort(), ...(filter.excludedMods ? { excludedMods: [...filter.excludedMods].sort() } : {}) }
-        : filter,
-    )
-    .sort((a, b) => a.field.localeCompare(b.field));
-  const canonical = (value: unknown): unknown =>
-    Array.isArray(value)
-      ? value.map(canonical)
-      : value && typeof value === "object"
-      ? Object.fromEntries(
-          Object.entries(value)
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([key, item]) => [key, canonical(item)]),
-        )
-      : value;
-  return JSON.stringify(canonical({ search: query.search ?? "", filters, scope: query.scope ?? { kind: "all" } }));
+  const scope = query.scope ?? { kind: "all" };
+  return JSON.stringify([query.search ?? "", libraryFiltersKey(query.filters), scope.kind, "id" in scope ? scope.id : null]);
+}
+/** The query without the deleted collections; a filter left with none of its collections goes too. */
+function withoutCollections(query: LibraryQuery, deleted: ReadonlySet<string>): LibraryQuery {
+  const filters = (query.filters ?? []).flatMap((filter) => {
+    if (filter.field !== "collection") return [filter];
+    const values = filter.values.filter((value) => !deleted.has(value));
+    return values.length ? [{ ...filter, values }] : [];
+  });
+  const scope = query.scope?.kind === "collection" && deleted.has(query.scope.id) ? { kind: "all" as const } : query.scope;
+  return { ...query, scope, filters };
 }
 
 /** One renderer-session owner outside Library React mounts. The settings adapter
@@ -193,12 +195,13 @@ export class LibraryViewState {
   }
   private persistPreferences(): void {
     if (this.closed) return;
-    const { query, view, sidebarShown, rulesBadge, rememberSelection, welcomeSkipped, failureReturnQuery } = this.snapshot();
-    const order = failureReturnQuery && query.scope?.kind === "recent" ? {} : query.scope?.kind === "recent"
+    const { query, view, sidebarShown, rulesBadge, rememberSelection, welcomeSkipped, failureReturnQuery, failureReturnSaved, savedFilter } = this.snapshot();
+    const order = savedFilter || (failureReturnQuery && query.scope?.kind === "recent") ? {} : query.scope?.kind === "recent"
       ? { recentSort: query.sort, recentDirection: query.direction }
       : { sort: query.sort, direction: query.direction };
     const next = normalizeLibraryPreferences({ ...this.preferences, ...order, view, sidebarShown, rulesBadge,
-      rememberSelection, rememberedFilters: (failureReturnQuery ?? query).filters, welcomeSkipped });
+      // A saved filter's own Mods and Player are never remembered, only the ones it set aside.
+      rememberSelection, rememberedFilters: ((savedFilter ?? failureReturnSaved)?.returnQuery ?? failureReturnQuery ?? query).filters, welcomeSkipped });
     if (JSON.stringify(next) === JSON.stringify(this.preferences)) return;
     this.preferences = next;
     try { this.options.persistPreferences?.(next); }
@@ -239,17 +242,35 @@ export class LibraryViewState {
     this.persistPreferences();
     return { query, bands: pair.bands };
   }
-  async commitQuery(input: LibraryQuery, action?: "review-failures" | "recent-stable"): Promise<void> {
+  async commitQuery(input: LibraryQuery, action?: LibraryQueryAction): Promise<void> {
     this.cancelAppend();
     this.pageCommandSequence++;
     const before = this.snapshot();
-    const exactOrder = action === "recent-stable" || input === before.failureReturnQuery;
-    const query = normalized(input, this.preferences, exactOrder ? undefined : before.query),
-      changed = matchingKey(query) !== matchingKey(before.query);
+    const opening = typeof action === "object" ? action.savedFilter : undefined;
+    const shortcut = action === "review-failures";
+    if (action === "leave-saved" && before.savedFilter)
+      input = { ...before.savedFilter.returnQuery, scope: input.scope, sort: input.sort, direction: input.direction };
+    // A saved filter names its own sort, even when the view it is opened from happens to use the same one.
+    let query = normalized(input, this.preferences, opening === undefined ? before.query : undefined);
+    const changed = matchingKey(query) !== matchingKey(before.query);
+    const setAside = before.savedFilter ?? before.failureReturnSaved;
+    const returned = !shortcut && !!before.failureReturnQuery && matchingKey(query) === matchingKey(before.failureReturnQuery);
+    const savedFilter = opening !== undefined
+      ? { id: opening, returnQuery: { ...(setAside?.returnQuery ?? before.failureReturnQuery ?? before.query),
+          sort: this.preferences.sort, direction: this.preferences.direction } }
+      : action === "leave-saved" || (shortcut && changed) || query.scope?.kind !== "all" ? undefined
+      : before.savedFilter ?? (returned ? before.failureReturnSaved : undefined);
+    // Its sort stays with it: leaving goes back to the sort of the next view, and coming back brings its own again.
+    if (before.savedFilter && !savedFilter && sameOrder(input, before.query))
+      query = normalized({ ...input, sort: undefined, direction: undefined }, this.preferences);
+    else if (!before.savedFilter && savedFilter && returned)
+      query = { ...query, sort: before.failureReturnQuery?.sort, direction: before.failureReturnQuery?.direction };
+    const keepsReturn = opening === undefined && (!changed || shortcut);
     this.patch({
       query,
-      failureReturnQuery: !changed ? before.failureReturnQuery
-        : action === "review-failures" || action === "recent-stable" ? before.failureReturnQuery ?? before.query : undefined,
+      savedFilter,
+      failureReturnQuery: !keepsReturn ? undefined : changed ? before.failureReturnQuery ?? before.query : before.failureReturnQuery,
+      failureReturnSaved: !keepsReturn ? undefined : changed ? setAside : before.failureReturnSaved,
       scrollTop: 0,
       // Sorting should keep the activated right-side column in view while the
       // page refreshes. A different matching set still starts at its left edge.
@@ -265,7 +286,7 @@ export class LibraryViewState {
       // keep it; changed filters/order must never display that page as new results.
       ...(JSON.stringify(query) !== JSON.stringify(this.snapshot().query) ? { page: null, pageStart: 0 } : {}),
     });
-    if (action !== "recent-stable") this.persistPreferences();
+    this.persistPreferences();
     await this.refresh(changed, undefined, true);
   }
   async setSort(sort: LibrarySort): Promise<void> {
@@ -613,15 +634,17 @@ export class LibraryViewState {
   }
   async collectionsDeleted(ids: string[]): Promise<void> {
     const deleted = new Set(ids),
-      current = this.snapshot().query;
-    const filters = (current.filters ?? []).flatMap((filter) => {
-      if (filter.field !== "collection") return [filter];
-      const values = filter.values.filter((value) => !deleted.has(value));
-      return values.length ? [{ ...filter, values }] : [];
-    });
-    const scope =
-      current.scope?.kind === "collection" && deleted.has(current.scope.id) ? { kind: "all" as const } : current.scope;
-    await this.commitQuery({ ...current, scope, filters });
+      { query: current, savedFilter } = this.snapshot();
+    if (savedFilter) {
+      // Its own filters stay as they were saved. Dropping one would quietly show more replays.
+      this.patch({ savedFilter: { ...savedFilter, returnQuery: withoutCollections(savedFilter.returnQuery, deleted) } });
+      return this.refreshAfterSelectedEdit();
+    }
+    const next = withoutCollections(current, deleted);
+    // Nothing the list shows depended on it, so refresh in place instead of going back to the top.
+    if (next.scope === current.scope && JSON.stringify(next.filters) === JSON.stringify(current.filters ?? []))
+      return this.refreshAfterSelectedEdit();
+    await this.commitQuery(next);
   }
   async reveal(id: string): Promise<boolean | undefined> {
     // A deliberate jump supersedes an append queued for the previous window.
@@ -705,6 +728,9 @@ export class LibraryViewState {
       await this.options.openReplay(id, options);
       if (this.closed || sequence !== this.navigationSequence) return false;
       const prior = this.snapshot().navigation;
+      // The index only knows the filters. The list the player came from is the saved filter.
+      const savedName = before.savedFilter && this.options.savedFilterName?.(before.savedFilter.id);
+      if (created && savedName) created = { ...created, scopeLabel: savedName };
       this.querySequence++;
       this.client.invalidate();
       this.visited = true;

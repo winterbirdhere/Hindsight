@@ -58,13 +58,13 @@ export class BucketedGameStateTimeMachine implements GameStateTimeMachine {
   }
 
   private getHighestCachedIndex(time: number): number {
+    let highest = 0;
     for (let i = 0; i < this.frames.length; i += this.bucketSize) {
       // The second condition should not happen in our version of implementation where we travel forward.
-      if (time < this.frames[i].time || !this.storedGameState[i]) {
-        return i - this.bucketSize;
-      }
+      if (time < this.frames[i].time || !this.storedGameState[i]) break;
+      highest = i;
     }
-    return 0;
+    return highest;
   }
 
   /** Dedicated source traversal on a fresh private machine; never used by playback/seek. */

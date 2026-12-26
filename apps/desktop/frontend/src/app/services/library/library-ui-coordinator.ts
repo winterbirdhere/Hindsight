@@ -23,12 +23,13 @@ import type {
 } from "../../../../../shared/replay-library";
 import type { LibraryAnalysisSettings } from "../../../../../shared/replay-library-metrics";
 import { readLibraryResourceChanges } from "../../../../../shared/library-resource-changes";
-import type { LibraryReplayOpenError, LibraryViewResources, LibraryDeletionOperation, LibraryDeletionPendingView, LibraryDeletionAttention, LibraryDeletionUiAction } from "../../components/replay-library/library-view-types";
+import type { LibraryPlayOrder, LibraryReplayOpenError, LibraryViewResources, LibraryDeletionOperation, LibraryDeletionPendingView, LibraryDeletionAttention, LibraryDeletionUiAction, LibrarySavedFilterAction, LibrarySavedFiltersView } from "../../components/replay-library/library-view-types";
 import { SOURCE_LABELS } from "../../components/replay-library/library-view-types";
 import type { LibraryDeletionRequest, LibraryDeletionResult, LibraryDeletionPendingPage } from "../../../../../shared/library-deletion";
 import { LibraryExactMapUnavailableError } from "./library-replay-resources";
 import { LibraryQueryClient, libraryQueryErrorCode } from "./library-query-client";
-import { LibraryViewState, libraryMeQuery } from "./library-view-state";
+import { LibraryViewState, libraryMeQuery, type LibraryQueryAction } from "./library-view-state";
+import { LibrarySavedFiltersOwner } from "./library-saved-filters";
 import type { LibraryPreferences } from "./library-preferences";
 import { retainLibraryPassiveResourceSnapshot, selectLibraryPassiveResourceSnapshot } from "./library-passive-resource-client";
 
@@ -38,10 +39,12 @@ interface UiTransport {
   deferRetainedViewer?(): () => void;
   changes$?: Observable<LibraryChangedEvent>;
 }
+type ComparisonReference = { kind: "autoplay" } | { kind: "file"; path: string };
 export interface LibraryUiOptions {
   navigate(path: "/app/analyzer" | "/app/library"): void;
   openReplay(id: string, options: { fullMap?: boolean }): Promise<void>;
-  compareReplay?: (id: string) => Promise<void | "cancelled">;
+  compareReplay?: (target: string | ComparisonReference) => Promise<void | "cancelled">;
+  chooseComparisonFile?(): Promise<string | undefined>;
   locateStable?(): Promise<void>;
   revealFile?(id: string): Promise<void>;
   readResources?(
@@ -80,11 +83,15 @@ export interface LibraryUiSnapshot {
     quickRefreshPending?: boolean;
     quickRefreshMessage?: string;
     error?: string;
+    /** Kept here because an import can outlast the Sources dialog and the Library screen. */
+    replayImport?: { running: boolean; result?: LibraryImportSummary; error?: string };
   };
   collections: LibraryCollectionPage;
+  savedFilters: LibrarySavedFiltersView;
   bands: LibraryQueryBandPage;
   sameMap?: LibraryQueryPage & { first?: LibraryQueryItem[]; skipped?: number };
   sameMapError?: string;
+  sameMapOrder?: LibraryPlayOrder;
   memberships?: {
     replayId: string;
     error?: string;
@@ -160,10 +167,31 @@ export class LibraryUiCoordinator {
     myNames: { names: [], loading: true },
     sources: { status: null, analysis: unreadSettings, analysisLoading: true },
     collections: { items: [], total: 0 },
+    savedFilters: { loaded: false, items: [], counts: {} },
     bands: { items: [] },
     resources: {},
     scopeCounts: {},
     updating: false,
+  });
+  private readonly savedFilters = new LibrarySavedFiltersOwner({
+    request: (input) => this.transport.request(input),
+    count: (query) => this.query.savedFilterCount(query),
+    commit: (query, action) => this.commitQuery(query, action),
+    current: () => {
+      const { route, query, savedFilter, page, loading, updating } = this.view.snapshot();
+      return { route, query, savedFilter,
+        total: page && !loading && !updating && page.revision !== undefined && page.revision === this.snapshot().countsRevision ? page.total : undefined };
+    },
+    idle: () => {
+      const { route, page, loading, loadingMore, detailLoading, updating } = this.view.snapshot();
+      return !this.closed && this.ready && route === "library" && !!page && !loading && !loadingMore && !detailLoading && !updating &&
+        !this.refreshRunning && !this.interactiveRead && this.refreshTimer === undefined && !this.dirty && !this.resultsPending;
+    },
+    // Me follows My names, and "Last 30 days" moves at midnight.
+    stamp: () => this.snapshot().countsRevision === undefined ? undefined
+      : JSON.stringify([this.snapshot().countsRevision, this.snapshot().myNames.names, new Date().toDateString()]),
+    publish: (savedFilters) => this.patch({ savedFilters }),
+    report: (title, error) => this.reportAction(title, error),
   });
   private readonly subscriptions = new Subscription();
   private closed = false;
@@ -175,6 +203,10 @@ export class LibraryUiCoordinator {
   private waitingForReadyRead = false;
   private revisionRetryUsed = false;
   private auxiliarySequence = 0;
+  private analysisChange = 0;
+  private analysisUnsaved = 0;
+  private analysisSaves: Promise<void> = Promise.resolve();
+  private savedAnalysis?: LibraryAnalysisSettings;
   private navigationSequence = 0;
   private navigationPending = false;
   private navigationError?: string;
@@ -184,6 +216,9 @@ export class LibraryUiCoordinator {
   private quickRun?: QuickRefreshRun;
   private sourceError?: { owner: "action" | "auxiliary" | "status"; message: string; quick?: true };
   private selectedSequence = 0;
+  private playOrder: LibraryPlayOrder = { sort: "pp", direction: "desc" };
+  private pickingComparison = false;
+  private selectionGeneration = 0;
   private membershipSequence = 0;
   private mutations: Promise<void> = Promise.resolve();
   private deletionSequence = 0;
@@ -214,6 +249,7 @@ export class LibraryUiCoordinator {
       persistSidebar: options.persistSidebar,
       preferences: options.preferences,
       persistPreferences: options.persistPreferences,
+      savedFilterName: (id) => this.savedFilters.name(id),
       width: options.width,
       viewerVisibility: (visible) => {
         transport.setViewerVisible(visible);
@@ -232,6 +268,7 @@ export class LibraryUiCoordinator {
       this.view.state$.subscribe((state) => {
         if (state.selectedId !== selectedId) {
           selectedId = state.selectedId;
+          this.selectionGeneration++;
           this.clearOpenError();
           // The old inspector's rows and cursor belong to that replay, even
           // while a replacement detail or its other plays are still loading.
@@ -240,6 +277,7 @@ export class LibraryUiCoordinator {
         }
         if (state.route !== "library") this.visibleIds = [];
         void this.refreshResources();
+        this.savedFilters.countWhenIdle();
       }),
     );
     if (this.transport.changes$)
@@ -446,6 +484,7 @@ export class LibraryUiCoordinator {
     } finally {
       this.refreshRunning = false;
       if (this.dirty) this.scheduleRefresh();
+      else this.savedFilters.countWhenIdle();
     }
   }
   private namesSequence = 0;
@@ -473,6 +512,7 @@ export class LibraryUiCoordinator {
     }
     this.options.navigate("/app/library");
     void this.readDeletionPending();
+    void this.savedFilters.load();
     this.dirty = false;
     this.waitingForReadyRead = !this.ready;
     const query = this.view.snapshot().query;
@@ -486,6 +526,7 @@ export class LibraryUiCoordinator {
     if (!this.ownsVisibleQuery(query, navigation)) return;
     const selected = this.view.snapshot().selectedId;
     if (selected) await this.refreshSelected(selected, selected === retained);
+    this.savedFilters.countWhenIdle();
   }
   returnToViewer(): void {
     if (!this.canNavigate()) return;
@@ -501,7 +542,10 @@ export class LibraryUiCoordinator {
     if (this.snapshot().countsRevision !== restored.bands.revision) void this.refreshAuxiliary();
     return true;
   }
-  async commitQuery(query: LibraryQuery, action?: "review-failures" | "recent-stable"): Promise<void> {
+  savedFilterAction(action: LibrarySavedFilterAction): Promise<void> {
+    return this.savedFilters.action(action);
+  }
+  async commitQuery(query: LibraryQuery, action?: LibraryQueryAction): Promise<void> {
     if (this.closed) return;
     const navigation = this.openSequence, owner = {};
     this.interactiveRead = owner;
@@ -537,6 +581,7 @@ export class LibraryUiCoordinator {
     if (this.interactiveRead !== owner) return;
     this.interactiveRead = undefined;
     if (this.dirty) this.scheduleRefresh();
+    else this.savedFilters.countWhenIdle();
   }
   private ownsVisibleQuery(query: LibraryQuery, navigation = this.openSequence): boolean {
     return !this.closed && navigation === this.openSequence && this.view.snapshot().route === "library" &&
@@ -565,16 +610,51 @@ export class LibraryUiCoordinator {
   get supportsComparison(): boolean {
     return !!this.options.compareReplay;
   }
+  get supportsReferenceComparison(): boolean {
+    return !!this.options.compareReplay && !!this.options.chooseComparisonFile;
+  }
+  async compareReference(id: string, kind: "file" | "autoplay"): Promise<void> {
+    if (!this.canNavigate() || !this.supportsReferenceComparison || this.pickingComparison) return;
+    const view = this.view.snapshot(), selected = view.selected;
+    if (view.route !== "library" || view.selectedId !== id || selected?.item.id !== id ||
+        !selected.item.available || !selected.mapIdentity) return;
+    if (kind === "autoplay") {
+      if (selected.item.recordingClient === "lazer") return;
+      return this.open(id, {}, { reference: { kind } });
+    }
+    // Choose B while A is still selected in the Library. A cancelled dialog must not navigate.
+    const navigation = this.openSequence, generation = this.selectionGeneration;
+    const current = () => {
+      const next = this.view.snapshot();
+      return this.canNavigate() && this.openSequence === navigation && generation === this.selectionGeneration &&
+        next.route === "library" && next.selectedId === id && next.selected?.item.id === id &&
+        next.selected.item.available && next.selected.mapIdentity === selected.mapIdentity;
+    };
+    this.pickingComparison = true;
+    try {
+      const path = await this.options.chooseComparisonFile?.();
+      if (path && current()) await this.open(id, {}, { reference: { kind, path } });
+    } catch (error) {
+      if (current()) this.patch({ openError: { replayId: id, message: message(error) } });
+    } finally {
+      this.pickingComparison = false;
+    }
+  }
   async open(id: string, options: { fullMap?: boolean } = {},
-    comparison?: { id: string; page: LibraryUiSnapshot["sameMap"] }): Promise<void> {
+    comparison?: { id: string; page: LibraryUiSnapshot["sameMap"] } | { reference: ComparisonReference }): Promise<void> {
     if (!this.canNavigate()) return;
     const compare = this.options.compareReplay;
     const selected = this.view.snapshot().selected;
+    const history = comparison && "id" in comparison ? comparison : undefined;
+    const pageCurrent = () => !history || this.snapshot().sameMap === history.page;
     if (comparison) {
-      const { page, id: other } = comparison;
-      const { openError, sameMap } = this.snapshot();
-      const row = page?.items.find(item => item.id === other) ?? page?.first?.find(item => item.id === other);
-      if (!compare || options.fullMap || !other || other === id || !row?.available || page !== sameMap ||
+      const { openError } = this.snapshot();
+      if (history) {
+        const { page, id: other } = history;
+        const row = page?.items.find(item => item.id === other) ?? page?.first?.find(item => item.id === other);
+        if (!other || other === id || !row?.available || !pageCurrent()) return;
+      }
+      if (!compare || options.fullMap ||
         this.view.snapshot().route !== "library" || this.view.snapshot().selectedId !== id ||
         !selected?.mapIdentity || selected.item.id !== id || !selected.item.available ||
         (openError?.replayId === id && openError.reason === "exact-map-unavailable")) return;
@@ -589,7 +669,7 @@ export class LibraryUiCoordinator {
         const view = this.view.snapshot();
         return sequence === this.openSequence && this.canNavigate() && view.selectedId === selection &&
           (owner === undefined || owner === resourceOwner(this.resourceRevision)) &&
-          (!comparison || (this.snapshot().sameMap === comparison.page && view.selected?.item.id === id &&
+          (!comparison || (pageCurrent() && view.selected?.item.id === id &&
             view.selected.item.available && view.selected.mapIdentity === selected?.mapIdentity));
       });
       this.options.navigate("/app/analyzer");
@@ -602,7 +682,7 @@ export class LibraryUiCoordinator {
             const view = this.view.snapshot();
             return !this.closed && sequence === this.openSequence && view.route === "viewer" &&
               view.nowPlayingId === id && !view.openingId && view.selectedId === id &&
-              this.snapshot().sameMap === comparison.page;
+              pageCurrent();
           };
           // A pending Library refresh can publish a fresh detail object while A opens.
           // Keep the exact selected replay and chart, regardless of the object instance.
@@ -615,7 +695,7 @@ export class LibraryUiCoordinator {
           } else if (current()) {
             try {
               if (!this.canNavigate()) throw new Error("Finish the capture before comparing replays.");
-              const result = await compare(comparison.id);
+              const result = await compare("id" in comparison ? comparison.id : comparison.reference);
               if (result !== "cancelled" && current() && matchesSelection()) this.comparisonResult$.next({});
             } catch (error) {
               // Primary is already installed. A secondary failure belongs to the viewer.
@@ -697,6 +777,7 @@ export class LibraryUiCoordinator {
   private async refreshAuxiliary(earlyNames?: Promise<void>): Promise<void> {
     const sequence = ++this.auxiliarySequence, statusSequence = ++this.statusSequence;
     const query = this.view.snapshot().query;
+    const analysisChange = this.analysisUnsaved ? undefined : this.analysisChange;
     this.statusDirty = false;
     const results = await Promise.allSettled([
       this.transport.request({ method: "status" }),
@@ -716,7 +797,8 @@ export class LibraryUiCoordinator {
       Object.assign(sources, this.quickFeedback(status.status === "fulfilled" ? sources.status : null));
     }
     if (analysis.status === "fulfilled") {
-      sources.analysis = analysis.value as LibraryAnalysisSettings;
+      // A read that began before the latest change was saved would show the old settings again.
+      if (analysisChange === this.analysisChange) sources.analysis = analysis.value as LibraryAnalysisSettings;
       sources.analysisLoading = false;
     } else if (this.sourceError?.owner !== "action")
       this.sourceError = { owner: "auxiliary", message: message(analysis.reason) };
@@ -908,8 +990,14 @@ export class LibraryUiCoordinator {
   private appendHistory(previous: NonNullable<LibraryUiSnapshot["sameMap"]>, page: LibraryQueryPage) {
     const rows = [...previous.items, ...page.items];
     if (rows.length <= 128) return { ...page, items: rows };
-    return { ...page, items: rows.slice(-128), first: previous.first ?? rows.slice(0, 3),
+    return { ...page, items: rows.slice(-128), first: previous.first ?? rows.slice(0, 4),
       skipped: (previous.skipped ?? 0) + rows.length - 128 };
+  }
+  async sortPlays(id: string, order: LibraryPlayOrder): Promise<void> {
+    const view = this.view.snapshot();
+    if (this.closed || view.route !== "library" || view.selectedId !== id) return;
+    this.playOrder = order;
+    await this.refreshSelected(id, false, true);
   }
   private async refreshSelected(id: string, refreshDetail: boolean, restart = false): Promise<void> {
     if (refreshDetail && this.view.snapshot().detailLoading) return;
@@ -920,13 +1008,16 @@ export class LibraryUiCoordinator {
     if (refreshDetail) await this.view.refreshSelectedDetail();
     if (!current()) return;
     try {
-      const prior = restart ? undefined : this.snapshot().sameMap;
+      // Publish the order with its rows so a pending resort never blanks the section
+      // or combines the old cursor with a different sort key.
+      const order = this.playOrder;
+      const prior = restart || this.snapshot().sameMapOrder !== order ? undefined : this.snapshot().sameMap;
       const depth = Math.max(16, (prior?.skipped ?? 0) + (prior?.items.length ?? 0));
       let history: LibraryUiSnapshot["sameMap"];
       let read = 0;
       do {
         const cursor: string | undefined = history?.next;
-        const page = await this.query.sameMap(id, { sort: "pp", direction: "desc",
+        const page = await this.query.sameMap(id, { ...order,
           limit: Math.min(128, depth - read), ...(cursor ? { cursor } : {}) });
         if (!current() || !page) return;
         if (!history && prior?.revision !== undefined && page.revision === prior.revision) {
@@ -938,12 +1029,15 @@ export class LibraryUiCoordinator {
         read += page.items.length;
         if (!page.items.length || page.next === cursor) break;
       } while (history.next && read < depth);
-      this.patch({ sameMap: history, sameMapError: undefined });
+      this.patch({ sameMap: history, sameMapOrder: order, sameMapError: undefined });
       await this.refreshResources();
     } catch (error) {
       if (!current()) return;
       if (navigationReadPending(error)) this.refreshRevisionMismatch();
-      else this.patch({ sameMapError: message(error) });
+      else {
+        this.playOrder = this.snapshot().sameMapOrder ?? this.playOrder;
+        this.patch({ sameMapError: message(error) });
+      }
     }
   }
   visibleReplays(ids: string[]): void {
@@ -1010,14 +1104,13 @@ export class LibraryUiCoordinator {
       previous = this.snapshot().sameMap;
     if (!selectedId || this.view.snapshot().route !== "library") return;
     if (fromStart) return this.refreshSelected(selectedId, false, true);
-    if (!previous?.next) return;
+    if (!previous?.next || this.snapshot().sameMapOrder !== this.playOrder) return;
     const sequence = this.selectedSequence, navigation = this.openSequence;
     const current = () => !this.closed && navigation === this.openSequence && sequence === this.selectedSequence &&
       this.view.snapshot().route === "library" && this.view.snapshot().selectedId === selectedId && this.snapshot().sameMap === previous;
     try {
       const page = await this.query.sameMap(selectedId, {
-        sort: "pp",
-        direction: "desc",
+        ...this.playOrder,
         limit: 16,
         cursor: previous.next,
       });
@@ -1059,13 +1152,13 @@ export class LibraryUiCoordinator {
       let written = false;
       if (!editing) this.patch({ problem: undefined });
       try {
-        const query = this.view.snapshot().query,
-          filter = query.filters?.find((item) => item.field === "collection");
+        const { query, savedFilter } = this.view.snapshot();
+        // Also the search an open saved filter set aside, which comes back when it is left.
         const referencedIds = [
-          ...new Set([
-            ...(query.scope?.kind === "collection" ? [query.scope.id] : []),
-            ...(filter && "values" in filter ? filter.values : []),
-          ]),
+          ...new Set([query, ...(savedFilter ? [savedFilter.returnQuery] : [])].flatMap(({ scope, filters }) => [
+            ...(scope?.kind === "collection" ? [scope.id] : []),
+            ...(filters ?? []).flatMap((item) => item.field === "collection" ? item.values : []),
+          ])),
         ];
         const result = await this.transport.request(
           input.method === "collection-delete" ? { ...input, referencedIds } : input,
@@ -1393,27 +1486,71 @@ export class LibraryUiCoordinator {
     this.statusDirty = true;
     await this.refreshStatus();
   }
+  private replayImport(replayImport: LibraryUiSnapshot["sources"]["replayImport"]): void {
+    this.patch({ sources: { ...this.snapshot().sources, replayImport } });
+  }
+  /** Sources was closed: a finished import has been read, a running one is still news. */
+  importSeen(): void {
+    const { replayImport } = this.snapshot().sources;
+    if (replayImport && !replayImport.running) this.replayImport(undefined);
+  }
   async sourceAction(input: LibraryRequest): Promise<LibraryImportSummary | undefined> {
     if (input.method === "stop" && this.quickRun?.submitting) this.quickRun.stopped = true;
     const { sources } = this.snapshot();
     if (!this.quickRun && sources.quickRefreshMessage && !input.method.startsWith("analysis-"))
       this.patch({ sources: { ...sources, quickRefreshMessage: undefined } });
+    const importing = input.method === "import-replays";
+    if (importing) this.replayImport({ running: true });
     try {
       const result = await this.transport.request(input);
       if (input.method === "source-enabled") this.resetNavigation();
       this.sourceError = undefined;
       this.patch({ sources: { ...this.snapshot().sources, error: undefined } });
+      if (importing) this.replayImport({ running: false, result: (result as LibraryImportSummary | undefined) ?? undefined });
       await this.refreshAuxiliary();
-      return input.method === "import-replays" ? (result as LibraryImportSummary) : undefined;
+      return importing ? (result as LibraryImportSummary) : undefined;
     } catch (error) {
-      if (input.method === "import-replays") throw error;
+      if (importing) {
+        this.replayImport({ running: false, error: message(error) });
+        throw error;
+      }
       this.sourceError = { owner: "action", message: message(error) };
       this.patch({ sources: { ...this.snapshot().sources, error: this.sourceError.message } });
       return undefined;
     }
   }
+  /**
+   * The panel builds each change from the settings it shows, so a change is shown at once and saved in order.
+   * Otherwise a second quick change would undo the first.
+   */
   async analysisSettings(settings: LibraryAnalysisSettings): Promise<void> {
-    await this.sourceAction({ method: "analysis-settings", settings });
+    if (!this.analysisUnsaved++) this.savedAnalysis = this.snapshot().sources.analysis;
+    const change = ++this.analysisChange;
+    const show = (analysis: LibraryAnalysisSettings) =>
+      this.patch({ sources: { ...this.snapshot().sources, analysis } });
+    show(settings);
+    const save = this.analysisSaves.then(async () => {
+      try {
+        if (this.closed) return;
+        await this.transport.request({ method: "analysis-settings", settings });
+        this.savedAnalysis = settings;
+      } finally {
+        this.analysisUnsaved--;
+      }
+    });
+    this.analysisSaves = save.catch(() => undefined);
+    try {
+      await save;
+      if (this.closed) return;
+      this.sourceError = undefined;
+      this.patch({ sources: { ...this.snapshot().sources, error: undefined } });
+      await this.refreshAuxiliary();
+    } catch (error) {
+      this.sourceError = { owner: "action", message: message(error) };
+      // A later change already includes this one, so only the last change goes back.
+      if (change === this.analysisChange && this.savedAnalysis) show(this.savedAnalysis);
+      this.patch({ sources: { ...this.snapshot().sources, error: this.sourceError.message } });
+    }
   }
   async locateStable(): Promise<void> {
     if (!this.canNavigate()) return;
@@ -1450,6 +1587,7 @@ export class LibraryUiCoordinator {
     this.releaseResourcePublication = undefined;
     this.closed = true;
     if (this.refreshTimer !== undefined) clearTimeout(this.refreshTimer);
+    this.savedFilters.dispose();
     this.subscriptions.unsubscribe();
     this.auxiliarySequence++;
     this.statusSequence++;

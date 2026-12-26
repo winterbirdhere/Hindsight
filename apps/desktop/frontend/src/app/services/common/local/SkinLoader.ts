@@ -171,7 +171,7 @@ export class SkinLoader {
       // Every file, even non-animatable files have the index in their name
       // For example "WhiteCat/hitcircle-0" would be one key name
 
-      const queueFiles: { key: OsuSkinTextures; name: string; embeddedFallback: boolean }[] = [];
+      const queueFiles: { key: OsuSkinTextures; name: string; resolution: number }[] = [];
       files.forEach((stl) => {
         stl.paths.forEach((path, index) => {
           // `Loader` will die if the same `name` gets used twice therefore the unique skinElementCounter
@@ -179,7 +179,10 @@ export class SkinLoader {
           const name = `${this.skinElementCounter++}/${skinName}/${stl.key}-${index}`;
           const reload = local && (this.skins[id] || forceReload) && path.startsWith("file:");
           loader.add(name, reload ? `${path}?refresh=${this.skinElementCounter}` : path);
-          queueFiles.push({ key: stl.key as OsuSkinTextures, name, embeddedFallback: stl.embeddedFallback });
+          // Pixi looks for "@2x" anywhere in the address, so a skin folder with that name would halve every image.
+          // The embedded official files are @2x images whose data URLs have no file name at all.
+          const resolution = stl.embeddedFallback || /@2x\.[^./]+$/i.test(path) ? 2 : 1;
+          queueFiles.push({ key: stl.key as OsuSkinTextures, name, resolution });
         });
       });
 
@@ -195,9 +198,7 @@ export class SkinLoader {
           if (TextureCache[key] === texture) Texture.removeFromCache(key);
           if (BaseTextureCache[key] === texture.baseTexture) BaseTexture.removeFromCache(key);
         }
-        // The embedded official files are @2x PNGs but data URLs contain no
-        // filename suffix from which Pixi could infer their resolution.
-        if (file.embeddedFallback) texture.baseTexture.setResolution(2);
+        if (texture.baseTexture.resolution !== file.resolution) texture.baseTexture.setResolution(file.resolution);
         textures[file.key]?.push(texture);
       });
 

@@ -1,6 +1,6 @@
 import { createHash } from "crypto";
 import type { ReplayHeader } from "@rewind/osu-local/osr-reader/header";
-import { LibraryBinaryReader, libraryDatabaseVersion } from "./library-binary";
+import { LibraryBinaryReader, libraryDatabaseQualified, libraryDatabaseVersion, libraryLayoutError } from "./library-binary";
 
 export interface LibrarySavedScore {
   sourceKey: string;
@@ -19,8 +19,16 @@ export interface LibraryScoreParseObserver {
 }
 
 /** Read-only source discovery has no rewrite observer or byte spans. */
-export function parseLibraryScoreIndexEvents(bytes: Buffer): Generator<LibrarySavedScore | null> {
-  return readScoreEvents(bytes, "scores-index");
+export function* parseLibraryScoreIndexEvents(bytes: Buffer): Generator<LibrarySavedScore | null> {
+  const version = libraryDatabaseVersion(new LibraryBinaryReader(bytes), "scores-index");
+  if (!libraryDatabaseQualified(version)) {
+    // Scans publish each score as it arrives, so check an unfamiliar build to its last byte before releasing any.
+    let checked = 0;
+    try {
+      for (const row of readScoreEvents(bytes, "scores-index")) if (row === null || ++checked % 64 === 0) yield null;
+    } catch (error) { throw libraryLayoutError(version, error); }
+  }
+  yield* readScoreEvents(bytes, "scores-index");
 }
 
 export function parseLibraryScoreEvents(bytes: Buffer, observer?: LibraryScoreParseObserver): Generator<LibrarySavedScore | null> {

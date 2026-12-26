@@ -76,6 +76,8 @@ export class ClipExportSettingsStore extends PersistentService<ClipExportSetting
   /** Lives only for the current preview. Never written to either settings store. */
   /** One explicit choice per export session. Ending preview resets it. */
   readonly split$ = new BehaviorSubject(false);
+  /** The end screen chosen for Side by side. Unset follows the saved choice, which this never changes. */
+  readonly splitEndScreen$ = new BehaviorSubject<ClipExportSettings["endScreen"] | undefined>(undefined);
   readonly preview$ = new BehaviorSubject<ReturnType<typeof clipAppearanceOptions> | undefined>(undefined);
 
   getDefaultValue(): ClipExportSettings {

@@ -7,13 +7,15 @@ type Action = (action: LibraryDeletionUiAction, anchor?: HTMLElement) => void;
 const unresolved = (result?: LibraryDeletionResult) => result && ["partial", "committing", "recovery-required", "cleanup-required"].includes(result.state);
 // Preview failures can arrive via Electron before an intent exists, or in a retained receipt.
 // Match the strict deletion reader only. A configured Stable source is checked for every replay.
+const STRICT_STABLE = /^Unsupported database version (\d{8}) \(supported builds: 20150204–20261016 and 20261118\)$/;
 function deletionHold(operation: LibraryDeletionOperation): string | undefined {
   const reasons = [operation.error, ...(operation.result?.blockers ?? []), ...(operation.result?.targets.map(target => target.detail) ?? [])]
     .map(detail => detail?.replace(/^Error invoking remote method 'library:request': Error: /, ""));
   if (reasons.some(reason => reason?.includes("[source-conversion-unqualified]")))
     return "Hindsight can’t remove scores from this osu!lazer installation.";
-  if (reasons.includes("Unsupported database version 20261217 (supported builds: 20150204–20261016 and 20261118)"))
-    return "Hindsight can read the osu!stable database (20261217) but can’t check for linked scores before deletion. " +
+  const stableBuild = reasons.map(reason => STRICT_STABLE.exec(reason ?? "")?.[1]).find(Boolean);
+  if (stableBuild)
+    return `Hindsight can’t yet check the osu!stable database (${stableBuild}) for linked scores before deletion. ` +
       "This check also applies to imports and osu!lazer replays. Check for a Hindsight update with deletion support for this build.";
   if (reasons.includes("Deletion is unavailable until Stable saves a matching score and the Library verifies it."))
     return "Hindsight found the replay file but hasn’t verified a matching osu!stable score. Once osu!stable saves the score, use Quick refresh in the Library.";

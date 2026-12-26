@@ -264,7 +264,8 @@ export class LibraryMetricStore {
       AND EXISTS(SELECT 1 FROM metric_targets t WHERE t.replay_id=j.replay_id AND t.slot=j.slot AND t.stage=j.stage
         AND t.input_key=j.input_key AND t.producer_version=j.producer_version AND t.generation=j.generation)
       AND NOT ${libraryKnownNonstandardSql("r.id","r.metadata")}
-      AND EXISTS(SELECT 1 FROM locations l JOIN sources s ON s.id=l.source_id WHERE l.replay_id=j.replay_id AND s.enabled=1 AND s.configured=1)
+      AND EXISTS(SELECT 1 FROM locations l JOIN sources s ON s.id=l.source_id WHERE l.replay_id=j.replay_id AND s.enabled=1 AND s.configured=1
+        AND (l.available=1 OR j.reason NOT IN ('strip-repair','clock-enrichment')))
       AND (j.slot<>'fc-pp' OR j.stage<>'S' OR NOT EXISTS(SELECT 1 FROM metric_jobs pending
         WHERE pending.replay_id=j.replay_id AND pending.slot='timeline-pp' AND pending.state IN ('queued','running')))
       AND (j.slot<>'incidents' OR NOT EXISTS(SELECT 1 FROM metric_jobs pending WHERE pending.replay_id=j.replay_id
@@ -278,13 +279,16 @@ export class LibraryMetricStore {
         AND c.stage=j.stage AND c.input_key=j.input_key AND c.producer_version=j.producer_version))`);
     const rows: Row[] = [];
     for (const row of queued.iterate(includeNative ? 1 : 0,...(availableSlots??[]), settings.mode, settings.mode)) {
-      if (!admissible.get(row.id)) continue;
+      // A job that cannot start must not use up the limit: the scheduler asks for one job at a time.
+      if (!admissible.get(row.id) || !this.startable(job(row))) continue;
       rows.push(row); if (rows.length >= limit) break;
     }
-    return rows.map(job)
-        .filter(value=>(value.target.slot!=="incidents"||this.dependencyReady(value.target))&&
-          (value.reason!=="strip-repair"||this.stripRepairTargetInTransaction(value.target.replayId)?.generation===value.target.generation)&&
-          (value.reason!=="clock-enrichment"||this.clockEnrichmentTargetInTransaction(value.target.replayId,value.target.slot)?.generation===value.target.generation));
+    return rows.map(job);
+  }
+  private startable({target,reason}:LibraryMetricJob):boolean {
+    if(!this.dependencyReady(target))return false;
+    if(reason==="strip-repair")return this.stripRepairTargetInTransaction(target.replayId)?.generation===target.generation;
+    return reason!=="clock-enrichment"||this.clockEnrichmentTargetInTransaction(target.replayId,target.slot)?.generation===target.generation;
   }
   private hasEnabledSource(id: string): boolean {
     return this.sourceEligible(id)&&!!this.db.prepare(`SELECT 1 FROM replays r WHERE r.id=? AND NOT ${libraryKnownNonstandardSql("r.id","r.metadata")}
@@ -672,10 +676,18 @@ export class LibraryMetricStore {
     if(ticket.stage==="C"||ticket.slot==="incidents")return"stale";
     return this.transaction(() => {
       if (!this.live(ticket)) return "stale";
-      this.enrichmentSnapshots.delete(ticket.attempt);
-      this.db.prepare("UPDATE metric_jobs SET state='queued',attempt=NULL,error=NULL WHERE replay_id=? AND slot=?")
-        .run(ticket.replayId, ticket.slot);this.dirty(1); return "applied";
+      this.requeueInTransaction(ticket); return "applied";
     });
+  }
+  private requeueInTransaction(ticket:LibraryMetricTicket):void {
+    this.enrichmentSnapshots.delete(ticket.attempt);
+    this.db.prepare("UPDATE metric_jobs SET state='queued',attempt=NULL,error=NULL WHERE replay_id=? AND slot=?")
+      .run(ticket.replayId, ticket.slot);this.dirty(1);
+  }
+  /** The owner drops its ticket after a refusal, so a job left running here would never be picked up again. */
+  private refuseInTransaction(ticket:LibraryMetricTicket):"stale" {
+    if(this.live(ticket))this.requeueInTransaction(ticket);
+    return"stale";
   }
   private compatibleIdentity(id: string, result: LibraryMetricResult): boolean {
     const sha = result.provenance.replaySha256;
@@ -764,10 +776,11 @@ export class LibraryMetricStore {
     const payload = encodeResult(patch.ticket,result),strip=encodeStrip(patch.ticket,result);
       if(!this.live(patch.ticket))return "stale";
       this.reconcileBeforeCommit(patch.ticket.replayId);
-      if (!this.live(patch.ticket)||!this.hasEnabledSource(patch.ticket.replayId)) return "stale";
+      if (!this.live(patch.ticket)||!this.hasEnabledSource(patch.ticket.replayId)) return this.refuseInTransaction(patch.ticket);
       if (!this.compatibleIdentity(patch.ticket.replayId, patch)) throw new Error("Library metric replay identity mismatch");
       if(this.commitStripRepair(patch.ticket,payload,strip))return"applied";
-      const enrichment=this.commitClockEnrichment(patch.ticket,payload,strip);if(enrichment)return enrichment;
+      const enrichment=this.commitClockEnrichment(patch.ticket,payload,strip);
+      if(enrichment)return enrichment==="stale"?this.refuseInTransaction(patch.ticket):enrichment;
       this.write(patch.ticket, payload,strip); return "applied";
   }
   /** Numerical is durable before native timeline work. Claim the dependent job in the same
@@ -781,13 +794,13 @@ export class LibraryMetricStore {
     return this.transaction(()=>{
       if(!this.live(patch.ticket))return{state:"stale"};
       this.reconcileBeforeCommit(patch.ticket.replayId);
-      if(!this.live(patch.ticket)||!this.hasEnabledSource(patch.ticket.replayId))return{state:"stale"};
+      if(!this.live(patch.ticket)||!this.hasEnabledSource(patch.ticket.replayId))return{state:this.refuseInTransaction(patch.ticket)};
       if(!this.compatibleIdentity(patch.ticket.replayId,patch))throw new Error("Library metric replay identity mismatch");
       if(this.commitStripRepair(patch.ticket,payload,strip))return{state:"cached"};
       const pending=this.db.prepare("SELECT reason FROM metric_jobs WHERE replay_id=? AND slot='numerical'").get(patch.ticket.replayId);
       if(!pending)throw new Error("Numerical ownership disappeared");
       if(pending.reason==="clock-enrichment"){
-        const committed=this.commitClockEnrichment(patch.ticket,payload,strip);if(committed!=="applied")return{state:"stale"};
+        const committed=this.commitClockEnrichment(patch.ticket,payload,strip);if(committed!=="applied")return{state:this.refuseInTransaction(patch.ticket)};
         if(!libraryRxClockCertificate(patch.ticket,result)?.performance&&!libraryManualClockCertificate(patch.ticket,result)?.performance&&![LIBRARY_RX_CLOCK_SOURCE_VERSION,LIBRARY_MANUAL_CLOCK_SOURCE_VERSION].includes(String(result.provenance.sourceCoverageEvidence)))return{state:"cached"};
         const target=libraryTimelineTarget(patch.ticket),current=this.readTarget(target.replayId,target.slot);
         if(current&&(current.inputKey!==target.inputKey||current.producerVersion!==target.producerVersion))return{state:"blocked"};
@@ -837,12 +850,12 @@ export class LibraryMetricStore {
     return this.transaction(()=>{
       if(!this.live(ticket))return{state:"stale"};
       this.reconcileBeforeCommit(ticket.replayId);
-      if(!this.live(ticket)||!this.hasEnabledSource(ticket.replayId)||!this.dependencyReady(ticket))return{state:"stale"};
+      if(!this.live(ticket)||!this.hasEnabledSource(ticket.replayId)||!this.dependencyReady(ticket))return{state:this.refuseInTransaction(ticket)};
       if("metrics"in outcome&&!this.compatibleIdentity(ticket.replayId,outcome.metrics))throw new Error("Library metric replay identity mismatch");
       const pending=this.db.prepare("SELECT reason FROM metric_jobs WHERE replay_id=? AND slot='timeline-pp'").get(ticket.replayId);
       const row=this.db.prepare("SELECT * FROM metric_targets WHERE replay_id=? AND slot='numerical'").get(ticket.replayId);
       if(!pending||!row)throw new Error("Timeline dependency disappeared");
-      if(payload!==undefined){const result=this.commitClockEnrichment(ticket,payload,null);if(result==="stale")return{state:"stale"};if(!result)this.write(ticket,payload);}
+      if(payload!==undefined){const result=this.commitClockEnrichment(ticket,payload,null);if(result==="stale")return{state:this.refuseInTransaction(ticket)};if(!result)this.write(ticket,payload);}
       else {
         this.db.prepare("UPDATE metric_jobs SET state='failed',attempt=NULL,error=? WHERE replay_id=? AND slot='timeline-pp'")
           .run((outcome as {error:string}).error,ticket.replayId);
@@ -861,7 +874,7 @@ export class LibraryMetricStore {
     return this.transaction(()=>{
       if(!this.live(ticket))return{state:"stale"};
       this.reconcileBeforeCommit(ticket.replayId);
-      if(!this.live(ticket)||!this.hasEnabledSource(ticket.replayId)||!this.dependencyReady(ticket))return{state:"stale"};
+      if(!this.live(ticket)||!this.hasEnabledSource(ticket.replayId)||!this.dependencyReady(ticket))return{state:this.refuseInTransaction(ticket)};
       if("metrics"in outcome&&!this.compatibleIdentity(ticket.replayId,outcome.metrics))throw new Error("Library metric replay identity mismatch");
       const pending=this.db.prepare("SELECT reason FROM metric_jobs WHERE replay_id=? AND slot='fc-pp'").get(ticket.replayId);
       const row=this.db.prepare("SELECT * FROM metric_targets WHERE replay_id=? AND slot='numerical'").get(ticket.replayId);

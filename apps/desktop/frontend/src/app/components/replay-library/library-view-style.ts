@@ -538,6 +538,8 @@ export const libraryViewSx = {
   "& .lib-deletion-actions .lib-button": { minHeight: 32, padding: "5px 12px" },
   "& .lib-deletion-actions button.lib-danger": { color: c.inset, background: c.judgementMiss, boxShadow: "none", fontWeight: 600 },
   "& .lib-deletion-actions button.lib-danger:not(:disabled):hover": { background: "#ff8594", color: c.inset },
+  "& .lib-deletion-actions button.lib-primary": { background: c.focus, color: "#17181c", boxShadow: "none", fontWeight: 600 },
+  "& .lib-deletion-actions button.lib-primary:not(:disabled):hover": { background: c.white, color: "#17181c" },
   "& .lib-popover": {
     position: "fixed",
     zIndex: 80,

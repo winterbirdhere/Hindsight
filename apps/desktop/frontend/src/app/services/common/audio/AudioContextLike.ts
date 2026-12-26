@@ -6,13 +6,14 @@
 export abstract class AudioContextLike {
   abstract readonly destination: AudioDestinationNode;
   abstract readonly currentTime: number;
+  abstract readonly sampleRate: number;
   abstract readonly state?: AudioContextState;
   abstract readonly baseLatency?: number;
   abstract readonly outputLatency?: number;
   abstract getOutputTimestamp?(): AudioTimestamp;
   abstract createGain(): GainNode;
-  abstract createMediaStreamDestination?(): MediaStreamAudioDestinationNode;
   abstract createMediaElementSource(mediaElement: HTMLMediaElement): MediaElementAudioSourceNode;
+  abstract createBuffer(numberOfChannels: number, length: number, sampleRate: number): AudioBuffer;
   abstract createBufferSource(): AudioBufferSourceNode;
   abstract decodeAudioData(audioData: ArrayBuffer): Promise<AudioBuffer>;
   abstract resume(): Promise<void>;

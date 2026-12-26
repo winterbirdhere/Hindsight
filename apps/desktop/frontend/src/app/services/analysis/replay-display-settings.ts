@@ -5,7 +5,10 @@ import { PersistentService } from "../core/service";
 /** How long the key overlay's roll is: a longer one shows more time at the same scale. */
 export type KeyOverlayLength = "short" | "medium" | "long";
 
-/** Which errors get a ring on the playfield: none, the inspected one with its incident, or every one. */
+/**
+ * Whether errors get a ring on the playfield. The setting is off or on, and on is saved as "all". "selected" is an
+ * earlier third choice: a save that still has it must load, and it counts as on.
+ */
 export type ErrorOutlineMode = "off" | "selected" | "all";
 
 export interface ReplayDisplaySettings {

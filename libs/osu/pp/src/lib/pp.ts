@@ -54,7 +54,7 @@ export function calculatePerformanceAttributes(
       if (scoreMaxCombo < fullComboThreshold) comboBasedMissCount = fullComboThreshold / Math.max(1.0, scoreMaxCombo);
     }
     // Clamp misscount since it's derived from combo and can be higher than total hits and that breaks some calculations
-    comboBasedMissCount = Math.min(comboBasedMissCount, countOk + countMiss + countMiss);
+    comboBasedMissCount = Math.min(comboBasedMissCount, countOk + countMeh + countMiss);
     return Math.max(countMiss, comboBasedMissCount);
   })();
 

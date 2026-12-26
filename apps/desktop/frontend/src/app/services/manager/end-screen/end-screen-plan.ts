@@ -53,7 +53,8 @@ export function resolveEndScreen(input: ClientPlay & {
   if (other?.completion === "failed") return fallback("failed", "B");
   const missing = (play: ClientPlay): EndScreenFallback | undefined => {
     if (!input.clientAssets[play.client]) return play.client === "stable" ? "stable-files-missing" : "lazer-files-missing";
-    return play.client === "stable" && !play.stableCountsComplete ? "score-data-missing" : undefined;
+    // Only the solo Stable ranking panel displays Geki and Katu.
+    return !other && play.client === "stable" && !play.stableCountsComplete ? "score-data-missing" : undefined;
   };
   const first = missing(input);
   if (first) return fallback(first, "A");

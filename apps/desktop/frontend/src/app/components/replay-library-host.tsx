@@ -14,6 +14,7 @@ import { useObservable } from "rxjs-hooks";
 import { of, switchMap, type Observable } from "rxjs";
 import { Box, Button, IconButton } from "@mui/material";
 import { ChevronLeft, ChevronRight, VideoLibraryOutlined } from "@mui/icons-material";
+import { savedViewOf } from "../../../../shared/library-saved-filters";
 import { ReplayLibraryView } from "./replay-library/ReplayLibraryView";
 import { LibraryUiCoordinator } from "../services/library/library-ui-coordinator";
 import { DockButtonLabel, dockIconButton, dockTextButton } from "./analyzer/DockIconButtons";
@@ -373,8 +374,17 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
       resources={auxiliary.resources}
       sameMap={auxiliary.sameMap}
       sameMapError={auxiliary.sameMapError}
+      sameMapOrder={auxiliary.sameMapOrder}
+      onSortPlays={(id, order) => void coordinator.sortPlays(id, order)}
+      onCompareReference={coordinator.supportsReferenceComparison
+        ? (primary, kind) => void coordinator.compareReference(primary, kind)
+        : undefined}
       nowPlaying={nowPlaying}
       failureReturnQuery={state.failureReturnQuery}
+      savedFilters={auxiliary.savedFilters}
+      openSavedFilter={state.savedFilter?.id}
+      sharedOrder={state.savedFilter && savedViewOf(state.savedFilter.returnQuery).order}
+      onSavedFilterAction={(action) => coordinator.savedFilterAction(action)}
       onRestoreSearch={(query, previous) => coordinator.restoreSearch(query, previous)}
       onQueryChange={(query, action) => void coordinator.commitQuery(query, action)}
       onSelect={(id) => void coordinator.select(id)}
@@ -420,6 +430,7 @@ function ConnectedReplayLibrary({ coordinator }: { coordinator: LibraryUiCoordin
       }
       onCollectionDelete={(collectionId) => void coordinator.mutate({ method: "collection-delete", collectionId })}
       onSourceAction={(input) => coordinator.sourceAction(input)}
+      onImportSeen={() => coordinator.importSeen()}
       onQuickRefresh={() => coordinator.quickRefresh()}
       onLocateStable={() => void coordinator.locateStable()}
       onAnalysisSettings={(settings) => void coordinator.analysisSettings(settings)}

@@ -7,18 +7,20 @@ import { PositionSetting, ScaleSetting } from "../DrawableSettings";
  * Additional settings:
  * * timeSinceLostTrack
  * * timeSinceTracking
- * * ballRotation
  */
 interface OsuClassicSliderBallSettings extends PositionSetting, ScaleSetting {
   followCircleTexture: Texture;
   ballTexture: Texture;
   ballTint: number | null;
+  /** In radians. The follow circle never turns. */
+  ballRotation: number;
 }
 
 const defaultSettings: OsuClassicSliderBallSettings = {
   followCircleTexture: Texture.EMPTY,
   ballTexture: Texture.EMPTY,
   ballTint: null,
+  ballRotation: 0,
   position: { x: 0, y: 0 },
   scale: 0.57, // cs4
 };
@@ -51,10 +53,11 @@ export class OsuClassicSliderBall implements PrepareSetting<OsuClassicSliderBall
   prepare(setting: Partial<OsuClassicSliderBallSettings>): void {
     this.settings = { ...this.settings, ...setting };
 
-    const { followCircleTexture, ballTexture, position, ballTint, scale } = this.settings;
+    const { followCircleTexture, ballTexture, position, ballTint, ballRotation, scale } = this.settings;
 
     this.followCircleSprite.texture = followCircleTexture;
     this.ballSprite.texture = ballTexture;
+    this.ballSprite.rotation = ballRotation;
 
     if (ballTint !== null) {
       this.ballSprite.tint = ballTint;

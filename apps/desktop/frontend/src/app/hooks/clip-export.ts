@@ -187,6 +187,7 @@ export function useClipExportTransport(): void {
       speedListener.current.add(() => {
         preview.next(undefined);
         clipExportSettingsStore.split$?.next(false);
+        clipExportSettingsStore.splitEndScreen$?.next(undefined);
       });
     } else {
       leave(true);

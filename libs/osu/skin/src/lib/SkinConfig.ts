@@ -103,8 +103,8 @@ export const generateDefaultSkinConfig = (didFileExist: boolean): SkinConfig => 
     hitCirclePrefix: "default",
     hitCircleOverlap: -2,
     scorePrefix: "score",
-    scoreOverlap: -2,
+    scoreOverlap: 0,
     comboPrefix: "score",
-    comboOverlap: -2,
+    comboOverlap: 0,
   },
 });

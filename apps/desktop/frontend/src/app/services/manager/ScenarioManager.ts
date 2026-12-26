@@ -15,7 +15,7 @@ import {
 } from "@osujs/core";
 import { hitWindowsForOD } from "@osujs/math";
 import { GameSimulator } from "../common/game/GameSimulator";
-import { AudioService, disposeLoadedAudio } from "../common/audio/AudioService";
+import { AudioService, disposeLoadedAudio, SongUnavailableError } from "../common/audio/AudioService";
 import { ReplayService } from "../common/local/ReplayService";
 import { BeatmapManager } from "./BeatmapManager";
 import { ReplayManager } from "./ReplayManager";
@@ -42,7 +42,7 @@ import { isLazerReplay } from "../../model/OsuReplay";
 import { findCursorIntroSkip } from "./replay-cursor-frames";
 import { formatReplayMods, IDLE_LOAD_STATE, LoadedMap, ReplayLoadState } from "./replay-load-state";
 import type { LazerMapResources, LibraryReplayResources } from "../library/library-replay-resources";
-import { LibraryResourceCleanupError } from "../library/library-replay-resources";
+import { LibraryAssetUnavailableError, LibraryResourceCleanupError } from "../library/library-replay-resources";
 import { isLibraryCurrentReplayReceipt } from "../../../../../shared/library-current-replay";
 import type { LibraryCurrentReplayReceipt } from "../../../../../shared/library-current-replay";
 import type { LibraryComboIdentity } from "../../../../../shared/library-query";
@@ -149,7 +149,8 @@ export class ScenarioManager {
   private candidateRetirement: Promise<void> = Promise.resolve();
   private resourceRetirement: Promise<void> = Promise.resolve();
   private libraryCleanupFailure?: Error;
-  private libraryBackground?: Texture;
+  /** The background on screen. Every loaded image belongs to one replay and is released with it. */
+  private ownedBackground?: Texture;
   private currentReplayPublisher?: Pick<LibraryCurrentReplayPublisher, "attach" | "clear" | "discard">;
   private readonly lifecycle: ViewerLifecycleObserver;
 
@@ -252,9 +253,9 @@ export class ScenarioManager {
     this.gameLoop.stopTicker();
     // Export cancellation has completed before this method. Detach consumers before
     // revoking source URLs; route hiding deliberately does not call this method.
-    if (this.libraryBackground) {
+    if (this.ownedBackground) {
       this.beatmapBackgroundSettingsStore.texture$.next(Texture.EMPTY);
-      this.libraryBackground.destroy(true); this.libraryBackground = undefined;
+      this.ownedBackground.destroy(true); this.ownedBackground = undefined;
     }
     const owner = this.libraryOwner; this.libraryOwner = undefined;
     if (owner) {
@@ -549,14 +550,21 @@ export class ScenarioManager {
 
       const background = backgroundHref ? await this.textureManager.loadTexture(backgroundHref) : Texture.EMPTY;
       if (loadSequence !== this.loadSequence) {
-        if (resources && background !== Texture.EMPTY) background.destroy(true);
+        if (background !== Texture.EMPTY) background.destroy(true);
         return false;
       }
-      if (resources && background !== Texture.EMPTY) this.libraryBackground = background;
+      if (background !== Texture.EMPTY) this.ownedBackground = background;
       this.beatmapBackgroundSettingsStore.texture$.next(background);
 
-      const audio = resources ? await this.audioService.loadAudioResource(metadata.audioFile, () => resources.asset(metadata.audioFile))
-        : await this.audioService.loadAudio(pathToFileURL(join(absoluteFolderPath, metadata.audioFile)).href);
+      const replayEnd = replay.frames.reduce((latest, frame) => Math.max(latest, frame.time), 0);
+      let withoutMusic = false;
+      const audio = await (resources ? this.audioService.loadAudioResource(metadata.audioFile, () => resources.asset(metadata.audioFile))
+        : this.audioService.loadAudio(pathToFileURL(join(absoluteFolderPath, metadata.audioFile)).href)).catch(error => {
+        if (loadSequence !== this.loadSequence || !(error instanceof SongUnavailableError || error instanceof LibraryAssetUnavailableError)) throw error;
+        console.warn("The song can't be played; opening the replay without music", error);
+        withoutMusic = true;
+        return this.audioService.loadSilence(replayEnd);
+      });
       if (loadSequence !== this.loadSequence) {
         disposeLoadedAudio(audio);
         return false;
@@ -579,7 +587,6 @@ export class ScenarioManager {
         (latest, object) => Math.max(latest, (isHitCircle(object) ? object.hitTime : object.endTime) + lateWindow),
         0,
       );
-      const replayEnd = replay.frames.reduce((latest, frame) => Math.max(latest, frame.time), 0);
       this.gameClock.setAnalysisEnd(Math.max(objectEnd, replayEnd));
       const duration = Math.max(audio.duration * 1000, objectEnd, replayEnd);
       this.gameClock.setDuration(duration);
@@ -647,6 +654,7 @@ export class ScenarioManager {
       this.scenario$.next({ status: "DONE" });
       if (!fromLibrary) this.externalReplayCommitted$.next();
       this.loadState$.next({ phase: "ready" });
+      if (withoutMusic) this.notice$.next("This map’s song is missing or can’t be played. The replay plays without music.");
       if (this.lifecycle.enabled) this.lifecycle.record("scenario-ready", this, { sequence: attempt });
       console.info(
         `[replay-load] INTERACTIVE replay=${replayId} elapsedMs=${Math.max(

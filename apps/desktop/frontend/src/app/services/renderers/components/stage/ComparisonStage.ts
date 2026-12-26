@@ -6,6 +6,7 @@ import type { PerformanceTimelineService } from "../../../analysis/performance/P
 import type { ReplayDisplaySettings } from "../../../analysis/replay-display-settings";
 import { Container, Graphics, Text, TextMetrics, type TextStyle } from "pixi.js";
 import { GameSimulator, type ReplayComparisonState } from "../../../common/game/GameSimulator";
+import type { ErrorOutlineStore } from "../../../common/error-outline";
 import { ModSettingsService } from "../../../analysis/mod-settings";
 import { BeatmapManager } from "../../../manager/BeatmapManager";
 import { ReplayManager } from "../../../manager/ReplayManager";
@@ -39,6 +40,7 @@ export interface ComparisonScope extends LaneHud {
   primaryMods: ModSettingsService;
   simulator: GameSimulator;
   textures: SliderTextureManager;
+  errorOutline: ErrorOutlineStore;
 }
 
 /**
@@ -185,7 +187,8 @@ export class ComparisonStage {
     }
     this.play = undefined;
     this.autoplay = undefined;
-    const { simulator, maps, replays, textures } = this.other;
+    const { simulator, maps, replays, textures, errorOutline } = this.other;
+    errorOutline.clear();
     simulator.clear();
     replays.setMainReplay(null);
     replays.setComparisonCursorSource(null);
@@ -202,7 +205,7 @@ export class ComparisonStage {
     this.clear();
     if (!play.playback) throw new Error("Comparison playback is unavailable");
     const { beatmap, replay } = play.playback;
-    const { maps, replays, mods, simulator } = this.other;
+    const { maps, replays, mods, simulator, performance, errorOutline } = this.other;
     const installed = this.primary.getPrimaryReplay();
     maps.setBeatmap(beatmap);
     if (replay) {
@@ -213,8 +216,8 @@ export class ComparisonStage {
       simulator.simulateReplay(beatmap, replay);
       if (!simulator.setRulesetFocus(play.result.secondaryRuleset)) throw new Error("Comparison ruleset unavailable");
       const raw = this.other.mapText();
-      if (raw) void this.other.performance.load(raw, simulator.getPerformanceInputs());
-      this.primary.comparisonReadout$.next({ kind: "replay", simulator, result: play.result, performance: this.other.performance });
+      if (raw) void performance.load(raw, simulator.getPerformanceInputs());
+      this.primary.comparisonReadout$.next({ kind: "replay", simulator, result: play.result, performance, errorOutline });
     } else {
       // Analytic paths have gaps and no physical button stream or observed score.
       const source = play.secondary;
@@ -227,8 +230,8 @@ export class ComparisonStage {
       // Autoplay's pp is a perfect play of A's map, mode and mods, read at A's time.
       const raw = this.other.mapText();
       const perfect = this.primary.getPerfectPerformanceInputs();
-      if (raw && perfect.length) void this.other.performance.load(raw, perfect);
-      this.primary.comparisonReadout$.next({ kind: "autoplay", simulator, result: play.result, performance: this.other.performance });
+      if (raw && perfect.length) void performance.load(raw, perfect);
+      this.primary.comparisonReadout$.next({ kind: "autoplay", simulator, result: play.result, performance, errorOutline });
     }
     this.play = play;
     // Dates come only from the replays that supplied the compared frames.

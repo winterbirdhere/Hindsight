@@ -209,8 +209,9 @@ async function mapMetadata(text:string,checkpoint:()=>Promise<void>,signal?:Abor
       if(Math.abs(x)>131072||Math.abs(y)>131072)throw new TempoUnavailable("tempo-geometry-budget");
       // Geometry does not consume edge samples or repeat count. Keep the exact
       // path/position/length decoder while avoiding thousands of sample allocations.
+      if(length!==undefined&&length>131072)throw new TempoUnavailable("tempo-geometry-budget");
       const geometryLine=`${fields[0]},${fields[1]},${fields[2]},2,0,${pathText},1${fields[7]===undefined?"":","+fields[7]}`;
-      const object=parseOsuHitObjectSetting(geometryLine,timeOffset);
+      const object=parseOsuHitObjectSetting(geometryLine,timeOffset,version);
       if(object.type!=="SLIDER"||object.pathPoints.length>MAX_PATH_POINTS)throw new TempoUnavailable("tempo-geometry-budget");
       const distance=new TempoSliderPath(object.pathPoints,object.length,budget).distance;
       const end=start+(spans*distance)/velocity;

@@ -22,7 +22,7 @@ export interface ExportProgressModel {
 
 const LABELS: Record<ExportStepId, string> = {
   preparing: "Preparing",
-  audio: "Recording audio",
+  audio: "Mixing audio",
   frames: "Rendering frames",
   saving: "Saving",
 };

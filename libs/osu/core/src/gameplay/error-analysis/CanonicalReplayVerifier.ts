@@ -33,6 +33,14 @@ export interface CanonicalControl {
 type Input=Extract<ReplayTraceRecord,{kind:"input"}>;
 type Baseline={inputs:Input[];frames:ReplayFrame[];state:GameState;updates:string[][];packets:Map<number,ReplayTraceRecord[]>};
 const baselines=new WeakMap<ReplayTrace,WeakMap<Beatmap,Baseline|null>>();
+/** Checks that were never made because a size cap refused them, so a weaker diagnosis is not mistaken for a full one. */
+const limits=new WeakMap<ReplayTrace,WeakMap<Beatmap,Set<string>>>();
+function refuse(map:Beatmap,trace:ReplayTrace,cap:"count"|"frames"|"bytes"):undefined{
+ let maps=limits.get(trace);if(!maps){maps=new WeakMap();limits.set(trace,maps);}
+ let caps=maps.get(map);if(!caps){caps=new Set();maps.set(map,caps);}
+ caps.add(`replay-check-limit:${cap}`);
+}
+export const canonicalControlLimits=(map:Beatmap,trace:ReplayTrace):string[]=>[...(limits.get(trace)?.get(map)??[])];
 const json=(x:unknown)=>JSON.stringify(x);
 const same=(a:unknown,b:unknown)=>json(a)===json(b);
 const history=(s:GameState)=>json([s.pressingSince,s.stableRawButtonMask,s.stablePreviousButtons,s.stablePreviousPreviousButtons]);
@@ -64,7 +72,8 @@ function* reproduceBaseline(map:Beatmap,trace:ReplayTrace):Generator<void,Baseli
  if(trace.identity.schemaVersion!==2||trace.identity.analysisProfileId!=="stable"||trace.failures.some(s=>s!=="global-totals-mismatch")||trace.droppedRecordBoundary!==undefined||
   capability.scoring!=="supported"||capability.aim!=="manual"||capability.tapping!=="manual"||
   trace.domain.sourceCoverageLimits.some(s=>s!=="initial-actions-unknown"&&s!=="parser-negative-delta")||trace.domain.endpointBasis!=="recorded-end"||trace.domain.synthesizedEndpoint||
-  !inputs.length||inputs.length>100000||inputs.length!==trace.domain.frameSources?.length||inputs[inputs.length-1].timeMs!==trace.domain.endTimeMs)return;
+  !inputs.length||inputs.length!==trace.domain.frameSources?.length||inputs[inputs.length-1].timeMs!==trace.domain.endTimeMs)return;
+ if(inputs.length>100000)return refuse(map,trace,"frames");
  const frames:ReplayFrame[]=[];
  for(let k=0;k<inputs.length;k++){
   const q=inputs[k],p=inputs[k-1];
@@ -86,7 +95,7 @@ function* reproduceBaseline(map:Beatmap,trace:ReplayTrace):Generator<void,Baseli
  try {
  if(!observer)return;const tracking=observeTracking(observer);let bytes=0;
  for(let k=0;k<frames.length;k++){evaluator.evaluate(state,frames[k],observer);const row=[...update(state),tracking()];updates.push(row);
-  bytes+=row.reduce((n,x)=>n+x.length*2,0);if(bytes>32*1024*1024)return;if(k%256===255)yield;}
+  bytes+=row.reduce((n,x)=>n+x.length*2,0);if(bytes>32*1024*1024)return refuse(map,trace,"bytes");if(k%256===255)yield;}
  observer?.finish();const reproduced=capture.seal();
  if(!same(reproduced.records,trace.records)||!same(reproduced.coverage,trace.coverage)||reproduced.failures.length)return;
  const result={inputs,frames,state,updates,packets:packets(trace)};cache.set(map,result);return result;
@@ -215,7 +224,7 @@ export function* completeCanonicalControls(map:Beatmap,trace:ReplayTrace,queue:R
 export function certifyCanonicalControl(map:Beatmap,trace:ReplayTrace,plan:CanonicalControlPlan,excluded:ReadonlySet<string>=new Set()):CanonicalControl|undefined {
  const key=json([plan,[...excluded].sort()]),cache=resultCache(map,trace);
  if(cache.has(key)){const proof=cache.get(key);return proof?JSON.parse(json(proof)) as CanonicalControl:undefined;}
- if(cache.size>=256)return;
+ if(cache.size>=256)return refuse(map,trace,"count");
  const queue=pending.get(trace)?.get(map);
  if(queue){if(!queue.some(r=>r.key===key)&&queue.length<32)queue.push({key,plan:JSON.parse(json(plan)),excluded:new Set(excluded)});return;}
  const work=assembleCanonicalControl(map,trace,plan,excluded);let step=work.next();while(!step.done)step=work.next();

@@ -1,13 +1,16 @@
 import { Box, ButtonBase, type ButtonBaseProps } from "@mui/material";
 import { KeyboardEvent, MouseEvent, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { releasePageURL } from "../../../../../shared/update-check";
 import { frontendAPI } from "../../api";
+import { updates, type UpdateStatus } from "../../services/common/updates";
 import { clearLocalPreferences } from "../../services/core/pending-preferences";
 import { useAppInfo } from "../../hooks/app-info";
+import { useUpdates } from "../../hooks/updates";
 import { useInspector } from "../../providers/InspectorProvider";
 import { REWIND_COLORS, REWIND_FOCUS_RING, REWIND_FONTS } from "../../styles/tokens";
 import { preventPointerFocus } from "../../utils/focus";
 import { OsuDirectorySettings } from "../analyzer/OsuDirectorySettings";
-import { SettingsSection } from "./controls";
+import { SettingsSection, SwitchRow } from "./controls";
 
 const RESET_BORDER = "inset 0 0 0 1px rgba(255,112,130,0.5)";
 const RESET_TEXT = "#ff8594";
@@ -48,8 +51,8 @@ export function resetGeneralTabStateForTests() {
   setRestartStage("idle");
 }
 
-/** A 30 px button of the reset row: `danger` is the red outline, `neutral` the raised control face. */
-function ResetButton({ tone, sx, ...props }: ButtonBaseProps & { tone: "danger" | "neutral" }) {
+/** A 30 px button at the end of a row: `danger` is the red outline, `neutral` the raised control face. */
+function RowButton({ tone, sx, ...props }: ButtonBaseProps & { tone: "danger" | "neutral" }) {
   const danger = tone === "danger";
   return (
     <ButtonBase
@@ -237,9 +240,9 @@ function ResetRow() {
             Clears viewer preferences, Library layout and setup. Keeps the lazer folder, analysis settings and Library data.
           </Box>
         </Box>
-        <ResetButton ref={resetRef} tone="danger" onClick={ask} sx={{ marginLeft: "auto" }}>
+        <RowButton ref={resetRef} tone="danger" onClick={ask} sx={{ marginLeft: "auto" }}>
           Reset and restart
-        </ResetButton>
+        </RowButton>
       </Box>
     );
   }
@@ -277,13 +280,13 @@ function ResetRow() {
       <Box sx={buttonsSx}>
         {/* The confirm button comes first and Cancel last: the group keeps to the right edge, so Cancel takes the place
             `Reset and restart` had, also when the buttons wrap, and a double-click cannot land on the destructive one. */}
-        <ResetButton ref={confirmRef} tone="danger" disabled={restarting} onClick={onConfirmClick}>
+        <RowButton ref={confirmRef} tone="danger" disabled={restarting} onClick={onConfirmClick}>
           {restarting ? "Restarting Hindsight…" : failed ? "Retry restart" : "Yes, reset and restart"}
-        </ResetButton>
+        </RowButton>
         {!failed && (
-          <ResetButton ref={cancelRef} tone="neutral" disabled={restarting} onClick={cancel}>
+          <RowButton ref={cancelRef} tone="neutral" disabled={restarting} onClick={cancel}>
             Cancel
-          </ResetButton>
+          </RowButton>
         )}
       </Box>
       {clearFailed && (
@@ -295,13 +298,79 @@ function ResetRow() {
   );
 }
 
-/** The General tab: the osu! folder, saved preference reset, and app identity. */
+const linkSx = {
+  color: REWIND_COLORS.accentSoft,
+  textDecoration: "underline",
+  textUnderlineOffset: "3px",
+  "&:focus-visible": REWIND_FOCUS_RING,
+} as const;
+
+const UPDATE_STATUS_TEXT: Record<UpdateStatus, string> = {
+  idle: "Look for a newer version",
+  checking: "Look for a newer version",
+  current: "You have the newest version.",
+  failed: "Couldn’t check. Try again later.",
+};
+
+/** The switch of the daily check, and a newer version or how the last check went. Showing a version marks it seen. */
+function UpdateRows() {
+  const { enabled, status, availableVersion, unseen } = useUpdates();
+  useEffect(() => {
+    if (unseen) updates.markSeen();
+  }, [unseen]);
+  return (
+    <>
+      <SwitchRow
+        label="Check for updates"
+        hint="Asks GitHub once a day when Hindsight starts."
+        checked={enabled}
+        onChange={(on) => updates.setEnabled(on)}
+      />
+      <Box sx={rowSx}>
+        <Box
+          role="status"
+          sx={{
+            ...textSlotSx,
+            fontFamily: REWIND_FONTS.ui,
+            fontSize: 13,
+            lineHeight: "18px",
+            color: REWIND_COLORS.textSecondary,
+            textWrap: "pretty",
+          }}
+        >
+          {availableVersion && (
+            <Box component="span" sx={{ display: "block", color: REWIND_COLORS.textPrimary, fontWeight: 500 }}>
+              Hindsight {availableVersion} is available{" "}
+              <Box component="a" href={releasePageURL(availableVersion)} target="_blank" rel="noopener noreferrer" sx={linkSx}>
+                View release
+              </Box>
+            </Box>
+          )}
+          {(!availableVersion || status === "failed") && UPDATE_STATUS_TEXT[status]}
+        </Box>
+        <RowButton
+          tone="neutral"
+          disabled={status === "checking"}
+          onClick={() => void updates.checkNow()}
+          sx={{ marginLeft: "auto" }}
+        >
+          {status === "checking" ? "Checking…" : "Check now"}
+        </RowButton>
+      </Box>
+    </>
+  );
+}
+
+/** The General tab: the osu! folder, updates, saved preference reset, and app identity. */
 export function GeneralTab() {
   const version = useAppInfo().appVersion?.trim();
   return (
     <>
       <SettingsSection label="osu! folder">
         <OsuDirectorySettings />
+      </SettingsSection>
+      <SettingsSection label="Updates">
+        <UpdateRows />
       </SettingsSection>
       <SettingsSection label="Reset">
         <ResetRow />
@@ -325,12 +394,7 @@ export function GeneralTab() {
               href="https://github.com/abstrakt8/rewind"
               target="_blank"
               rel="noopener noreferrer"
-              sx={{
-                color: REWIND_COLORS.accentSoft,
-                textDecoration: "underline",
-                textUnderlineOffset: "3px",
-                "&:focus-visible": REWIND_FOCUS_RING,
-              }}
+              sx={linkSx}
             >
               Rewind
             </Box>{" "}

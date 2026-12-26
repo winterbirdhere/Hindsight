@@ -4,6 +4,8 @@ export const STARTUP_STEPS = ["Reading osu! folder", "Loading skin"] as const;
 /** `stepIndex` is 0 or 1 while a step runs and 2 once startup has finished. */
 export interface StartupProgress {
   stepIndex: number;
+  /** The step above stopped with an error. Nothing more happens until the person tries again. */
+  failed?: boolean;
 }
 
 export function startupCaption({ stepIndex }: StartupProgress): { label: string; counter: string; fraction: number } {

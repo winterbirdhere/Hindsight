@@ -1,10 +1,13 @@
 import { createHash } from "crypto";
-import { readFile } from "fs/promises";
+import { readFile, stat } from "fs/promises";
 import { read, OsrReplay } from "@rewind/osu-local/osr-reader";
 import { SavedScoreSourceResult } from "@osujs/core";
 import { readOptionalSavedScore } from "./saved-score-source";
 
 export const REPLAY_SOURCE_FILE = "replay-origins.json";
+
+/** Real replays are a few MB at most. The file is read whole, so anything far beyond that is refused first. */
+const MAX_REPLAY_FILE_MB = 128;
 
 export type ReplayWithSource = OsrReplay & {
   /** SHA-256 of the exact buffer passed to the replay decoder. */
@@ -20,6 +23,9 @@ export async function readReplayWithSource(
   configuredOsuFolder?: string,
   options: { read?: (bytes: Buffer) => Promise<OsrReplay>; signal?: AbortSignal } = {},
 ): Promise<ReplayWithSource> {
+  options.signal?.throwIfAborted();
+  if ((await stat(filePath)).size > MAX_REPLAY_FILE_MB * 1024 * 1024)
+    throw new Error(`This replay file is too large to open (over ${MAX_REPLAY_FILE_MB} MB).`);
   options.signal?.throwIfAborted();
   const bytes = await readFile(filePath);
   options.signal?.throwIfAborted();

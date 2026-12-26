@@ -2,13 +2,15 @@ import { app, dialog, ipcMain, utilityProcess, powerMonitor,shell } from "electr
 import { join } from "path";
 import { pathToFileURL } from "url";
 import { windows } from "../windows";
-import { environment } from "../../environments/environment";
+import { pickReplayImports } from "../replay-picker";
+import { isDevelopmentMode } from "../development-mode";
 import { LIBRARY_CHANGED_CHANNEL, LIBRARY_DEMAND_CHANNEL, LIBRARY_REQUEST_CHANNEL } from "../../../../shared/replay-library";
 import { LibraryMainOwner } from "./library-main-owner";
 import { LibraryProcessClient } from "./library-process-client";
 import { LibraryWarmResourcePool } from "./library-warm-resource-pool";
 import { assertLibrarySender, LibraryMainApi } from "./library-ipc";
 import { readNativePreference, saveNativePreference } from "./library-native-preference";
+import { LibrarySavedFilters } from "./library-saved-filters";
 import { defaultLazerDirectory, LazerSource } from "./sources/lazer-source";
 import { LIBRARY_RESOURCE_CHANNEL } from "../../../../shared/library-resources";
 import { REPLAY_SOURCE_FILE } from "../replay-source";
@@ -58,7 +60,7 @@ export function registerLibraryRuntime(nativeExecutable: () => string): { close(
   });
   const battery=()=>{if(!closed)void analysis?.setOnBattery(true).catch(error=>console.error("Could not pause library on battery",error));};
   const mains=()=>{if(!closed)void analysis?.setOnBattery(false).catch(error=>console.error("Could not resume library on AC",error));};
-  const expectedUrl = process.env.ELECTRON_IS_DEV || !environment.production
+  const expectedUrl = isDevelopmentMode()
     ? "http://localhost:4200/" : pathToFileURL(join(__dirname, "frontend", "index.html")).href;
   const current = (event: Electron.IpcMainInvokeEvent) => assertLibrarySender(event, windows.frontend?.webContents, expectedUrl);
   const observe = () => {
@@ -170,12 +172,12 @@ export function registerLibraryRuntime(nativeExecutable: () => string): { close(
       sourceMutationHeld:()=>sourceMutation.held,
       receiveCurrentReplay:(value,assertCurrent)=>currentReplay!.receive(value,assertCurrent),
       readNativeDirectory: () => readNativePreference(directory), saveNativeDirectory: value => saveNativePreference(directory, value),
+      savedFilters: new LibrarySavedFilters(directory),
       inspectNative: (value, signal) => native.inspect(value, signal),
       closeNative: () => native.close(),
       pickImports: async () => {
         const parent = windows.frontend; if (!parent) throw new Error("Replay window is closed");
-        const result = await dialog.showOpenDialog(parent, { title: "Import replays", properties: ["openFile", "multiSelections"], filters: [{ name: "osu! Replay", extensions: ["osr"] }] });
-        return result.canceled ? null : result.filePaths;
+        return pickReplayImports(parent);
       },
       pickNative: async () => {
         const parent = windows.frontend; if (!parent) throw new Error("Replay window is closed");

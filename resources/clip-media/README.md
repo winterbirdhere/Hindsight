@@ -2,6 +2,8 @@
 
 Hindsight exports MP4 locally using FFmpeg 9.0.1 from MSYS2 UCRT64. Keep the executable and DLLs together in `win-x64`.
 
+Clip audio is mixed from the song and hit sounds against the exported frame timeline.
+
 ## Notices and sources
 
 See the [FFmpeg and native library notices](../third-party-notices/ffmpeg/PACKAGE-NOTICES.zip), [Rust notices](../third-party-notices/ffmpeg/RUST-NOTICES.zip) and [compiler runtime license and credits](../third-party-notices/ffmpeg/COMPILER-RT-NOTICES.zip).

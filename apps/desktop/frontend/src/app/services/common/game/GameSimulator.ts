@@ -36,6 +36,7 @@ import {
   buildMissExplanationSession,
   MissExplanationSessionState,
 } from "../../analysis/miss-explanation/MissExplanationSession";
+import type { ErrorOutlineStore } from "../error-outline";
 import { startMissAnalysis } from "../../analysis/miss-explanation/MissAnalysisClient";
 import type { MissAnalysisPhase } from "../../analysis/miss-explanation/MissAnalysisRunner";
 import { injectable } from "inversify";
@@ -549,6 +550,8 @@ export class GameSimulator {
     kind: "replay" | "autoplay";
     simulator: GameSimulator;
     performance: PerformanceTimelineService;
+    /** What B's playfield and key overlay draw their error rings and marks from. */
+    errorOutline: ErrorOutlineStore;
     result: ReplayComparisonResult;
   } | null>(null);
   /** A summary jump selects a specific change, even when several share the same map time. */

@@ -59,15 +59,16 @@ export function osuFolderFromCommand(command: string): string | undefined {
 
 export interface DetectDeps {
   queryRegistry?: RegistryQuery;
-  /** Defaults to `process.env.LOCALAPPDATA`. */
+  /** Defaults to `%LOCALAPPDATA%`. */
   localAppData?: string;
   check?: typeof checkOsuFolder;
 }
 
 /** Possible osu!stable folders: registry handlers in key order, then `%LOCALAPPDATA%\osu!`, compared case-insensitively. */
 export async function osuFolderCandidates(deps: DetectDeps = {}): Promise<string[]> {
+  // The build replaces a plain `process.env` with its own constants, which have no LOCALAPPDATA.
   const queryRegistry = deps.queryRegistry ?? queryRegistryDefault;
-  const localAppData = "localAppData" in deps ? deps.localAppData : process.env.LOCALAPPDATA;
+  const localAppData = "localAppData" in deps ? deps.localAppData : globalThis.process.env.LOCALAPPDATA;
   const found: string[] = [];
   const add = (folder: string | undefined) => {
     if (!folder) return;

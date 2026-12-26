@@ -32,6 +32,7 @@ function shade(color: number, factor: number): number {
 }
 // The label sits up and to the right of its tap, clear of the marker.
 const LABEL_OFFSET = { x: 6, y: -6 };
+const RING_LABEL_GAP = 2;
 const LABEL_STYLE = {
   fontFamily: REWIND_FONTS.mono,
   fontSize: 9,
@@ -86,6 +87,12 @@ export class ErrorOutlinePreparer {
           .lineStyle(width, target.color, alpha * (ring.alpha + (RING.light.alpha - ring.alpha) * handover))
           .drawCircle(target.position.x, target.position.y, target.radius - width / 2);
         if (handover < 1) usedLabels = this.drawTaps(target, time, strength * (1 - handover), usedLabels);
+        if (handover < 1 && target.label !== undefined) {
+          // There is no tap to stand beside: outside the ring, up and to the right like a tap's.
+          const reach = target.radius * Math.SQRT1_2 + RING_LABEL_GAP;
+          const { x, y } = target.position;
+          this.write(usedLabels++, target.label, x + reach, y - reach, strength * (1 - handover));
+        }
       }
     }
     for (let index = usedLabels; index < this.labels.children.length; index++) this.labels.children[index].visible = false;
@@ -124,13 +131,17 @@ export class ErrorOutlinePreparer {
       this.graphics.drawCircle(x, y, TAP_RADIUS);
       if (tap.certainty === "attributed") this.graphics.endFill();
       if (tap.label === undefined) continue;
-      const label = this.label(usedLabels++);
-      label.text = tap.label;
-      label.position.set(x + LABEL_OFFSET.x, y + LABEL_OFFSET.y);
-      label.alpha = alpha;
-      label.visible = true;
+      this.write(usedLabels++, tap.label, x + LABEL_OFFSET.x, y + LABEL_OFFSET.y, alpha);
     }
     return usedLabels;
+  }
+
+  private write(index: number, text: string, x: number, y: number, alpha: number) {
+    const label = this.label(index);
+    label.text = text;
+    label.position.set(x, y);
+    label.alpha = alpha;
+    label.visible = true;
   }
 
   private label(index: number): Text {

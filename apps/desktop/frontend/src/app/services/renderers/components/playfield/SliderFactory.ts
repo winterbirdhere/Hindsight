@@ -25,6 +25,7 @@ import { comboColorIndex } from "./ComboColorIndex";
 
 const DEBUG_FOLLOW_CIRCLE_COLOR = 0xff0000;
 const DEBUG_PIXEL_BALL_COLOR = 0x00ff00;
+const SIXTY_FRAME_TIME = 1000 / 60;
 
 @injectable()
 export class SliderFactory {
@@ -50,10 +51,14 @@ export class SliderFactory {
     return new OsuClassicSliderBody();
   }
 
+  private fadesWithHidden(beatmap?: Beatmap) {
+    return this.modSettingsService.modSettings.hidden && !beatmap?.lazerModSettings.onlyFadeApproachCircles;
+  }
+
   private prepareSliderBody(slider: Slider, autoplayMap?: Beatmap) {
     const { skin, time: gameTime } = this;
     const beatmap = autoplayMap ?? this.gameSimulator.getPrimaryBeatmap();
-    const modHidden = this.modSettingsService.modSettings.hidden && !beatmap?.lazerModSettings.onlyFadeApproachCircles;
+    const modHidden = this.fadesWithHidden(beatmap);
     const texture = this.sliderTextureService.getTexture({
       id: slider.id,
       points: slider.path.calculatedPath,
@@ -91,20 +96,23 @@ export class SliderFactory {
     return lastTick;
   }
 
-  private prepareSliderTicks(ticks: SliderCheckPoint[], autoplay: boolean) {
+  private prepareSliderTicks(ticks: SliderCheckPoint[], slider: Slider, autoplayMap?: Beatmap) {
+    if (ticks.length === 0) return [];
     const { time: gameTime, skin } = this;
+    const autoplay = !!autoplayMap;
     const currentState = autoplay ? undefined : this.gameSimulator.getCurrentState();
+    const modHidden = this.fadesWithHidden(autoplayMap ?? this.gameSimulator.getPrimaryBeatmap());
     const sprites: Sprite[] = [];
     ticks.forEach((t) => {
       // See SliderTick.cs
       const { spanIndex, spanStartTime, position, scale } = t;
-      const offset = spanIndex > 0 ? 200 : 400 * 0.66;
+      const offset = spanIndex > 0 ? 200 : slider.head.approachDuration * 0.66;
       const approachDuration = (t.hitTime - spanStartTime) / 2 + offset;
       const graphic = new OsuClassicSliderTick();
       const time = gameTime - t.hitTime;
       const hit = sliderCheckpointVisualHit(t, gameTime, currentState, autoplay);
       const texture = skin.getTexture("SLIDER_TICK");
-      graphic.prepare({ time, position, scale, hit, approachDuration, texture });
+      graphic.prepare({ time, position, scale, hit, approachDuration, texture, modHidden });
       sprites.push(graphic.sprite);
     });
     return sprites;
@@ -170,10 +178,14 @@ export class SliderFactory {
     const position = slider.ballPositionAt(progress);
     const displayObjects: DisplayObject[] = [];
 
+    // See LegacySliderBall.cs: slow sliders also slow the ball's animation down.
+    const ballFrames = skin.getTextures("SLIDER_BALL");
+    const frameDuration = SIXTY_FRAME_TIME * Math.max(0.15 / slider.velocity, 1);
     const sliderBall = new OsuClassicSliderBall();
     sliderBall.prepare({
       ballTint: null, // TODO
-      ballTexture: skin.getTexture("SLIDER_BALL"),
+      ballTexture: ballFrames[Math.floor((gameTime - slider.startTime) / frameDuration) % ballFrames.length],
+      ballRotation: sliderBallAngle(slider, progress),
       followCircleTexture: hit ? skin.getTexture("SLIDER_FOLLOW_CIRCLE") : Texture.EMPTY,
       position,
       scale: slider.scale,
@@ -237,7 +249,7 @@ export class SliderFactory {
     });
 
     container.addChild(this.prepareSliderTail(slider));
-    addChildren(this.prepareSliderTicks(ticks, !!autoplayMap));
+    addChildren(this.prepareSliderTicks(ticks, slider, autoplayMap));
 
     if (legacyTick && sliderDevMode) {
       const tick = this.prepareSliderLastLegacyTick(legacyTick);
@@ -263,6 +275,15 @@ export class SliderFactory {
     this.graphicsPool.releaseUntouched();
     this.sliderTextureService.releaseUntouched();
   }
+}
+
+/** The direction the ball travels in, in radians. See DrawableSliderBall.cs. */
+function sliderBallAngle(slider: Slider, progress: number): number {
+  const step = 0.1 / slider.path.distance;
+  const from = slider.ballPositionAt(Math.max(0, Math.min(1 - step, progress)));
+  const to = slider.ballPositionAt(Math.min(1, progress + step));
+  const angle = Math.atan2(to.y - from.y, to.x - from.x);
+  return Number.isFinite(angle) ? angle : 0;
 }
 
 export function sliderBodySetting(s: {

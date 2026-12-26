@@ -35,6 +35,15 @@ function mapToLocalBlueprint(
 // Basically just the identifier of the blueprint
 type BlueprintMD5 = string;
 
+/** A .osu file that was read before. `info` is missing when the file could not be understood. */
+interface ReadFile {
+  mtimeMs: number;
+  size: number;
+  info?: BlueprintInfo;
+}
+
+const pathKey = (path: string) => (process.platform === "win32" ? path.toLowerCase() : path);
+
 /**
  * Service responsible for locating the blueprints.
  *
@@ -48,6 +57,7 @@ export class BlueprintLocatorService {
   private lastRead?: { osuFolder: string; songsFolder: string; dbTime: number; songsTime: number };
   private readInFlight?: Promise<Record<BlueprintMD5, BlueprintInfo>>;
   private refreshInFlight?: Promise<Record<BlueprintMD5, BlueprintInfo>>;
+  private readonly filesRead = new Map<string, ReadFile>();
 
   constructor(private readonly osuDbDao: OsuDBDao, private readonly osuFolderService: OsuFolderService) {}
 
@@ -55,7 +65,11 @@ export class BlueprintLocatorService {
     return this.osuFolderService.songsFolder$.getValue();
   }
 
-  private async completeRead(refresh = false): Promise<Record<BlueprintMD5, BlueprintInfo>> {
+  /**
+   * Reading a large Songs folder takes about a minute. A file is therefore only read when its time differs from the
+   * one osu!.db or an earlier read recorded with its checksum. `trustTimes` turns that off.
+   */
+  private async completeRead(refresh = false, trustTimes = true): Promise<Record<BlueprintMD5, BlueprintInfo>> {
     for (;;) {
       const songsFolder = await this.osuFolderService.whenReady();
       const osuFolder = this.osuFolderService.getOsuFolder();
@@ -81,11 +95,13 @@ export class BlueprintLocatorService {
         // A miss may be an in-place edit: neither ancestor directory timestamp
         // necessarily changes, so this explicit retry inspects all mapsets.
         const candidates = await getNewFolderCandidates(songsFolder, new Date(refresh ? -8640000000000000 : dbTime));
-        const folderKey = (folder: string) => (process.platform === "win32" ? folder.toLowerCase() : folder);
-        const rescanned = new Set(candidates.map(folderKey));
+        const rescanned = new Set(candidates.map(pathKey));
+        const recorded = new Map(
+          databaseBlueprints.map((map) => [pathKey(join(map.folderName, map.osuFileName)), map] as const),
+        );
         const freshBlueprints = refresh
           ? []
-          : databaseBlueprints.filter((map) => !rescanned.has(folderKey(map.folderName)));
+          : databaseBlueprints.filter((map) => !rescanned.has(pathKey(map.folderName)));
         const readFolder = async (songFolder: string): Promise<BlueprintInfo[]> => {
           const discovered: BlueprintInfo[] = [];
           let osuFiles: string[];
@@ -99,7 +115,22 @@ export class BlueprintLocatorService {
             if (!isCurrentFolder()) break;
             const fileName = join(songsFolder, songFolder, osuFile);
             let data: Buffer;
+            let file: ReadFile;
             try {
+              const { mtimeMs, size } = await stat(fileName);
+              file = { mtimeMs, size };
+              if (trustTimes) {
+                const map = recorded.get(pathKey(join(songFolder, osuFile)));
+                if (map?.md5Hash && Math.abs((map.osuFileModifiedMs ?? NaN) - mtimeMs) < 2) {
+                  discovered.push(map);
+                  continue;
+                }
+                const earlier = this.filesRead.get(pathKey(fileName));
+                if (earlier?.mtimeMs === mtimeMs && earlier.size === size) {
+                  if (earlier.info) discovered.push(earlier.info);
+                  continue;
+                }
+              }
               data = await readFile(fileName);
             } catch (error) {
               if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
@@ -112,9 +143,12 @@ export class BlueprintLocatorService {
             } catch (error) {
               // A partial import or corrupt unrelated file must not hide valid maps.
               console.warn(`Could not index beatmap '${fileName}'`, error);
+              this.filesRead.set(pathKey(fileName), file);
               continue;
             }
-            discovered.push(mapToLocalBlueprint(blueprint, osuFile, songFolder, md5Hash));
+            file.info = mapToLocalBlueprint(blueprint, osuFile, songFolder, md5Hash);
+            this.filesRead.set(pathKey(fileName), file);
+            discovered.push(file.info);
           }
           return discovered;
         };
@@ -150,12 +184,12 @@ export class BlueprintLocatorService {
     return pending;
   }
 
-  private refreshBlueprints(): Promise<Record<string, BlueprintInfo>> {
+  private refreshBlueprints(trustTimes = true): Promise<Record<string, BlueprintInfo>> {
     if (this.refreshInFlight) return this.refreshInFlight;
     const pending = (async () => {
       // Never let an older normal scan overwrite a newer refreshed index.
       await this.readInFlight;
-      return this.completeRead(true);
+      return this.completeRead(true, trustTimes);
     })();
     this.refreshInFlight = pending;
     const clear = () => {
@@ -176,7 +210,14 @@ export class BlueprintLocatorService {
       }
       return (await this.refreshInFlight)[md5];
     }
-    if (refresh) return (await this.refreshBlueprints())[md5];
+    if (refresh) {
+      const refused = this.blueprints[md5];
+      const found = (await this.refreshBlueprints())[md5];
+      // The caller already opened that file and it held something else, so its recorded time can't be trusted.
+      if (found && refused && found.folderName === refused.folderName && found.osuFileName === refused.osuFileName)
+        return (await this.refreshBlueprints(false))[md5];
+      return found;
+    }
     const maps = await this.getAllBlueprints();
     return maps[md5] ?? (await this.refreshBlueprints())[md5];
   }

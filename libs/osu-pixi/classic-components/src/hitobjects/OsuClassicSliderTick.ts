@@ -17,9 +17,11 @@ interface SliderTickSettings {
   texture: Texture;
   approachDuration: number; // Has complicated logic
   hit: boolean | null;
+  modHidden?: boolean;
 }
 
 const ANIM_DURATION = 150;
+const MAX_HIDDEN_FADE_DURATION = 1000;
 
 export class OsuClassicSliderTick {
   public readonly sprite: Sprite;
@@ -32,13 +34,17 @@ export class OsuClassicSliderTick {
     approachDuration: number;
     hit: boolean | null;
     scale: number;
+    modHidden?: boolean;
   }): DisplayObjectTransformationProcess {
-    const { approachDuration, hit, scale } = settings;
+    const { approachDuration, hit, scale, modHidden } = settings;
     const hitTime = 0;
     const alphaTransformations: Transformation<number>[] = [
       { time: [-approachDuration, -approachDuration + ANIM_DURATION], func: fadeInT() },
     ];
-    if (hit !== null) {
+    if (modHidden) {
+      const fadeOutDuration = Math.min(approachDuration - ANIM_DURATION, MAX_HIDDEN_FADE_DURATION);
+      alphaTransformations.push({ time: [hitTime - fadeOutDuration, hitTime], func: fadeOutT() });
+    } else if (hit !== null) {
       alphaTransformations.push({ time: [hitTime, hitTime + ANIM_DURATION], func: fadeOutT(0, Easing.OUT_QUINT) });
     }
 
@@ -76,11 +82,11 @@ export class OsuClassicSliderTick {
   }
 
   prepare(settings: SliderTickSettings): void {
-    const { time, position, scale, texture, approachDuration, hit } = settings;
+    const { time, position, scale, texture, approachDuration, hit, modHidden } = settings;
 
     this.sprite.texture = texture;
     this.sprite.position.set(position.x, position.y);
-    const t = OsuClassicSliderTick.normalTransformation({ approachDuration, hit, scale });
+    const t = OsuClassicSliderTick.normalTransformation({ approachDuration, hit, scale, modHidden });
     const p = evaluateTransformationsToProperties(t, time);
     applyPropertiesToDisplayObject(p, this.sprite);
   }

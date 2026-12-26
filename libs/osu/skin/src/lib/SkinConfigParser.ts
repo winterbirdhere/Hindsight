@@ -5,6 +5,11 @@ function parseToBool(val: string): boolean {
   return v !== 0;
 }
 
+function parseNumber<T>(val: string, fallback: T): number | T {
+  const v = parseInt(val);
+  return Number.isFinite(v) ? v : fallback;
+}
+
 // TODO: No need for classes, need refactoring
 class SkinConfigParser {
   data: string;
@@ -53,7 +58,7 @@ class SkinConfigParser {
         general.version = val;
         break;
       case "AnimationFramerate":
-        general.animationFrameRate = parseInt(val);
+        general.animationFrameRate = parseNumber(val, general.animationFrameRate);
         break;
       case "AllowSliderBallTint":
         general.allowSliderBallTint = parseToBool(val);
@@ -109,19 +114,19 @@ class SkinConfigParser {
         fonts.hitCirclePrefix = val;
         break;
       case "HitCircleOverlap":
-        fonts.hitCircleOverlap = parseInt(val);
+        fonts.hitCircleOverlap = parseNumber(val, fonts.hitCircleOverlap);
         break;
       case "ScorePrefix":
         fonts.scorePrefix = val;
         break;
       case "ScoreOverlap":
-        fonts.scoreOverlap = parseInt(val);
+        fonts.scoreOverlap = parseNumber(val, fonts.scoreOverlap);
         break;
       case "ComboPrefix":
         fonts.comboPrefix = val;
         break;
       case "ComboOverlap":
-        fonts.comboOverlap = parseInt(val);
+        fonts.comboOverlap = parseNumber(val, fonts.comboOverlap);
         break;
     }
   }

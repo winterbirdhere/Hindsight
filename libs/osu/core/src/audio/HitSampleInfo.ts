@@ -22,6 +22,8 @@ export class HitSampleInfo {
   customFilename: string | null;
   /** Legacy sample index. Zero uses skin/default resources; one or higher may use beatmap samples. */
   customSampleBank: number;
+  /** A normal hit osu! adds under another sound because the map did not ask for it. Skins can turn it off. */
+  isLayered: boolean;
 
   constructor(
     name: string,
@@ -30,6 +32,7 @@ export class HitSampleInfo {
     volume = 0,
     customFilename: string | null = null,
     customSampleBank = suffix ? Number(suffix) : 0,
+    isLayered = false,
   ) {
     this.name = name;
     this.bank = bank;
@@ -37,6 +40,7 @@ export class HitSampleInfo {
     this.volume = volume;
     this.customFilename = customFilename;
     this.customSampleBank = Number.isFinite(customSampleBank) ? customSampleBank : 0;
+    this.isLayered = isLayered;
   }
 
   // with() for overriding

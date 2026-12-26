@@ -6,6 +6,8 @@ import { validateLibraryFilter, validateLibraryQuery } from "../../../../shared/
 import type { LibraryQuery } from "../../../../shared/library-query";
 import { LIBRARY_USER_METADATA_OPERATIONS, validateLibraryUserMetadata } from "./library-user-metadata-api";
 import type { LibraryMainOwner } from "./library-main-owner";
+import type { LibrarySavedFilterRequest } from "../../../../shared/library-saved-filters";
+import type { LibrarySavedFilters } from "./library-saved-filters";
 import { LIBRARY_DELETION_OPERATIONS,validateLibraryDeletion } from "./library-deletion-api";
 
 interface Sender { mainFrame: unknown; isDestroyed(): boolean; getURL(): string }
@@ -28,6 +30,8 @@ interface Dependencies {
   closeNative?(): Promise<void>;
   receiveCurrentReplay?(input:LibraryCurrentReplayRequest,assertCurrent:()=>void):Promise<unknown>;
   sourceMutationHeld?():boolean;
+  /** Kept in their own file, never in the library database. */
+  savedFilters?: Pick<LibrarySavedFilters, "list" | "create" | "rename" | "update" | "remove" | "close">;
 }
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value) &&
   (Object.getPrototypeOf(value)===Object.prototype||Object.getPrototypeOf(value)===null);
@@ -120,7 +124,8 @@ function request(value: unknown): LibraryRequest {
     "player-names-set":["names"],
     "deletion-continue-preview":["intentId"],"deletion-cleanup":["intentId"],"deletion-pending":["after"],"deletion-preview":["replayId"],"deletion-commit":["replayId","token"],"deletion-cancel":["replayId","token"],"deletion-status":["intentId"],"deletion-recover":["intentId"],
     "analysis-settings":["settings"],"analysis-request":["replayId","reason"],"analysis-retry":["replayId"],
-    "current-replay-publish":["token","results"],"current-replay-release":["token"] };
+    "current-replay-publish":["token","results"],"current-replay-release":["token"],
+    "saved-filters":[],"saved-filter-create":["name","filters","order"],"saved-filter-rename":["id","name"],"saved-filter-update":["id","filters","order"],"saved-filter-delete":["id"] };
   const method = value.method;
   if (!Object.prototype.hasOwnProperty.call(keys, method) || Object.keys(value).some(key => key !== "method" && !keys[method].includes(key)))
     throw new Error("Unknown library operation");
@@ -143,8 +148,19 @@ function request(value: unknown): LibraryRequest {
     method==="analysis-request"&&(typeof value.reason!=="string"||!["selection","open"].includes(value.reason)))throw new Error("Invalid library analysis request");
   if((method==="current-replay-publish"||method==="current-replay-release")&&(!identity(value.token)||method==="current-replay-publish"&&
     (!Array.isArray(value.results)||value.results.length<1||value.results.length>3)))throw new Error("Invalid current replay request");
+  if (method.startsWith("saved-filter")) {
+    if (keys[method].includes("id") && (typeof value.id !== "string" || !/^[\w-]{1,64}$/.test(value.id)) || keys[method].includes("name") && (typeof value.name !== "string" || value.name.length > 4096) ||
+      keys[method].includes("filters") && !Array.isArray(value.filters)) throw new Error("Invalid saved filter");
+    if (Array.isArray(value.filters)) {
+      const order = value.order;
+      if (!object(order) || !allowed(order, ["sort", "direction"]) || order.sort === undefined || order.direction === undefined) throw new Error("Invalid saved filter");
+      validateLibraryQuery({ filters: value.filters, sort: order.sort, direction: order.direction });
+      for (const item of value.filters) filter(item);
+    }
+  }
   return value as unknown as LibraryRequest;
 }
+const savedFilterRequest = (input: LibraryRequest): input is LibrarySavedFilterRequest => input.method.startsWith("saved-filter");
 
 /** No renderer-supplied file arrays, utility initialization, SQL or execution paths cross this boundary. */
 export class LibraryMainApi {
@@ -237,12 +253,24 @@ export class LibraryMainApi {
           this.checkOpen(); assertCurrent(); return directory;
         } finally { this.picker = false; }
       }
+      if (savedFilterRequest(input)) return await this.savedFilters(input);
       const { method, ...args } = input; return await this.deps.owner.request(method, args);
     } catch(error) {
       if(queryOperation(input.method)&&error instanceof Error&&"code"in error&&typeof error.code==="string"&&
         (LIBRARY_QUERY_ERROR_CODES as readonly string[]).includes(error.code))return{libraryQueryError:{code:error.code,message:error.message.slice(0,2048)}};
       throw error;
     } finally { this.pending--;if(configuration)this.configurationPending--; }
+  }
+  private savedFilters(input: LibrarySavedFilterRequest): Promise<unknown> {
+    const store = this.deps.savedFilters;
+    if (!store) throw new Error("Saved filters are unavailable");
+    switch (input.method) {
+      case "saved-filters": return store.list();
+      case "saved-filter-create": return store.create(input.name, input.filters, input.order);
+      case "saved-filter-rename": return store.rename(input.id, input.name);
+      case "saved-filter-update": return store.update(input.id, input.filters, input.order);
+      case "saved-filter-delete": return store.remove(input.id);
+    }
   }
   async demand(active: unknown): Promise<void> {
     this.checkOpen(); if (typeof active !== "boolean") throw new Error("Invalid viewer demand");
@@ -256,7 +284,7 @@ export class LibraryMainApi {
     if (this.closing) return this.closing;
     this.closed = true; this.abort.abort();
     this.closing = (async () => {
-      const results = await Promise.allSettled([this.deps.owner.close(), this.deps.closeNative?.(), ...this.inspections, ...this.saves]);
+      const results = await Promise.allSettled([this.deps.owner.close(), this.deps.closeNative?.(), this.deps.savedFilters?.close(), ...this.inspections, ...this.saves]);
       const failure = results.find(result => result.status === "rejected");
       if (failure?.status === "rejected") throw failure.reason;
     })(); return this.closing;

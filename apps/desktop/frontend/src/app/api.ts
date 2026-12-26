@@ -1,5 +1,6 @@
 import { ipcRenderer } from "electron";
 import type { BeatmapLookupResult } from "../../../shared/beatmap-lookup";
+import type { UpdateCheckResult } from "../../../shared/update-check";
 import type { OsuClientAssetBundle, OsuClientAssetProbe, OsuClientName } from "../../../shared/osu-client-assets";
 import type { ClipExportRequest, ClipExportResult, ClipExportSession } from "../../../shared/clip-export";
 import { LIBRARY_REQUEST_CHANNEL, LIBRARY_DEMAND_CHANNEL, LIBRARY_CHANGED_CHANNEL, LibraryRequest, LibraryChangedEvent } from "../../../shared/replay-library";
@@ -36,6 +37,7 @@ export const frontendAPI = {
   captureScreenshot: (mode?: "save-png"): Promise<Uint8Array | "saved" | "cancelled" | "save-failed"> =>
     mode ? ipcRenderer.invoke("captureScreenshot", mode) : ipcRenderer.invoke("captureScreenshot"),
   lookupBeatmap: (checksum: string): Promise<BeatmapLookupResult> => ipcRenderer.invoke("lookupBeatmap", checksum),
+  checkForUpdate: (automatic: boolean): Promise<UpdateCheckResult> => ipcRenderer.invoke("checkForUpdate", automatic),
   getPath: (type: string) => ipcRenderer.invoke("getPath", type),
   selectDirectory: (defaultPath: string) => ipcRenderer.invoke("selectDirectory", defaultPath),
   selectFile: (defaultPath: string) => ipcRenderer.invoke("selectFile", defaultPath),

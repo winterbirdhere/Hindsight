@@ -52,8 +52,6 @@ enum LegacyHitSoundType {
 }
 
 export class LegacyHitSampleInfo extends HitSampleInfo {
-  isLayered: boolean;
-
   constructor(
     name: string,
     bank: string | null = null,
@@ -69,8 +67,8 @@ export class LegacyHitSampleInfo extends HitSampleInfo {
       volume,
       customFilename,
       customSampleBank,
+      isLayered,
     );
-    this.isLayered = isLayered;
   }
 }
 
@@ -79,8 +77,8 @@ function hasFlag(bitmask: number, flag: number): boolean {
 }
 
 function splitKeyVal(line: string, separator = ":"): [string, string] {
-  const split = line.split(separator, 2);
-  return [split[0].trim(), split[1]?.trim() ?? ""];
+  const index = line.indexOf(separator);
+  return index < 0 ? [line.trim(), ""] : [line.slice(0, index).trim(), line.slice(index + separator.length).trim()];
 }
 
 function convertPathType(value: string): PathType {
@@ -164,8 +162,10 @@ function hitSamples(soundType: number, bankInfo: SampleBankInfo): LegacyHitSampl
 
   const normalBank = bankInfo.normal || null;
   const additionBank = bankInfo.add || normalBank;
+  // The normal hit always plays. It is only layered when the map asked for other sounds without it.
+  const implied = soundType !== LegacyHitSoundType.None && !hasFlag(soundType, LegacyHitSoundType.Normal);
   const samples = [
-    new LegacyHitSampleInfo(HitSampleInfo.HIT_NORMAL, normalBank, bankInfo.volume, bankInfo.customSampleBank, true),
+    new LegacyHitSampleInfo(HitSampleInfo.HIT_NORMAL, normalBank, bankInfo.volume, bankInfo.customSampleBank, implied),
   ];
   const additions: Array<[LegacyHitSoundType, string]> = [
     [LegacyHitSoundType.Whistle, HitSampleInfo.HIT_WHISTLE],
@@ -174,7 +174,7 @@ function hitSamples(soundType: number, bankInfo: SampleBankInfo): LegacyHitSampl
   ];
   for (const [flag, name] of additions) {
     if (hasFlag(soundType, flag)) {
-      samples.push(new LegacyHitSampleInfo(name, additionBank, bankInfo.volume, bankInfo.customSampleBank, true));
+      samples.push(new LegacyHitSampleInfo(name, additionBank, bankInfo.volume, bankInfo.customSampleBank));
     }
   }
   return samples;
@@ -194,7 +194,18 @@ function sliderLoopSamples(soundType: number, bankInfo: SampleBankInfo): LegacyH
   return samples;
 }
 
-function convertPathString(pointString: string, offset: Position): PathControlPoint[] {
+/** osu! ignores an object whose coordinates or length exceed this. Larger curves can use all available memory. */
+const MAX_COORDINATE_VALUE = 131072;
+/** Maps saved by osu!lazer keep fractional coordinates. Earlier formats use whole pixels. */
+const FIRST_LAZER_VERSION = 128;
+
+function parseCoordinate(value: string | undefined): number {
+  const number = parseFloat(value ?? "");
+  if (!(Math.abs(number) <= MAX_COORDINATE_VALUE)) throw new Error(`Invalid coordinate or length: ${value}`);
+  return number;
+}
+
+function convertPathString(pointString: string, offset: Position, wholePixels: boolean): PathControlPoint[] {
   const pointSplit = pointString.split("|");
   const controlPoints: PathControlPoint[] = [];
   let startIndex = 0;
@@ -209,22 +220,23 @@ function convertPathString(pointString: string, offset: Position): PathControlPo
     // start of the next segment. The start of the next segment is the index after the type descriptor.
     const endPoint = endIndex < pointSplit.length - 1 ? pointSplit[endIndex + 1] : null;
 
-    const points = convertPoints(pointSplit.slice(startIndex, endIndex), endPoint, first, offset);
+    const points = convertPoints(pointSplit.slice(startIndex, endIndex), endPoint, first, offset, wholePixels);
     controlPoints.push(...points);
     startIndex = endIndex;
     first = false;
   }
   if (endIndex > startIndex) {
-    controlPoints.push(...convertPoints(pointSplit.slice(startIndex, endIndex), null, first, offset));
+    controlPoints.push(...convertPoints(pointSplit.slice(startIndex, endIndex), null, first, offset, wholePixels));
   }
   return controlPoints;
 }
 
 // reads the relative position from the given `startPos`
-function readPoint(value: string, startPos: Position, points: PathControlPoint[], index: number): void {
-  const [x, y] = value.split(":").map(parseFloat);
-  const position = Vec2.sub({ x, y }, startPos);
-  points[index] = { offset: position };
+function readPoint(value: string, startPos: Position, wholePixels: boolean): PathControlPoint {
+  const split = value.split(":");
+  const x = parseCoordinate(split[0]),
+    y = parseCoordinate(split[1]);
+  return { offset: Vec2.sub(wholePixels ? { x: Math.trunc(x), y: Math.trunc(y) } : { x, y }, startPos) };
 }
 
 function isLinear(p: Position[]): boolean {
@@ -236,6 +248,7 @@ function convertPoints(
   endPoint: string | null,
   first: boolean,
   offset: Position,
+  wholePixels: boolean,
 ): PathControlPoint[] {
   let type: PathType = convertPathType(points[0]);
   const readOffset = first ? 1 : 0;
@@ -247,8 +260,8 @@ function convertPoints(
   // Fill any non-read points
   for (let i = 0; i < readOffset; i++) vertices[i] = { offset: Vec2.Zero };
   // Parse into control points.
-  for (let i = 1; i < points.length; i++) readPoint(points[i], offset, vertices, readOffset + i - 1);
-  if (endPoint !== null) readPoint(endPoint, offset, vertices, vertices.length - 1);
+  for (let i = 1; i < points.length; i++) vertices[readOffset + i - 1] = readPoint(points[i], offset, wholePixels);
+  if (endPoint !== null) vertices[vertices.length - 1] = readPoint(endPoint, offset, wholePixels);
 
   if (type === PathType.PerfectCurve) {
     if (vertices.length !== 3) type = PathType.Bezier;
@@ -286,11 +299,13 @@ function convertPoints(
 export function parseOsuHitObjectSetting(
   line: string,
   offset = 0,
+  formatVersion = 14,
 ): HitCircleSettings | SliderSettings | SpinnerSettings {
   const split = line.split(",");
 
-  // TODO: This has MAX_COORDINATE_VALUE for sanity check
-  const position = { x: parseFloat(split[0]), y: parseFloat(split[1]) };
+  const wholePixels = formatVersion < FIRST_LAZER_VERSION;
+  const [x, y] = [split[0], split[1]].map((value) => clamp(parseCoordinate(value), 0, 512));
+  const position = wholePixels ? { x: Math.trunc(x), y: Math.trunc(y) } : { x, y };
   const time = parseFloat(split[2]) + offset;
 
   const _type = parseInt(split[3]); // also has combo information
@@ -319,24 +334,20 @@ export function parseOsuHitObjectSetting(
 
     const repeatCount = Math.max(0, slides - 1);
 
-    const pathPoints = convertPathString(split[5], position);
+    const pathPoints = convertPathString(split[5], position, wholePixels);
 
     if (split.length > 7) {
-      length = Math.max(0, parseFloat(split[7]));
+      length = Math.max(0, parseCoordinate(split[7]));
       if (length === 0) length = undefined;
     }
 
     const bankInfo = readCustomSampleBanks(split[10]);
-    const edgeSounds = (split[8] ?? "").split("|").map((value) => parseInt(value, 10));
+    // Edges without an entry use the slider's own sound. An unreadable entry means no additions.
+    const edgeSounds = split[8] ? split[8].split("|").map((value) => parseInt(value, 10) || LegacyHitSoundType.None) : [];
     const edgeSets = (split[9] ?? "").split("|");
     const nodeSamples = Array.from({ length: slides + 1 }, (_, edgeIndex) => {
       const edgeBankInfo = readCustomSampleBanks(edgeSets[edgeIndex], bankInfo);
-      const edgeSound = Number.isFinite(edgeSounds[edgeIndex])
-        ? edgeSounds[edgeIndex]
-        : edgeIndex === 0
-        ? soundType
-        : LegacyHitSoundType.None;
-      return hitSamples(edgeSound, edgeBankInfo);
+      return hitSamples(edgeSounds[edgeIndex] ?? soundType, edgeBankInfo);
     });
 
     return {
@@ -449,7 +460,9 @@ export class BlueprintParser {
   }
 
   parseLine(line: string): void {
-    const strippedLine = stripComments(line);
+    // Song names may contain "//". In the metadata only a line that starts with it is a comment.
+    const isMetadataValue = this.currentSection === "Metadata" && !/^\s*(\/\/|\[)/.test(line);
+    const strippedLine = isMetadataValue ? line : stripComments(line);
     // strippedLine can be empty
     if (!strippedLine) return;
     // Parse the file format
@@ -638,7 +651,7 @@ export class BlueprintParser {
   }
 
   handleHitObjects(line: string): void {
-    const obj = parseOsuHitObjectSetting(line, this.applyOffsets ? this.offset : 0);
+    const obj = parseOsuHitObjectSetting(line, this.applyOffsets ? this.offset : 0, this.formatVersion);
     if (obj) {
       this.hitObjectSettings.push(obj);
     }
@@ -667,7 +680,7 @@ export class BlueprintParser {
     let sampleVolume = this.defaultSampleVolume;
     if (split.length >= 6) {
       const timingSampleVolume = parseInt(split[5], 10);
-      if (Number.isFinite(timingSampleVolume) && timingSampleVolume > 0) sampleVolume = timingSampleVolume;
+      if (Number.isFinite(timingSampleVolume)) sampleVolume = clamp(timingSampleVolume, 0, 100);
     }
 
     let timingChange = true;

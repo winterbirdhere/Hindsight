@@ -7,7 +7,8 @@ import { parseLibraryReplay } from "./library-replay-worker";
 interface Transport { resource(request: LibraryResourceRequest): Promise<unknown> }
 type Parser = typeof parseLibraryReplay;
 const MiB = 1024 * 1024;
-class AssetUnavailableError extends Error {}
+/** The map has no such file. The session stays open, unlike after a failed check. */
+export class LibraryAssetUnavailableError extends Error {}
 export class LibraryResourceCleanupError extends Error {}
 export class LibraryExactMapUnavailableError extends Error {
   constructor(readonly replayId: string, readonly beatmapMd5: string) {
@@ -63,7 +64,7 @@ class ResourceSession<Handle extends LibraryMapHandle> {
   }
   async optionalAsset(name: string, maxBytes = 32 * MiB): Promise<Uint8Array | undefined> {
     try { return await this.asset(name, maxBytes); }
-    catch (error) { this.check(); if (error instanceof AssetUnavailableError) return undefined; throw error; }
+    catch (error) { this.check(); if (error instanceof LibraryAssetUnavailableError) return undefined; throw error; }
   }
   async backgroundUrl(name: string): Promise<string | undefined> {
     const bytes = await this.optionalAsset(name, 32 * MiB); this.check();
@@ -101,7 +102,7 @@ class ResourceSession<Handle extends LibraryMapHandle> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 128 * MiB) throw new Error("Invalid resource byte limit");
     const result = await this.call({ method: "transfer", requestId: this.requestId, kind, ...(name !== undefined ? { name } : {}) }) as LibraryResourceTransfer;
     if (kind === "asset" && result?.unavailable === true && result.id === "" && result.bytes === 0)
-      throw new AssetUnavailableError("Library asset is unavailable");
+      throw new LibraryAssetUnavailableError("Library asset is unavailable");
     if (!result || typeof result.id !== "string" || !result.id || result.id.length > 128 || !Number.isSafeInteger(result.bytes) || result.bytes < 0 || result.bytes > limit) {
       await this.close(); throw new Error("Library resource transfer exceeds limit");
     }

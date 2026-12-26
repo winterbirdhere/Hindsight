@@ -160,6 +160,7 @@ function accuracyRing(
   rank: string | undefined,
   acc: number | undefined,
   u: number,
+  badges = true,
 ) {
   const target = valid(acc) ? lazerGauge(acc, rank ?? "") : undefined;
   const gauge = lazerGaugeAt(acc, rank, u) ?? 0;
@@ -186,7 +187,7 @@ function accuracyRing(
         );
       });
       if (rank) {
-        rankBadges(scene, rank, score.mods, target, u);
+        if (badges) rankBadges(scene, rank, score.mods, target, u);
         drawRank(scene, rank, acc, u);
       }
     },
@@ -198,6 +199,28 @@ function accuracyRing(
     CY,
   );
 }
+
+/** Same rank artwork and gauge as the solo client scene, centred on the caller's origin. */
+export function prepareLazerGrade(score: EndScreenScore, fonts?: ClientFonts) {
+  const atlas = fonts?.lazer;
+  if (!atlas) throw Error("The lazer results fonts are unavailable.");
+  const rank = score.lazer?.rank ?? score.recordedLazer?.rank;
+  const accuracy = score.lazer ? lazerAccuracy(score.lazer) : undefined;
+  const cache = new LazerRasterCache();
+  const lines = new LazerScene(atlas).lines;
+  return (ctx: CanvasRenderingContext2D, time: number) => {
+    const scene = new LazerScene(atlas, lines);
+    accuracyRing(scene, score, rank, valid(accuracy) ? accuracy : undefined, time * 4.9, false);
+    const scale = 300 / 230;
+    ctx.save();
+    ctx.scale(scale, scale);
+    ctx.translate(-CX, -CY);
+    ctx.scale(768 / 1080, 768 / 1080);
+    scene.draw(ctx, cache);
+    ctx.restore();
+  };
+}
+
 function modColour(mod: string) {
   if (["HD", "HR", "DT", "NC", "FL", "SD", "PF"].includes(mod)) return "#ff6666";
   if (["EZ", "HT", "DC", "NF"].includes(mod)) return "#b2ff66";

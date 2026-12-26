@@ -5,16 +5,14 @@ import { STAGE_TYPES } from "../../types";
 import { GameplayClock } from "../game/GameplayClock";
 import { AudioContextLike } from "./AudioContextLike";
 import { AudioPresentationClock } from "./AudioPresentationClock";
-import { disposeLoadedAudio } from "./AudioService";
+import { disposeLoadedAudio, loadedSong, loadedWave } from "./AudioService";
+import type { ClipMix } from "./clip-sound";
+import { CUE_AHEAD_SECONDS, SongPlayer } from "./song-player";
+import { configuredSongStreams } from "./song-streams";
 
-export interface AudioCaptureSession {
-  stream?: MediaStream;
-  dispose(): void;
-}
-
-// HTML5 Audio supports time stretching without pitch changing (otherwise sounds like night core)
-// Decoded PCM keeps HTML audio's pitch-preserving speed changes and accurate seeks.
-// Audio cues follow its input position; graphics follow the destination's output clock.
+// At normal speed the song's media element plays the decoded song as it is. Its own way of changing the speed moves
+// drum beats by up to 10 ms, so SongPlayer plays every other speed. The media element is the fallback.
+// Audio cues follow the song's input position; graphics follow the destination's output clock.
 
 // "AudioEngine"
 @injectable()
@@ -28,9 +26,12 @@ export class AudioEngine {
   musicBuffer?: AudioBuffer;
 
   song?: MediaElementAudioSourceNode;
+  /** Silences the media element once the player has taken over from it. */
+  private songGain?: GainNode;
+  private player?: SongPlayer;
+  private playerFailed = false;
+  private handover?: ReturnType<typeof setTimeout>;
   private readonly presentationClock = new AudioPresentationClock();
-  private captureSession?: AudioCaptureSession;
-  private deferredAudioSettings?: AudioSettings;
   private silentTail?: { timeInMs: number; contextTime: number; rate: number };
   private readonly handleSongEnded = () => {
     // The media input can finish while its last samples are still queued at
@@ -39,6 +40,9 @@ export class AudioEngine {
     if (!this.silentTail && this.gameClock.isPlaying) this.beginSilentTail(endTime);
     if (endTime > 0 && Number.isFinite(endTime)) this.gameClock.setDuration(endTime);
     if (this.presentationTime() >= this.gameClock.durationInMs) this.gameClock.pause();
+  };
+  private readonly handleMediaEnded = () => {
+    if (!this.player) this.handleSongEnded();
   };
   private readonly handleSongDurationChanged = () => {
     const duration = this.durationInMs;
@@ -93,8 +97,10 @@ export class AudioEngine {
     this.destroy();
     this.song = this.audioContext.createMediaElementSource(audio);
     if (this.lifecycle.enabled) this.lifecycle.record("audio-source-created", this, { sourceId: this.lifecycle.id(this.song), mediaId: this.lifecycle.id(audio) });
-    this.song.connect(this.musicGain);
-    audio.addEventListener("ended", this.handleSongEnded);
+    this.songGain = this.audioContext.createGain();
+    this.song.connect(this.songGain);
+    this.songGain.connect(this.musicGain);
+    audio.addEventListener("ended", this.handleMediaEnded);
     audio.addEventListener("durationchange", this.handleSongDurationChanged);
     this.changePlaybackRate(this.gameClock.playbackRate);
     this.seekTo(this.gameClock.timeElapsedInMs);
@@ -116,10 +122,14 @@ export class AudioEngine {
   start() {
     const song = this.song;
     if (!song) return;
+    this.stopPlayer();
     if (this.silentTail) this.beginSilentTail(this.gameClock.timeElapsedInMs);
+    const rate = this.gameClock.playbackRate;
+    this.player = this.silentTail ? undefined : this.createPlayer(rate);
+    this.player?.start(this.gameClock.timeElapsedInMs, rate);
     void Promise.all([
       this.audioContext.resume(),
-      this.silentTail ? Promise.resolve() : song.mediaElement.play(),
+      this.silentTail || this.player ? Promise.resolve() : this.playMedia(song.mediaElement),
     ]).catch((error) => {
       if (this.song !== song || !this.gameClock.isPlaying) return;
       console.warn("Could not start song playback", error);
@@ -127,13 +137,66 @@ export class AudioEngine {
     });
   }
 
+  private playMedia(media: HTMLMediaElement): Promise<void> {
+    media.playbackRate = this.gameClock.playbackRate;
+    if (this.songGain) {
+      this.songGain.gain.cancelScheduledValues(0);
+      this.songGain.gain.value = 1;
+    }
+    return media.play();
+  }
+
+  /** Nothing when the media element can play this speed itself, or has to. */
+  private createPlayer(rate: number): SongPlayer | undefined {
+    const media = this.song?.mediaElement;
+    const streams = configuredSongStreams();
+    if (!media || !streams || this.playerFailed || Math.abs(rate - 1) < 1e-6 || media.preservesPitch === false) return;
+    const wave = loadedWave(media);
+    if (!wave) return;
+    const player: SongPlayer = new SongPlayer(this.audioContext, this.musicGain, streams, wave, this.durationInMs, {
+      ended: this.handleSongEnded,
+      failed: (error) => {
+        if (this.player !== player) return;
+        console.warn("Could not play the song at this speed, so the browser does it", error);
+        this.playerFailed = true;
+        const position = this.currentTime();
+        this.stopPlayer();
+        media.currentTime = position / 1000;
+        this.start();
+      },
+    });
+    return player;
+  }
+
+  private takeOverMedia(media: HTMLMediaElement, rate: number): boolean {
+    const player = (this.player = this.createPlayer(rate));
+    player?.takeOver(media.currentTime * 1000, media.playbackRate, rate, (time, fadeSeconds) => {
+      this.songGain?.gain.setValueAtTime(1, time);
+      this.songGain?.gain.linearRampToValueAtTime(0, time + fadeSeconds);
+      const silentInMs = (time + fadeSeconds - this.audioContext.currentTime) * 1000;
+      this.handover = setTimeout(() => media.pause(), silentInMs + 50);
+    });
+    return player !== undefined;
+  }
+
+  private stopPlayer(): boolean {
+    if (!this.player) return false;
+    clearTimeout(this.handover);
+    this.song?.mediaElement.pause();
+    this.player.stop();
+    this.player = undefined;
+    return true;
+  }
+
   pause() {
     if (this.song) {
+      const position = this.currentTime();
+      const wasPlayer = this.stopPlayer();
       this.song.mediaElement.pause();
       this.schedulePointer = 0;
       // Freeze the displayed position, then restart music and cues from that
       // same point on resume instead of jumping over queued audio.
-      if (Math.abs(this.currentTime() - this.gameClock.timeElapsedInMs) > 0.001) {
+      if (wasPlayer || Math.abs(position - this.gameClock.timeElapsedInMs) > 0.001) {
         this.gameClock.realignAudio();
       } else {
         this.presentationClock.reset(this.gameClock.timeElapsedInMs);
@@ -144,18 +207,36 @@ export class AudioEngine {
 
   changePlaybackRate(newPlaybackRate: number) {
     if (this.silentTail) this.beginSilentTail(this.inputTime(), newPlaybackRate);
-    if (this.song) {
-      this.song.mediaElement.playbackRate = newPlaybackRate;
-    }
+    const media = this.song?.mediaElement;
+    if (!media) return;
+    if (this.player) this.player.changeRate(newPlaybackRate);
+    else if (media.paused || !this.takeOverMedia(media, newPlaybackRate)) media.playbackRate = newPlaybackRate;
   }
 
   currentTime() {
+    if (this.player) return this.player.positionAt(this.audioContext.currentTime);
     return (this.song?.mediaElement.currentTime ?? 0) * 1000;
+  }
+
+  /** Playback was asked for, but it is not known yet when the song starts. */
+  get isSongPending(): boolean {
+    return this.player !== undefined && !this.player.isReady;
+  }
+
+  /** The player while it gives the song's time, so not after the end of the music. */
+  private get exactPlayer(): SongPlayer | undefined {
+    return this.silentTail ? undefined : this.player;
+  }
+
+  /** The moment that the hit sounds at `cueTime` belong to. */
+  private get cueMoment(): number {
+    return this.audioContext.currentTime + (this.exactPlayer ? CUE_AHEAD_SECONDS : 0);
   }
 
   /** Music input time for samples that will enter the same audio output queue. */
   cueTime() {
-    return this.song && this.gameClock.isPlaying ? this.inputTime() : this.gameClock.timeElapsedInMs;
+    if (!this.song || !this.gameClock.isPlaying) return this.gameClock.timeElapsedInMs;
+    return this.exactPlayer?.positionAt(this.cueMoment) ?? this.inputTime();
   }
 
   private beginSilentTail(timeInMs: number, rate = this.gameClock.playbackRate) {
@@ -179,23 +260,21 @@ export class AudioEngine {
     } catch {
       // A changing output device can temporarily make its timestamp unavailable.
     }
+    const { exactPlayer: player } = this;
     return this.presentationClock.read({
       mediaTimeInMs: this.inputTime(),
       contextTime: this.audioContext.currentTime,
-      // A MediaStreamDestination records at the graph, before the physical
-      // device queue. Its video must use that same clock during capture.
-      outputTimestamp: this.captureSession
-        ? { contextTime: this.audioContext.currentTime, performanceTime: performance.now() }
-        : outputTimestamp,
+      outputTimestamp,
       performanceTime: performance.now(),
-      playbackRate: this.gameClock.playbackRate,
+      playbackRate: player?.rateAt(this.audioContext.currentTime) ?? this.gameClock.playbackRate,
       isPlaying: this.gameClock.isPlaying,
-      isSeeking: !this.silentTail && this.song.mediaElement.seeking,
+      isSeeking: !this.silentTail && !player && this.song.mediaElement.seeking,
       isInputStopped:
-        !this.silentTail &&
-        (this.song.mediaElement.paused || this.song.mediaElement.ended || this.song.mediaElement.readyState < 3),
-      baseLatency: this.captureSession ? 0 : this.audioContext.baseLatency,
-      outputLatency: this.captureSession ? 0 : this.audioContext.outputLatency,
+        player?.isWaiting ??
+        (!this.silentTail &&
+          (this.song.mediaElement.paused || this.song.mediaElement.ended || this.song.mediaElement.readyState < 3)),
+      baseLatency: this.audioContext.baseLatency,
+      outputLatency: this.audioContext.outputLatency,
       contextState: this.audioContext.state,
     });
   }
@@ -206,12 +285,13 @@ export class AudioEngine {
       const duration = this.durationInMs;
       const beyondMusic = Number.isFinite(duration) && toInMs >= duration;
       const wasSilent = this.silentTail !== undefined;
+      const wasPlayer = this.stopPlayer();
       this.silentTail = undefined;
       this.song.mediaElement.currentTime = Math.min(toInMs, Number.isFinite(duration) ? duration : toInMs) / 1000;
       if (beyondMusic) {
         this.song.mediaElement.pause();
         this.beginSilentTail(toInMs);
-      } else if (wasSilent && this.gameClock.isPlaying) {
+      } else if ((wasSilent || wasPlayer) && this.gameClock.isPlaying) {
         this.start();
       }
     }
@@ -230,113 +310,31 @@ export class AudioEngine {
     return (this.song?.mediaElement.duration ?? 1) * 1000;
   }
 
-  /**
-   * Owns only an extra output of the existing mix; never opens an input device. It taps the mix before the master
-   * volume, so a clip has a normal level whatever the viewer plays at, muted included.
-   */
-  beginCapture(includeAudio: boolean): AudioCaptureSession {
-    if (this.captureSession) throw new Error("An audio capture is already active");
-    if (this.gameClock.isPlaying) throw new Error("Pause playback before preparing audio capture");
-    const destination = includeAudio ? this.audioContext.createMediaStreamDestination?.() : undefined;
-    if (includeAudio && !destination) throw new Error("Audio recording is unavailable in this runtime");
-    const tap = destination && this.audioContext.createGain();
-    if (tap) {
-      // Leaves the hit sounds room on top of a song that already peaks at full scale.
-      tap.gain.value = 1 / Math.max(1, this.musicGain.gain.value + this.samplesGain.gain.value);
-      this.musicGain.connect(tap);
-      this.samplesGain.connect(tap);
-      tap.connect(destination);
-    }
-    let disposed = false;
-    const session: AudioCaptureSession = {
-      stream: destination?.stream,
-      dispose: () => {
-        if (disposed) return;
-        disposed = true;
-        if (destination && tap) {
-          try {
-            this.musicGain.disconnect(tap);
-            this.samplesGain.disconnect(tap);
-            tap.disconnect();
-          } catch (error) {
-            console.warn("Could not disconnect the clip audio tap", error);
-          }
-          destination.stream.getTracks().forEach((track) => {
-            try {
-              track.stop();
-            } catch (error) {
-              console.warn("Could not release a clip audio track", error);
-            }
-          });
-        }
-        if (this.captureSession === session) this.captureSession = undefined;
-        this.presentationClock.reset(this.gameClock.timeElapsedInMs);
-        const settings = this.deferredAudioSettings;
-        this.deferredAudioSettings = undefined;
-        if (settings) this.handleAudioSettingsChanged(settings);
-      },
+  /** What a clip needs to build its own copy of this mix. Nothing is played or recorded. */
+  async clipMix(): Promise<ClipMix> {
+    const media = this.song?.mediaElement;
+    return {
+      sampleRate: this.audioContext.sampleRate,
+      song: media && (await loadedSong(media)),
+      keepsPitch: media?.preservesPitch !== false,
+      music: this.musicGain.gain.value,
+      effects: this.samplesGain.gain.value,
     };
-    this.captureSession = session;
-    this.presentationClock.reset(this.gameClock.timeElapsedInMs);
-    return session;
-  }
-
-  /** Wait for an explicit seek to settle before starting a recording. */
-  async prepareCapture(signal: AbortSignal): Promise<void> {
-    if (signal.aborted) throw new Error("Clip export cancelled");
-    await new Promise<void>((resolve, reject) => {
-      const finish = (error?: unknown) => {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", abort);
-        if (error) reject(error);
-        else resolve();
-      };
-      const abort = () => finish(new Error("Clip export cancelled"));
-      const timer = setTimeout(() => finish(new Error("Timed out while starting the audio device")), 10_000);
-      signal.addEventListener("abort", abort, { once: true });
-      if (signal.aborted) abort();
-      else
-        Promise.resolve()
-          .then(() => this.audioContext.resume())
-          .then(() => finish(), finish);
-    });
-    if (signal.aborted) throw new Error("Clip export cancelled");
-    const song = this.song;
-    if (!song || this.silentTail) return;
-    const media = song.mediaElement;
-    if (!media.seeking && media.readyState >= 3) return;
-    await new Promise<void>((resolve, reject) => {
-      const events = ["seeked", "canplay", "error", "emptied"];
-      const finish = (error?: Error) => {
-        clearTimeout(timer);
-        events.forEach((event) => media.removeEventListener(event, check));
-        signal.removeEventListener("abort", abort);
-        if (error) reject(error);
-        else resolve();
-      };
-      const abort = () => finish(new Error("Clip export cancelled"));
-      const check = () => {
-        if (this.song !== song || media.error) finish(new Error("The clip audio became unavailable"));
-        else if (!media.seeking && media.readyState >= 3) finish();
-      };
-      const timer = setTimeout(() => finish(new Error("Timed out while preparing clip audio")), 10_000);
-      events.forEach((event) => media.addEventListener(event, check));
-      signal.addEventListener("abort", abort, { once: true });
-      if (signal.aborted) abort();
-      else check();
-    });
   }
 
   destroy() {
     if (this.lifecycle.enabled) this.lifecycle.record("audio-destroy-attempt", this, { sourceId: this.lifecycle.id(this.song) });
-    this.captureSession?.dispose();
     this.gameClock.setTimeSource(undefined);
     this.stopSamples();
+    this.stopPlayer();
+    this.playerFailed = false;
     if (this.song) {
-      this.song.mediaElement.removeEventListener("ended", this.handleSongEnded);
+      this.song.mediaElement.removeEventListener("ended", this.handleMediaEnded);
       this.song.mediaElement.removeEventListener("durationchange", this.handleSongDurationChanged);
       this.song.mediaElement.pause();
       this.song.disconnect();
+      this.songGain?.disconnect();
+      this.songGain = undefined;
       disposeLoadedAudio(this.song.mediaElement as HTMLAudioElement);
       if (this.lifecycle.enabled) this.lifecycle.record("audio-source-released", this, { sourceId: this.lifecycle.id(this.song), mediaId: this.lifecycle.id(this.song.mediaElement) });
       this.song = undefined;
@@ -349,8 +347,9 @@ export class AudioEngine {
     // });
   }
 
-  playSample(buffer: AudioBuffer, volume = 1, playbackRate = 1): void {
-    this.startSample(buffer, volume, playbackRate);
+  playSample(buffer: AudioBuffer, volume = 1, playbackRate = 1, timeInMs?: number): void {
+    const moment = timeInMs === undefined ? undefined : this.exactPlayer?.timeOf(timeInMs);
+    this.startSample(buffer, volume, playbackRate, undefined, 0, moment);
   }
 
   playLoopingSample(id: string, buffer: AudioBuffer, volume = 1, playbackRate = 1, fadeInMs = 0): void {
@@ -362,13 +361,16 @@ export class AudioEngine {
     const source = this.loopingSamples.get(id);
     if (!source) return;
     if (fadeOutMs <= 0) {
-      this.stopSampleSource(source);
+      if (this.exactPlayer && this.gameClock.isPlaying) {
+        this.loopingSamples.delete(id);
+        source.stop(this.cueMoment);
+      } else this.stopSampleSource(source);
       return;
     }
 
     const gain = this.activeSamples.get(source);
     if (!gain) return;
-    const now = this.audioContext.currentTime;
+    const now = this.cueMoment;
     const duration = fadeOutMs / 1000;
     gain.gain.cancelScheduledValues(now);
     gain.gain.setValueAtTime(gain.gain.value, now);
@@ -382,7 +384,14 @@ export class AudioEngine {
     if (source) source.playbackRate.value = Math.max(0.01, playbackRate);
   }
 
-  private startSample(buffer: AudioBuffer, volume: number, playbackRate: number, loopId?: string, fadeInMs = 0): void {
+  private startSample(
+    buffer: AudioBuffer,
+    volume: number,
+    playbackRate: number,
+    loopId?: string,
+    fadeInMs = 0,
+    moment = this.cueMoment,
+  ): void {
     const source = this.audioContext.createBufferSource();
     const gain = this.audioContext.createGain();
     const targetVolume = Math.max(0, Math.min(1, volume));
@@ -390,8 +399,7 @@ export class AudioEngine {
     source.playbackRate.value = Math.max(0.01, playbackRate);
     source.loop = loopId !== undefined;
     if (fadeInMs > 0) {
-      const now = this.audioContext.currentTime;
-      gain.gain.setValueAtTime(0, now);
+      gain.gain.setValueAtTime(0, moment);
       // osu!'s spinner sample uses an OutQuint fade. A value curve keeps the
       // same shape in Web Audio instead of approximating it with a hard start.
       const curve = new Float32Array(32);
@@ -399,7 +407,7 @@ export class AudioEngine {
         const progress = index / (curve.length - 1);
         curve[index] = targetVolume * (1 - Math.pow(1 - progress, 5));
       }
-      gain.gain.setValueCurveAtTime(curve, now, fadeInMs / 1000);
+      gain.gain.setValueCurveAtTime(curve, moment, fadeInMs / 1000);
     } else {
       gain.gain.value = targetVolume;
     }
@@ -410,7 +418,11 @@ export class AudioEngine {
     source.onended = () => {
       this.releaseSampleSource(source, loopId);
     };
-    source.start();
+    if (this.exactPlayer) {
+      // Between two samples, the sound card's clock would blur the hit.
+      const { currentTime, sampleRate } = this.audioContext;
+      source.start(Math.max(currentTime, Math.round(moment * sampleRate) / sampleRate));
+    } else source.start();
   }
 
   private releaseSampleSource(source: AudioBufferSourceNode, loopId?: string): void {
@@ -444,10 +456,6 @@ export class AudioEngine {
   }
 
   private handleAudioSettingsChanged(settings: AudioSettings) {
-    if (this.captureSession) {
-      this.deferredAudioSettings = settings;
-      return;
-    }
     const { muted, volume } = settings;
     this.masterGain.gain.value = muted ? 0 : volume.master;
     this.musicGain.gain.value = volume.music;

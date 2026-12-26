@@ -1,3 +1,4 @@
+import type { LibraryOrder, LibrarySavedFilter } from "../../../../../shared/library-saved-filters";
 import type { LibraryRememberSelection, LibraryRulesBadge } from "../../services/library/library-preferences";
 import type {
   LibraryCollectionCount,
@@ -68,12 +69,29 @@ export interface LibraryViewSources {
   storedBytes?: number;
   lastFullCheck?: number;
   error?: string;
+  replayImport?: { running: boolean; result?: LibraryImportSummary; error?: string };
 }
 export interface LibraryReplayOpenError {
   replayId: string;
   message: string;
   reason?: "exact-map-unavailable";
 }
+export interface LibraryPlayOrder {
+  sort: "pp" | "acc" | "miss" | "date";
+  direction: "asc" | "desc";
+}
+
+/** `items` is the player's list in the order it was saved. A count is absent until it is known. */
+export interface LibrarySavedFiltersView {
+  loaded: boolean;
+  items: LibrarySavedFilter[];
+  counts: Readonly<Record<string, number>>;
+}
+export type LibrarySavedFilterAction =
+  | { type: "open" | "update" | "delete"; id: string }
+  | { type: "save"; name: string }
+  | { type: "rename"; id: string; name: string };
+
 export interface ReplayLibraryViewProps {
   query: LibraryQuery;
   page: LibraryQueryPage;
@@ -107,13 +125,16 @@ export interface ReplayLibraryViewProps {
   openError?: LibraryReplayOpenError;
   announcement?: string;
   pendingSelection?: string;
-  scopeCounts?: Partial<Record<"all" | "recent" | "favourites" | "unnamedStable", number>>;
+  scopeCounts?: Partial<Record<"all" | "recent" | "favourites", number>>;
   scopeCountsRevision?: string;
   filterCountsUnavailable?: boolean;
   sourceCounts?: Partial<Record<"stable" | "replays" | "lazer" | "imported", number>>;
   resources?: Readonly<Record<string, LibraryViewResources | undefined>>;
   sameMap?: { items: LibraryQueryItem[]; total: number; next?: string; first?: LibraryQueryItem[]; skipped?: number };
   sameMapError?: string;
+  sameMapOrder?: LibraryPlayOrder;
+  onSortPlays?(id: string, order: LibraryPlayOrder): void;
+  onCompareReference?(primary: string, kind: "autoplay" | "file"): void;
   memberships?: {
     replayId: string;
     error?: string;
@@ -135,7 +156,13 @@ export interface ReplayLibraryViewProps {
   onSaveMyNames?(names: string[]): Promise<string[]>;
   failureReturnQuery?: LibraryQuery;
   onRestoreSearch?(query: LibraryQuery, failureReturnQuery?: LibraryQuery): Promise<boolean>;
-  onQueryChange(query: LibraryQuery, action?: "review-failures" | "recent-stable"): void;
+  savedFilters?: LibrarySavedFiltersView;
+  /** The saved filter this view is showing, with or without later edits. */
+  openSavedFilter?: string;
+  /** While a saved filter is open: the sort of the other views, which one saved without a sort opens in. */
+  sharedOrder?: LibraryOrder;
+  onSavedFilterAction?(action: LibrarySavedFilterAction): Promise<void>;
+  onQueryChange(query: LibraryQuery, action?: "review-failures" | "leave-saved"): void;
   onSelect(id: string | null): void;
   onOpen(id: string, options?: { fullMap?: boolean }): void;
   onCompare?(primary: string, secondary: string): void;
@@ -171,6 +198,7 @@ export interface ReplayLibraryViewProps {
   onCollectionRename(id: string, name: string): void | Promise<void>;
   onCollectionDelete(id: string): void;
   onSourceAction(action: LibraryRequest): void | Promise<LibraryImportSummary | undefined>;
+  onImportSeen?(): void;
   onQuickRefresh?(): Promise<void>;
   onLocateStable(): void;
   onAnalysisSettings(settings: LibraryAnalysisSettings): void;

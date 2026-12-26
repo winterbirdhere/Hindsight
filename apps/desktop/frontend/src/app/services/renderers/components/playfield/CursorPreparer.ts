@@ -16,10 +16,12 @@ import { AnalysisCursorSettingsStore, AnalysisCursorSettings } from "../../../an
 import { ReplayCursorSettingsStore } from "../../../common/replay-cursor";
 import { Position } from "@osujs/math";
 import { SkinHolder } from "../../../common/skin";
+import type { ISkin } from "../../../../model/Skin";
 import { cursorIntervalCrossesExcludedTime, isCursorTimeExcluded } from "../../../analysis/replay-comparison";
 import { GameSimulator, ReplayComparisonState } from "../../../common/game/GameSimulator";
 import type { ClipExportOptions } from "../../../manager/clip-export-types";
 
+const CURSOR_REVOLUTION_MS = 10_000;
 const COMPARISON_TRAIL_DURATION_MS = 180;
 const COMPARISON_TRAIL_SAMPLE_INTERVAL_MS = 16;
 
@@ -123,6 +125,12 @@ export function comparisonCursorGeometryAt(
   return { position, trailSegments };
 }
 
+/** How the skin asks for its cursor to be drawn. The turn follows the replay time, so seeking and clips always agree. */
+function cursorPose(skin: ISkin, time: number) {
+  const { cursorCenter, cursorRotate } = skin.config.general;
+  return { centered: cursorCenter, rotation: cursorRotate ? (time / CURSOR_REVOLUTION_MS) * 2 * Math.PI : 0 };
+}
+
 @injectable()
 export class CursorPreparer {
   private readonly container: Container;
@@ -206,6 +214,7 @@ export class CursorPreparer {
       cursorTexture: skin.getTexture("CURSOR"),
       cursorTrailTexture: skin.getTexture("CURSOR_TRAIL"),
       cursorMiddleTexture: skin.getTexture("CURSOR_MIDDLE"),
+      ...cursorPose(skin, time),
     });
 
     this.container.addChild(cursor.container);
@@ -313,7 +322,7 @@ export class CursorPreparer {
       const reference = this.referenceCursor ??= new OsuClassicCursor();
       reference.prepare({ position, trailPositions, cursorScale: scale,
         cursorTexture: skin.getTexture("CURSOR"), cursorTrailTexture: skin.getTexture("CURSOR_TRAIL"),
-        cursorMiddleTexture: skin.getTexture("CURSOR_MIDDLE") });
+        cursorMiddleTexture: skin.getTexture("CURSOR_MIDDLE"), ...cursorPose(skin, now) });
       this.container.addChild(reference.container);
       return;
     }

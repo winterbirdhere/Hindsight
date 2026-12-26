@@ -15,6 +15,8 @@ export interface EndScreenScore {
   failedAtMs?: number;
   pp?: number;
   ur?: number;
+  /** Reconstructed HUD misses, independent of saved judgement totals. */
+  sliderErrors?: { breaks?: number; ticks?: number; ends?: number };
   /** Independent saved evidence for native replays lacking the complete judgement/header pair. */
   recordedLazer?: { rank?: string; score?: number; combo?: number };
   stable?: {

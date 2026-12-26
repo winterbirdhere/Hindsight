@@ -35,6 +35,7 @@ export const libraryFilterPanelSx = {
     font: `500 10.5px/1.4 ${f.mono}`, letterSpacing: ".08em", color: c.textDim, textTransform: "uppercase",
   },
   "& .lib-filter-body": { minHeight: 0, minWidth: 0, overflowY: "auto", overflowX: "hidden", overscrollBehavior: "contain", padding: "10px 16px 14px" },
+  "& .lib-filter-hint": { margin: 0, padding: "10px 16px 4px" },
   "& .lib-filter-body.lib-filter-directory": { padding: "6px 8px 10px" },
   "& .lib-filter-help": { margin: "0 0 12px", fontSize: 12.5, lineHeight: 1.5, color: c.textTertiary },
   "& .lib-filter-find-wrap, & .lib-filter-search": { flexShrink: 0, position: "relative" },

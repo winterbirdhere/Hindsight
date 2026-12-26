@@ -7,6 +7,7 @@ import { HashRouter } from "react-router-dom";
 import { rewindTheme } from "./app/styles/theme";
 import { TheaterProvider } from "./app/providers/TheaterProvider";
 import { createRewindTheater } from "./app/services/common/CommonManagers";
+import { AppBoundary, showStartFailure } from "./app/components/AppBoundary";
 import { frontendAPI } from "./app/api";
 import log from "electron-log";
 import { join } from "path";
@@ -25,6 +26,9 @@ import { configureLibraryReplayWorker } from "./app/services/library/library-rep
 import { createLibraryReplayWorker } from "./app/services/library/library-replay-browser";
 import { configureLibraryAnalysisWorker } from "./app/services/library/library-analysis-client";
 import { createLibraryAnalysisWorker } from "./app/services/library/library-analysis-browser";
+import { configureSongStreams, WorkerSongStreams } from "./app/services/common/audio/song-streams";
+import { createSongStreamWorker } from "./app/services/common/audio/song-streams-browser";
+import { updates } from "./app/services/common/updates";
 
 (async function () {
   // Recommended way to use electron-log whenever we write console.log
@@ -42,11 +46,13 @@ import { createLibraryAnalysisWorker } from "./app/services/library/library-anal
   configureMissAnalysisWorker(createMissAnalysisWorker);
   configureLibraryReplayWorker(createLibraryReplayWorker);
   configureLibraryAnalysisWorker(createLibraryAnalysisWorker);
+  configureSongStreams(new WorkerSongStreams(createSongStreamWorker));
   const theater = createRewindTheater({
     appVersion,
     appPlatform,
     rewindSkinsFolder,
   });
+  updates.start(appVersion);
 
   // Pixi key caps and exported side panels rasterise text; they must never use a fallback face.
   if (!(await ensureRewindFonts().catch(() => false))) console.warn("Hindsight interface fonts did not load");
@@ -59,11 +65,13 @@ import { createLibraryAnalysisWorker } from "./app/services/library/library-anal
       <HashRouter>
         <ThemeProvider theme={rewindTheme}>
           <CssBaseline />
-          <TheaterProvider theater={theater}>
-            <RewindApp />
-          </TheaterProvider>
+          <AppBoundary>
+            <TheaterProvider theater={theater}>
+              <RewindApp />
+            </TheaterProvider>
+          </AppBoundary>
         </ThemeProvider>
       </HashRouter>
     </StrictMode>,
   );
-})();
+})().catch((error) => showStartFailure(document.getElementById("root") as HTMLElement, error));

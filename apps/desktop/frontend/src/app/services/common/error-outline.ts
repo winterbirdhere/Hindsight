@@ -57,8 +57,8 @@ export interface ErrorOutlineTap {
   /** How far outside the circle the tap landed, in osu! pixels, by the game's own hit test; absent for a tap on it. */
   outsideBy?: number;
   /**
-   * What is written beside the tap: the distance for a tap outside the circle, its timing otherwise. An error has
-   * one number, so of several taps only the one that came nearest to counting has a label.
+   * What is written beside the tap: its timing when that is the error's cause or the tap was on the circle, its
+   * distance otherwise. An error has one number, so of several taps only one has a label.
    */
   label?: string;
 }
@@ -72,6 +72,8 @@ export interface MissTrailSource {
   /** Write each tap's offset beside it. */
   labels?: boolean;
   taps(error: ReplayError): readonly AttributedTap[];
+  /** Whether the analysis found that the object was never tapped. Not the same as having no tap to show. */
+  noTap?(error: ReplayError): boolean;
   /**
    * What kind of cause the analysis gives the error, if any. The cursor's path is kept for an aim cause and for an
    * error without a cause; for any other cause (a late tap, a notelock) it says nothing and is left out.
@@ -80,8 +82,8 @@ export interface MissTrailSource {
 }
 
 /**
- * As short as it can be. A tap outside the circle says how far (`0.5 px out`, `2 px out`): at one or two pixels no
- * marker can show that. A tap on the circle says when (`−43 ms`, `+43 ms`, `0 ms`). An ambiguous tap's ends in
+ * As short as it can be. Given a distance it says how far (`0.5 px out`, `2 px out`): at one or two pixels no
+ * marker can show that. Without one it says when (`−43 ms`, `+43 ms`, `0 ms`). An ambiguous tap's ends in
  * `?`, so it never reads as a finding.
  */
 function tapLabel(offsetMs: number, outsideBy: number | undefined, certainty: AttributedTap["certainty"]): string {
@@ -149,6 +151,8 @@ export interface ErrorOutlineTarget {
   trail: readonly TrailPoint[];
   /** The taps the analysis attributes to this object; empty when it names none or the miss trail is off. */
   taps: readonly ErrorOutlineTap[];
+  /** What is written beside the ring when there is no tap to write it beside: `no tap`. */
+  label?: string;
 }
 
 // The colours of the incident list and the timeline marks.
@@ -179,6 +183,8 @@ interface Outlined {
   type: string;
   scale: number;
   sliderId?: string;
+  /** A slider's start. */
+  head?: { position: Position };
 }
 
 /** The recorded samples between two times, both included. Nothing is interpolated. */
@@ -247,12 +253,15 @@ function missTrail(
   error: ReplayError,
   source: MissTrailSource | undefined,
   context: TrailContext,
-): Pick<ErrorOutlineTarget, "trail" | "taps"> {
+): Pick<ErrorOutlineTarget, "trail" | "taps" | "label"> {
   if (!source) return { trail: [], taps: [] };
   const { judgedAt, previousTime, radius, circle } = context;
   const rate = source.clockRate > 0 ? source.clockRate : 1;
-  const taps = source.taps(error).map((tap): ErrorOutlineTap => {
-    const offsetMs = Math.round((tap.timeMs - error.time) / rate);
+  const given = source.taps(error);
+  const taps = given.map((tap): ErrorOutlineTap => {
+    const offset = (tap.timeMs - error.time) / rate;
+    // Rounded by size, so that half a millisecond early reads as in the sidebar. Never minus zero.
+    const offsetMs = Math.sign(offset) * Math.round(Math.abs(offset)) || 0;
     const outsideBy = circle ? distanceOutside(tap.position, circle) : undefined;
     return {
       position: { x: tap.position.x, y: tap.position.y },
@@ -263,18 +272,24 @@ function missTrail(
     };
   });
   if (source.labels && taps.length > 0) {
-    // Two keys pressed for one note would write two numbers on top of each other. The one that says most is the
-    // tap that came nearest to counting: one the analysis is sure of, then the least outside the circle, then the
-    // nearest to the object's time.
-    const rank = (tap: ErrorOutlineTap) => [tap.certainty === "attributed" ? 0 : 1, tap.outsideBy ?? 0, Math.abs(tap.offsetMs)];
-    const nearest = taps.reduce((best, tap) => {
+    // Two keys pressed for one note would write two numbers on top of each other. The number goes to the tap the
+    // cause is about, which is the one the sidebar means. When the cause is that tap's timing it is its time, wherever
+    // it landed: a distance beside the ring would name another cause. When the cause names no tap, the one that says
+    // most is the tap that came nearest to counting: one the analysis is sure of, then the least outside the circle,
+    // then the nearest to the object's time.
+    const blamed = taps.filter((_, index) => given[index].blamed !== undefined);
+    const byTime = given.some((tap) => tap.blamed === "timing");
+    const outside = (tap: ErrorOutlineTap) => (byTime ? undefined : tap.outsideBy);
+    const rank = (tap: ErrorOutlineTap) => [tap.certainty === "attributed" ? 0 : 1, outside(tap) ?? 0, Math.abs(tap.offsetMs)];
+    const nearest = (blamed.length > 0 ? blamed : taps).reduce((best, tap) => {
       const [a, b] = [rank(tap), rank(best)];
       const differs = a.findIndex((value, index) => value !== b[index]);
       return differs >= 0 && a[differs] < b[differs] ? tap : best;
     });
-    nearest.label = tapLabel(nearest.offsetMs, nearest.outsideBy, nearest.certainty);
+    nearest.label = tapLabel(nearest.offsetMs, outside(nearest), nearest.certainty);
   }
-  if (source.causeKind?.(error) === "other") return { trail: [], taps };
+  const label = source.labels && taps.length === 0 && source.noTap?.(error) ? { label: "no tap" } : {};
+  if (source.causeKind?.(error) === "other") return { trail: [], taps, ...label };
   // The trail ends where the player tapped for this object, so its end is where the cursor was then. Only a tap the
   // analysis attributes ends it; without one it runs to the end of the judgement.
   const attributed = taps.filter((tap) => tap.certainty === "attributed").map((tap) => tap.time);
@@ -298,7 +313,7 @@ function missTrail(
     start--;
     if (start < samples.length - 1) length += step(start);
   }
-  return { trail: samples.slice(start).slice(-MISS_TRAIL_MAX_POINTS), taps };
+  return { trail: samples.slice(start).slice(-MISS_TRAIL_MAX_POINTS), taps, ...label };
 }
 
 function target(
@@ -322,9 +337,11 @@ function target(
   const position = { x: event.position.x, y: event.position.y };
   const radius = HitCircle.OBJECT_RADIUS * object.scale;
   // A tap is measured against a circle or a slider's head; elsewhere on a slider there is no circle to be outside of.
+  // A slider missed as a whole is judged at its end, and its tap was for its head.
   const judgedOnCircle =
     object.type === "HIT_CIRCLE" || (event.type !== "HitObjectJudgement" && event.componentType === "HEAD");
-  const circle = judgedOnCircle ? { centre: position, radius, ruleset } : undefined;
+  const centre = judgedOnCircle ? position : event.type === "HitObjectJudgement" ? object.head?.position : undefined;
+  const circle = centre && { centre, radius, ruleset };
   const previousTime = lastBefore(times, error.time - SAME_OBJECT_MS);
   const nextTime = firstAfter(times, error.time + SAME_OBJECT_MS);
   const gaps = [previousTime === undefined ? undefined : error.time - previousTime, nextTime === undefined ? undefined : nextTime - error.time];
@@ -464,7 +481,7 @@ export class ErrorOutlineStore {
   targets: readonly ErrorOutlineTarget[] = [];
   /** The colour of each outlined object's key overlay mark, by main hit object id. */
   marks: ReadonlyMap<string, number> = new Map();
-  /** The error under inspection, if any: it keeps its trail and taps when a later error appears. */
+  /** The error the user picked, if any: it is drawn also inside a run, and keeps its trail when a later error appears. */
   inspectedErrorId: string | undefined = undefined;
 
   setTargets(targets: readonly ErrorOutlineTarget[]) {
@@ -478,5 +495,11 @@ export class ErrorOutlineStore {
 
   setInspected(errorId: string | undefined) {
     this.inspectedErrorId = errorId;
+  }
+
+  clear() {
+    this.targets = [];
+    this.marks = new Map();
+    this.inspectedErrorId = undefined;
   }
 }

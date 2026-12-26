@@ -494,6 +494,9 @@ public sealed class LibrarySourceReader
     }
     catch (FileNotFoundException) { return new() { Status = "missing", Sha256 = hash }; }
     catch (DirectoryNotFoundException) { return new() { Status = "missing", Sha256 = hash }; }
+    // One file Windows won't open belongs on its own row. It must not end the scan of every other score.
+    catch (UnauthorizedAccessException) { return new() { Status = "inaccessible", Sha256 = hash }; }
+    catch (IOException) { return new() { Status = "inaccessible", Sha256 = hash }; }
   }
 
   private LibrarySourceResource ReadBlob(string? hash, int maximum, out byte[]? bytes)

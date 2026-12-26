@@ -351,6 +351,9 @@ export function LibraryReplayDetails({
   resources,
   sameMap,
   sameMapError,
+  sameMapOrder,
+  onSortPlays,
+  onCompareReference,
   memberships,
   onLoadMoreMemberships,
   onOpen,
@@ -373,6 +376,9 @@ export function LibraryReplayDetails({
   | "resources"
   | "sameMap"
   | "sameMapError"
+  | "sameMapOrder"
+  | "onSortPlays"
+  | "onCompareReference"
   | "memberships"
   | "onLoadMoreMemberships"
   | "onOpen"
@@ -715,6 +721,7 @@ export function LibraryReplayDetails({
             </div>
           </section>
           <LibrarySameMapPlays key={item.id} selected={item} sameMap={sameMap} sameMapError={sameMapError} onSelect={onSelect}
+            sameMapOrder={sameMapOrder} onSortPlays={onSortPlays} onCompareReference={onCompareReference}
             onCompare={onCompare} mapUnavailable={mapUnavailable || !selected.mapIdentity}
             onShowAllPlays={onShowAllPlays} onLoadMorePlays={onLoadMorePlays} />
           <section className="lib-section">

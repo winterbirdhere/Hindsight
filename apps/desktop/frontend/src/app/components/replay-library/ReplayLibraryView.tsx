@@ -9,6 +9,7 @@ import {
   type LibrarySort,
 } from "../../../../../shared/library-query";
 import { parseLibraryFilterInput } from "../../../../../shared/library-mod-filter";
+import { matchingSavedFilter, savedViewOf } from "../../../../../shared/library-saved-filters";
 import { libraryQueryErrorCode } from "../../services/library/library-query-client";
 import { RewindLogo } from "../logo/RewindLogo";
 import { GlowButton } from "../analyzer/GlowButton";
@@ -16,11 +17,11 @@ import { LibraryActivity } from "./LibraryActivity";
 import { LibraryDeletionDialog, LibraryDeletionNotice } from "./LibraryDeletion";
 import { libraryOpenButtonSx, libraryRefinementSx } from "./library-refinement-style";
 import { LibraryCollections, LibraryMemberships } from "./LibraryCollections";
+import { LibrarySavedFilterControls, LibrarySavedFilterList, openLibrarySavedFilter, withSharedOrder } from "./LibrarySavedFilters";
 import {
   FILTER_DIRECTORY_DESCRIPTION,
   FILTER_LABELS,
   LibraryFilters,
-  LibraryQueryEditor,
   libraryFilterLabel,
   libraryFilterSuggestions,
   librarySearchWithoutFieldWords,
@@ -166,8 +167,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   const width = useLibraryWidth();
   const [overlay, setOverlay] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(!!props.initialSourcesOpen);
-  const [filter, setFilter] = useState<{ anchor: HTMLElement; field?: LibraryFilterField } | null>(null);
-  const [queryAnchor, setQueryAnchor] = useState<HTMLElement | null>(null);
+  const [filter, setFilter] = useState<{ anchor: HTMLElement; field?: LibraryFilterField; saving?: boolean } | null>(null);
   const [searchSuggestions, setSearchSuggestions] = useState(false);
   const searchConversion = useMemo(() => {
     try {
@@ -206,6 +206,8 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
   useEffect(() => {
     setUndo(old => old?.target === matchKey ? old : undefined);
   }, [matchKey]);
+  // The same filters in another view are not the ones that were cleared.
+  useEffect(() => { setUndo(undefined); }, [props.openSavedFilter]);
   const undoSearch = async () => {
     if (!undo || undo.busy || !props.onRestoreSearch) return;
     const pending = { ...undo, busy: true, failed: false };
@@ -216,16 +218,21 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
     setUndo(old => old !== pending ? old : restored ? undefined : { ...undo, busy: false, failed: true });
   };
   const filters = query.filters ?? [];
-  const unnamed = props.scopeCounts?.unnamedStable ?? 0;
-  const showUnnamed = unnamed > 0 && hasRows && !query.search && !props.failureReturnQuery &&
-    (!scoped || query.scope?.kind === "recent") && filters.some(item => item.field === "player" && item.me);
+  const { onSavedFilterAction } = props;
+  const savedView = savedViewOf(query);
+  // Outside a saved filter the shared sort is the one on screen. One without its own sort would then match every sort.
+  const savedFilters = props.savedFilters && props.sharedOrder ? withSharedOrder(props.savedFilters, props.sharedOrder) : props.savedFilters;
+  const openSaved = openLibrarySavedFilter(savedFilters, props.openSavedFilter, savedView);
+  const saveHint = `${matchingSavedFilter(savedFilters?.items ?? [], savedView) ? "These filters and this sort are already saved. Change either one" : "Pick your filters"}, then choose “${
+    openSaved ? "Save as new…" : "Save filter…"}”.`;
+  const collectionNames = { items: collections, complete: props.collectionsRevision !== undefined && !props.collectionsNext };
   const clearSearch = { ...query, search: "", cursor: undefined };
   const clearAll = { ...clearSearch, filters: [] };
   const clearMultiple = filters.length > (query.search ? 0 : 1);
   const suggestions: { key: string; label: string; next: LibraryQuery; count?: number | null }[] = [];
   if (suggestRemovals) {
     for (const active of filters) suggestions.push({
-      key: active.field, label: `Remove ${libraryFilterLabel(active)}`,
+      key: active.field, label: `Remove ${libraryFilterLabel(active, undefined, collectionNames)}`,
       count: !query.search && filters.length === 1 ? recoveryCount ?? removalCounts[active.field] : removalCounts[active.field],
       next: { ...query, cursor: undefined, filters: filters.filter(other => other.field !== active.field) },
     });
@@ -342,6 +349,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
     setSourcesOpen(true);
   };
   const closeSources = () => {
+    props.onImportSeen?.();
     setSourcesOpen(false);
     if (sourcesReturnFrame.current !== null) cancelAnimationFrame(sourcesReturnFrame.current);
     const origin = sourcesOpener.current;
@@ -507,7 +515,9 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
     requestAnimationFrame(() => toggle.current?.focus());
   };
   const changeScope = (scope: LibraryScope) => {
-    onQueryChange({ ...query, scope, cursor: undefined });
+    const next = { ...query, scope, cursor: undefined };
+    if (props.openSavedFilter === undefined) onQueryChange(next);
+    else onQueryChange(next, "leave-saved");
     if (!dockedSidebar) closeSidebar();
   };
   const showFailures = () => {
@@ -699,7 +709,6 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
         !deletionOpen &&
         !overlay &&
         !filter &&
-        !queryAnchor &&
         !save &&
         !(selected && modal)
       ) {
@@ -716,12 +725,12 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [sourcesOpen, overlay, filter, queryAnchor, selected, modal, deletionOpen, save, onScrollTopChange]);
+  }, [sourcesOpen, overlay, filter, selected, modal, deletionOpen, save, onScrollTopChange]);
   useEffect(() => {
     if (requestedPage.current.key !== pagingBoundary) requestedPage.current = { key: pagingBoundary };
     if (!measured || !main.current || !page.items.length || props.loading || props.loadingMore || props.updating ||
       props.error || props.paginationError || resultsUnavailable || deletionOpen || sourcesOpen || overlay || filter ||
-      queryAnchor || save || searchSuggestions || modal && hasSelection) return;
+      save || searchSuggestions || modal && hasSelection) return;
     // Read the actual scroll after layout reanchoring, not the prior render's offset.
     const top = main.current.scrollTop;
     const direction = pageStart > 0 && top <= resultOffset + 200 && onLoadPrevious ? "before" :
@@ -731,9 +740,9 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
     if (direction === "before") onLoadPrevious?.(); else onLoadMore?.();
   }, [pagingBoundary, measured, page.items.length, page.next, pageStart, props.loading, props.loadingMore, props.updating,
     props.error, props.paginationError, onLoadPrevious, onLoadMore, resultsUnavailable, deletionOpen,
-    sourcesOpen, overlay, filter, queryAnchor, save, searchSuggestions, modal, hasSelection, scroll, resultOffset, totalHeight, viewportHeight, view]);
+    sourcesOpen, overlay, filter, save, searchSuggestions, modal, hasSelection, scroll, resultOffset, totalHeight, viewportHeight, view]);
   const stepBack = (event: { stopPropagation(): void }) => {
-    if (filter || queryAnchor || save || sourcesOpen || deletionOpen) return;
+    if (filter || save || sourcesOpen || deletionOpen) return;
     if (searchSuggestions) {
       event.stopPropagation();
       setSearchSuggestions(false);
@@ -762,13 +771,17 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
       </LibraryButton>
     </div>}
   </>;
-  const scopeName = collectionId
+  const scopeName = openSaved
+    ? openSaved.item.name
+    : collectionId
     ? collections.find((c) => c.id === collectionId)?.name ?? "Collection"
     : query.scope?.kind === "recent"
     ? "Recent"
     : query.scope?.kind === "favourites"
     ? "Favourites"
     : "Library";
+  // Nothing was searched or changed, so there is no mistake to correct.
+  const savedEmpty = !!openSaved && !openSaved.edited && !query.search && !emptyCategory;
   const relevantSources = connectedSources.filter(
     (source) => source.kind !== "imported" || source.hasIndexHistory === true || source.observations > 0,
   );
@@ -978,7 +991,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                 <LibraryButton
                   key={kind}
                   className="lib-scope"
-                  aria-current={(query.scope?.kind ?? "all") === kind ? "page" : undefined}
+                  aria-current={!openSaved && (query.scope?.kind ?? "all") === kind ? "page" : undefined}
                   onClick={() => changeScope({ kind })}
                 >
                   <LibraryIcon name={icon} />
@@ -988,6 +1001,25 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                   </span>
                 </LibraryButton>
               ))}
+              {savedFilters && onSavedFilterAction && (
+                <LibrarySavedFilterList
+                  view={savedFilters}
+                  current={savedView}
+                  collections={collectionNames}
+                  openId={openSaved?.item.id}
+                  onSaved={() => { if (!dockedSidebar) closeSidebar(); }}
+                  onPickFilters={() => {
+                    // The Filters panel takes the focus, so the narrow sidebar must not send it to its own button.
+                    setOverlay(false);
+                    if (filtersButton.current) setFilter({ anchor: filtersButton.current, saving: true });
+                  }}
+                  onAction={onSavedFilterAction}
+                  onOpen={(id) => {
+                    void onSavedFilterAction({ type: "open", id });
+                    if (!dockedSidebar) closeSidebar();
+                  }}
+                />
+              )}
               <LibraryCollections
                 collections={collections}
                 query={query}
@@ -1023,6 +1055,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
             <div className="lib-title-row">
               <div className="lib-title-group">
               <h1 className="lib-title">{scopeName}</h1>
+              {openSaved?.edited && <span className="lib-muted">· edited</span>}
               <span className="lib-mono lib-muted lib-title-count">
                 {resultsUnavailable ? "Count unavailable" : pendingSubmission ? "Checking scores…" : pendingPage || provisionalZero ? "Reading replays…" : `${page.total.toLocaleString()} ${page.total === 1 ? "replay" : "replays"}`}
               </span>
@@ -1059,7 +1092,10 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                         ?.focus();
                     }
                   }}
-                  onChange={(e) => onQueryChange({ ...query, search: e.target.value, cursor: undefined })}
+                  onChange={(e) => {
+                    setSearchSuggestions(true);
+                    onQueryChange({ ...query, search: e.target.value, cursor: undefined });
+                  }}
                 />
                 <span className="lib-mono lib-muted lib-hide-small" style={{ paddingRight: 12, fontSize: 10 }}>
                   Ctrl+F
@@ -1087,7 +1123,7 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                             ? "Turn this into a filter"
                             : `Turn these into ${searchConversion.filters?.length} filters`}
                           <span className="lib-note" style={{ display: "block" }}>
-                            {searchConversion.filters?.map((active) => libraryFilterLabel(active)).join(" · ")}
+                            {searchConversion.filters?.map((active) => libraryFilterLabel(active, undefined, collectionNames)).join(" · ")}
                           </span>
                         </span>
                       </LibraryButton>
@@ -1278,28 +1314,23 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                   </LibraryButton>
                 );
               })}
-              <span className="lib-spacer" />
-              <LibraryButton onClick={(e) => setQueryAnchor(e.currentTarget)}>Edit filters as text…</LibraryButton>
             </div>
-            {!!query.filters?.length && (
+            {(!!filters.length || openSaved?.edited) && (
               <div className="lib-row" style={{ flexWrap: "wrap" }}>
                 {props.failureReturnQuery && (
                   <LibraryButton className="lib-raised" onClick={() => {
-                    // Recent Stable opens newest-first temporarily. Failure review
-                    // stays in All and keeps its existing sort-on-return behaviour.
-                    onQueryChange(query.scope?.kind === "recent" && props.failureReturnQuery
-                      ? props.failureReturnQuery : { ...props.failureReturnQuery, sort: query.sort, direction: query.direction });
+                    onQueryChange({ ...props.failureReturnQuery, sort: query.sort, direction: query.direction });
                     filtersButton.current?.focus();
                   }}>Back to previous results</LibraryButton>
                 )}
-                {query.filters.map((active) => (
+                {filters.map((active) => (
                   <span className="lib-chip lib-filter-chip" key={active.field}>
                     <LibraryButton
                       className="lib-filter-chip-edit"
-                      title={libraryFilterLabel(active, props.myNames?.names)}
+                      title={libraryFilterLabel(active, props.myNames?.names, collectionNames)}
                       onClick={(e) => setFilter({ anchor: e.currentTarget, field: active.field })}
                     >
-                      <span>{libraryFilterLabel(active, props.myNames?.names)}</span>
+                      <span>{libraryFilterLabel(active, props.myNames?.names, collectionNames)}</span>
                     </LibraryButton>
                     <LibraryButton
                       className="lib-filter-chip-remove"
@@ -1317,17 +1348,21 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                     </LibraryButton>
                   </span>
                 ))}
-                <LibraryButton data-library-clear-filter onClick={() => onQueryChange({ ...query, filters: [], cursor: undefined })}>
-                  Clear filters
-                </LibraryButton>
-                {showUnnamed && (
-                  <LibraryButton
-                    title="Me hides replays saved without a player name. View recent Stable plays without changing saved filters."
-                    onClick={() => onQueryChange({ scope: { kind: "recent" }, filters: [{ field: "source", values: ["stable"] }],
-                      sort: "date", direction: "desc" }, "recent-stable")}
-                  >
-                    {unnamed.toLocaleString()} recent Stable {unnamed === 1 ? "replay" : "replays"} without a name · Show recent Stable plays
+                {!!filters.length && (
+                  <LibraryButton data-library-clear-filter onClick={() => onQueryChange({ ...query, filters: [], cursor: undefined })}>
+                    Clear filters
                   </LibraryButton>
+                )}
+                {savedFilters && onSavedFilterAction && (
+                  <LibrarySavedFilterControls
+                    view={savedFilters}
+                    current={savedView}
+                    collections={collectionNames}
+                    openId={props.openSavedFilter}
+                    onAction={onSavedFilterAction}
+                    onReset={(saved) => onQueryChange({ ...query, filters: saved.filters, ...saved.order, cursor: undefined })}
+                    onDone={() => filtersButton.current?.focus()}
+                  />
                 )}
               </div>
             )}
@@ -1424,6 +1459,8 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                 <h2>
                   {resultsUnavailable ? emptyLibraryMessage?.title : page.total
                     ? "This page is unavailable"
+                    : savedEmpty
+                    ? "No replays match yet"
                     : filtered && !emptyCategory
                     ? "No replays match"
                     : query.scope?.kind === "recent"
@@ -1437,6 +1474,8 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
                 <p className="lib-note">
                   {resultsUnavailable ? emptyLibraryMessage?.detail : page.total
                     ? "Refresh these results to continue browsing."
+                    : savedEmpty
+                    ? "New plays appear here by themselves."
                     : meHidesResults
                     ? "Me matches your saved names. Remove the player filter to include replays without a player name."
                     : filtered && !emptyCategory
@@ -1637,6 +1676,9 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
             resources={props.resources}
             sameMap={props.sameMap}
             sameMapError={props.sameMapError}
+            sameMapOrder={props.sameMapOrder}
+            onSortPlays={props.onSortPlays}
+            onCompareReference={props.onCompareReference}
             memberships={props.memberships}
             onLoadMoreMemberships={props.onLoadMoreMemberships}
             onOpen={props.onOpen}
@@ -1658,18 +1700,10 @@ export function ReplayLibraryView(props: ReplayLibraryViewProps) {
       </div>
       {filter && (
         <LibraryFilters {...props} updating={props.updating || props.filterCountsUnavailable}
-          anchor={filter.anchor} placementAnchor={filtersButton.current} initialField={filter.field} onClose={restoreFocus => {
+          anchor={filter.anchor} placementAnchor={filtersButton.current} initialField={filter.field} hint={filter.saving ? saveHint : undefined} onClose={restoreFocus => {
           if (restoreFocus && !filter.anchor.isConnected) filtersButton.current?.focus();
           setFilter(null);
         }} />
-      )}
-      {queryAnchor && (
-        <LibraryQueryEditor
-          query={query}
-          onQueryChange={onQueryChange}
-          anchor={queryAnchor}
-          onClose={() => setQueryAnchor(null)}
-        />
       )}
       {save && saveItem && (
         <LibraryMemberships

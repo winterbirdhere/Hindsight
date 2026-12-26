@@ -11,4 +11,7 @@ export interface BlueprintInfo {
 
   // [Events]
   bgFileName?: string; // Usually unknown unless .osu file is parsed
+
+  /** When the .osu file last changed, as osu!.db recorded it together with the checksum. */
+  osuFileModifiedMs?: number;
 }

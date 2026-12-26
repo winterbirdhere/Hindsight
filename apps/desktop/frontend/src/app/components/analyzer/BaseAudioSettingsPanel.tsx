@@ -35,7 +35,7 @@ export function VolumeSlider({
         size="small"
         valueLabelDisplay="auto"
         disabled={disabled}
-        value={Math.floor(value * 100)}
+        value={Math.round(value * 100)}
         step={1}
         onChange={(_, x) => onChange((x as number) / 100)}
       />

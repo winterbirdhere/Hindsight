@@ -30,6 +30,11 @@ export interface ErrorNavigationState {
   errors: ReplayError[];
   /** The inspected error index; -1 when nothing is inspected. A seek does not clear it. */
   selectedIndex: number;
+  /**
+   * The error the user last chose by hand: a click, a step or a replay of its incident; -1 when there is none. Follow
+   * moves `selectedIndex` along with playback and never this.
+   */
+  pickedIndex: number;
   /** Manual: inspect this error, turn Follow off, pause, seek to the error and request a reveal. */
   selectError(index: number): void;
   /**
@@ -79,6 +84,7 @@ interface Inspection {
   replay: unknown;
   incidents: Incident[];
   index: number;
+  picked: number;
   following: boolean;
   expanded: ReadonlySet<string>;
   revealToken: number;
@@ -164,6 +170,7 @@ export function ErrorNavigationProvider({ children }: { children: ReactNode }) {
     replay,
     incidents,
     index: -1,
+    picked: -1,
     following: true,
     expanded: NOTHING_EXPANDED,
     revealToken: 0,
@@ -179,6 +186,7 @@ export function ErrorNavigationProvider({ children }: { children: ReactNode }) {
       replay,
       incidents,
       index: stored.following ? followedLead(incidents, errors, gameClock.timeElapsedInMs) : -1,
+      picked: -1,
       expanded: NOTHING_EXPANDED,
     };
     setInspection(inspection);
@@ -186,7 +194,7 @@ export function ErrorNavigationProvider({ children }: { children: ReactNode }) {
     inspection = regroup(stored, incidents, followedLead(incidents, errors, gameClock.timeElapsedInMs));
     setInspection(inspection);
   }
-  const { index: selectedIndex, following, expanded, revealToken } = inspection;
+  const { index: selectedIndex, picked: pickedIndex, following, expanded, revealToken } = inspection;
 
   const listScrollTop = useRef(0);
   // Another replay/profile/event stream is another list: it starts at the top, also when it is shown later.
@@ -200,6 +208,7 @@ export function ErrorNavigationProvider({ children }: { children: ReactNode }) {
       setInspection((current) => ({
         ...current,
         index,
+        picked: index,
         // With Follow on, the seek below puts the playhead at this incident's lead, where the sampler agrees.
         following: keepFollowing ? current.following : false,
         revealToken: current.revealToken + (reveal ? 1 : 0),
@@ -211,7 +220,11 @@ export function ErrorNavigationProvider({ children }: { children: ReactNode }) {
   );
   const selectError = useCallback((index: number) => inspect(index, true), [inspect]);
   const clearSelection = useCallback(() => {
-    setInspection((current) => (current.index === -1 && !current.following ? current : { ...current, index: -1, following: false }));
+    setInspection((current) =>
+      current.index === -1 && current.picked === -1 && !current.following
+        ? current
+        : { ...current, index: -1, picked: -1, following: false },
+    );
   }, []);
   const selectIncident = useCallback(
     (incidentIndex: number, options?: { reveal?: boolean; keepFollowing?: boolean }) => {
@@ -306,7 +319,11 @@ export function ErrorNavigationProvider({ children }: { children: ReactNode }) {
       const first = errors[whole[0]] ?? selected;
       const last = errors[whole[whole.length - 1]] ?? selected;
       // The lead-in starts before the inspected incident; Follow would switch to whatever the playhead is at.
-      setInspection((current) => (current.following ? { ...current, following: false } : current));
+      setInspection((current) =>
+        current.following || current.picked !== selectedIndex
+          ? { ...current, following: false, picked: selectedIndex }
+          : current,
+      );
       // A replay started over another one hands back the first one's loan, so the viewer's speed is never lost.
       clearTimeout(finishing.current);
       endReplay(false);
@@ -350,6 +367,7 @@ export function ErrorNavigationProvider({ children }: { children: ReactNode }) {
     () => ({
       errors,
       selectedIndex,
+      pickedIndex,
       selectError,
       selectIncident,
       clearSelection,
@@ -370,6 +388,7 @@ export function ErrorNavigationProvider({ children }: { children: ReactNode }) {
     [
       errors,
       selectedIndex,
+      pickedIndex,
       selectError,
       selectIncident,
       clearSelection,

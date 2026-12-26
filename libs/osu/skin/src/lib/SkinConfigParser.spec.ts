@@ -87,6 +87,13 @@ test("WhiteCat1.0/skin.ini parsing correctly", function () {
   expect(fonts.comboPrefix).toEqual("Assets/combo/combo");
 });
 
+test("keeps osu!'s number spacing when skin.ini leaves a value blank or out", () => {
+  const spacing = { hitCircleOverlap: -2, scoreOverlap: 0, comboOverlap: 0 };
+  expect(parseSkinIni("[Fonts]\nHitCircleOverlap:\nScoreOverlap:  \nComboOverlap: wide\n").fonts).toMatchObject(spacing);
+  expect(parseSkinIni("[Fonts]\n").fonts).toMatchObject(spacing);
+  expect(parseSkinIni("[General]\nAnimationFramerate:\n").general.animationFrameRate).toBeUndefined();
+});
+
 test("MillhioreLite/skin.ini parsing - missing some values", function () {
   const data = `
 [General]

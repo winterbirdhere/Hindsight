@@ -2,16 +2,16 @@
   "ok": true,
   "version": 1,
   "kind": "source",
-  "sourceDigest": "aa3cfd8d86c60f95cd1d9442c7989f9bae88139e557bab3cb5617c66197fc191",
+  "sourceDigest": "a0fa89277a5571feb20d4f42915b12dcb35c85a9b1180c9c90ec452f1eea8f51",
   "sourceDigestDefinition": "SHA-256 over the compact UTF-8 JSON files array in listed order",
-  "planSha256": "35ba2d7435a685159ab536d057fabfcffc4f7912ee4fb08e9468fb10d9759c91",
+  "planSha256": "c3375a14ff024d7d374cf7c5d93874916376bc0caa2abebc6eca7d24c3723a4f",
   "plan": {
     "format": "Hindsight source inventory",
-    "version": "0.9.7",
+    "version": "0.9.8",
     "platform": "Windows x64",
     "testData": "Public upstream sources and generated test inputs"
   },
-  "matchingInstallerSha256": "74802859abf940710864bea5255889122d5b7bec57c5de520f892382e19e7cdc",
+  "matchingInstallerSha256": "b9c89bf061bb8438fd7fc4b6b194fc8d1d8cff6885a0f05649cc8f30b7f489b8",
   "files": [
     {
       "file": ".editorconfig",
@@ -115,13 +115,13 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/api.ts",
-      "bytes": 3793,
-      "sha256": "a6fa259a424337f25df74bda775acbc32421e0490df617156e2d6fd726a2f59c"
+      "bytes": 3983,
+      "sha256": "8329c2229d3184c9cba4914b530049fab56668fec4edbf3c27c13f21268aa730"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/BaseAudioSettingsPanel.tsx",
       "bytes": 2271,
-      "sha256": "3229172894d758a20da6a1a6edf994b3bb4643cec0646f0e5c48c2d9c5c19fa2"
+      "sha256": "b0386d51291725bfd9b447cea9520116285d5d6743c2f346c4b55d2188439da8"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/BaseCurrentTime.stories.tsx",
@@ -175,8 +175,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/ComparisonIncidents.tsx",
-      "bytes": 6552,
-      "sha256": "01e0f35bd50db375279cdc541d76437f0d5d651ed53c78ff3122988523ff4905"
+      "bytes": 5350,
+      "sha256": "2aab64bcd5275ea9a4ab63d8f5bc1d8e223d1668152512141833e7a42012ff46"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/DensityBar.tsx",
@@ -190,8 +190,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/DockIconButtons.tsx",
-      "bytes": 7266,
-      "sha256": "509728b450506c688b8267092f2813b26dacc6c6b5f6513adc90ed6362190d26"
+      "bytes": 7709,
+      "sha256": "58876b95a712eccf40a46f7ddc79e0f4e98caa6c3f14bf7bed5411e65adb0a0d"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/error-cause-presentation.ts",
@@ -205,8 +205,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/ErrorOutlineBridge.tsx",
-      "bytes": 3906,
-      "sha256": "da16c4c96ac5b8f62716ab5cf659750c0700f9753fda6fe111b5307d0891cdea"
+      "bytes": 7489,
+      "sha256": "406100b46d6c441a6d7ffe724304386afd66e49660a9d10562a89ab1001cc53f"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/analyzer/full-map-art.ts",
@@ -489,9 +489,14 @@
       "sha256": "75ef481434eb776903c1ae2b931f5d39ab0111478fbe9b3e8e471f34f22a0aa5"
     },
     {
+      "file": "apps/desktop/frontend/src/app/components/AppBoundary.tsx",
+      "bytes": 2153,
+      "sha256": "2dc1976d5669cb5ad2df934fda0d954240f0467f9c15f7f77f22759d909c6dfc"
+    },
+    {
       "file": "apps/desktop/frontend/src/app/components/export/ExportPanel.tsx",
-      "bytes": 41917,
-      "sha256": "25d749aa52678dbc62f62525a7e56188229ed6a44734a19ca78fc7ae846eb750"
+      "bytes": 40954,
+      "sha256": "bdf30aef1c8f180ef243369f35a5caf31ba2a2c12490b12b9ea4ff2d70d7230d"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/export/ExportProgress.tsx",
@@ -575,8 +580,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/library-filter-panel-style.ts",
-      "bytes": 17903,
-      "sha256": "17662f56b20d8baf00d98e3d5bb3c9638f8420dbaff0c67218853584eb2f0e88"
+      "bytes": 17968,
+      "sha256": "a3505aa2acaaabbfa5d65541879fda3ffd303f7ab540a826d597faf079276b5b"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/library-list-layout.ts",
@@ -600,18 +605,18 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/library-view-controls.tsx",
-      "bytes": 11802,
-      "sha256": "6405122b7e90f675d6687b1d7808957cdd92abefe27ef7f5896d4a51b75eca23"
+      "bytes": 11840,
+      "sha256": "d9edae8a18325078519aa0733e48c61c206c3061ad0a88cb43a837d5b548b1d6"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/library-view-style.ts",
-      "bytes": 30630,
-      "sha256": "e04acd7b2813dde15ea27170e569bb177d06140dc983005aaa81fd5b57b57e56"
+      "bytes": 30869,
+      "sha256": "410a57529c75a19a29e4a3e86c950505942b7a64803e2c96c08908020271fd8e"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/library-view-types.ts",
-      "bytes": 7983,
-      "sha256": "41b6310626d270ab44faeacb4ce9e454cafa3e60e57ed51a15763e1a7f1b1ba1"
+      "bytes": 9228,
+      "sha256": "00a738187fa30525db826fe66572c7b01ea1eacbf36c47ff7dfc0e116cc345f7"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/LibraryActivity.tsx",
@@ -635,18 +640,18 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/LibraryDeletion.tsx",
-      "bytes": 15929,
-      "sha256": "a0753dde0c025dc58c9ca11000ec277320638a168f8fe177f6502c0ad6f46d4b"
+      "bytes": 16044,
+      "sha256": "ca5a2b1a59962ff819aabef8e513b7564bf7002222e3ed46dbc12eddc9b8c519"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/LibraryFilters.tsx",
-      "bytes": 44005,
-      "sha256": "726e06b1080ca6f13dfa1c5f5a9f653b7cda1f09030ea4736809e4b508aa23e8"
+      "bytes": 42619,
+      "sha256": "d2a2fd083a3b4de39be570f3c7be16f37f27386733d2c4e51e352fa5ce37ba0b"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/LibraryFilterValues.tsx",
-      "bytes": 13623,
-      "sha256": "6a9a1a251120cd2ac6060cc079a3edb2286758334ab697a1dd184c3b6fc64efb"
+      "bytes": 13630,
+      "sha256": "865796d9e20e0c57406039dec93de96e7fc8eceb24eb829f8f33b8379b79f92c"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/LibraryListRow.tsx",
@@ -655,28 +660,38 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/LibraryReplay.tsx",
-      "bytes": 38070,
-      "sha256": "6b27ba83c5eb45aeb810e8e82427906b2df47cebe2d2f078230d46e64e8ceea4"
+      "bytes": 38291,
+      "sha256": "bb260bee1e2ce133c43ae779481fbeeb20a5f1cc2d2d5f4a2d4dd8773a36c4e5"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/LibrarySameMapPlays.tsx",
-      "bytes": 7898,
-      "sha256": "9f68ebf80d9a69ef7cc1f479c2df4f0f2a68ed04711f94a3a6fa8a4d2af5e0f4"
+      "bytes": 13678,
+      "sha256": "161becdd47c814b135e51d42e44976f77aedf1008b6d90967e045190dfc7e84b"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/replay-library/LibrarySavedFilters.tsx",
+      "bytes": 13725,
+      "sha256": "2a10ee2fc31a1c2a2e670800941302c34ab934fa71e213f702223334d1d35904"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/LibrarySources.tsx",
-      "bytes": 30383,
-      "sha256": "d1f8822b461963bafd2fd783df20c9d2c32b274e82963805e48136aa2cd5e949"
+      "bytes": 29882,
+      "sha256": "a4e35a69519bdb7d6a44864070456504fd05a1219c87ea36b20a703dfaaf4ce7"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library/ReplayLibraryView.tsx",
-      "bytes": 87269,
-      "sha256": "fe93f9ad30f48ec1a7a1bbe255c8babcd5b7774636c47e17028198f5ebb00fc9"
+      "bytes": 89313,
+      "sha256": "221201da429175eac7d62137387d06cd24c8e494f179b4216d251b3893659259"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/replay-library/saved-filter-name.ts",
+      "bytes": 4827,
+      "sha256": "ed516f9ba9b2929209dfb2fef191a5a240e17bf41ce401d5b517fa4e67a23799"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/replay-library-host.tsx",
-      "bytes": 25618,
-      "sha256": "5564e698075768101d889d96ef41bc1142c31650dcdea8595ed6a00610e10a63"
+      "bytes": 26282,
+      "sha256": "b110aed75d383e5cbe9fcfa862c2265223cf1f0eb98203915f9a0d57456d723f"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/settings/controls.tsx",
@@ -690,13 +705,13 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/settings/DisplayTab.tsx",
-      "bytes": 11929,
-      "sha256": "b3dcecbaba3252e4dec9e21d9beeb981a5933d312a0a7f05caaa5ef8f990240c"
+      "bytes": 12635,
+      "sha256": "34f404615d75fa881428732880ca672da649d84cfa9237dd805ae3d625498467"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/settings/GeneralTab.tsx",
-      "bytes": 13079,
-      "sha256": "61f138eed537acc562e6f3740444af06ebf94d7da4b96634d0ec141e0c9d9c07"
+      "bytes": 15248,
+      "sha256": "06aae9b1fc83ea91dba481eb7a3399710d7324e013586be51776cdf5c7b8f817"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/settings/PlaybackTab.tsx",
@@ -705,18 +720,23 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/components/settings/SettingsPanel.tsx",
-      "bytes": 7279,
-      "sha256": "31367027f200b94c08d278ccb32489354f12eae3b8db244e6526ac76a0588565"
+      "bytes": 7632,
+      "sha256": "bcd806047636986c5dcb9081a48fb473b59b49424ae6d5ed3f62dfeafddf65fc"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/settings/skin-options.ts",
-      "bytes": 1789,
-      "sha256": "1626b1da0f531b66503b96881f03d269daaf4d682ae4c3177d5381c6bb43dc23"
+      "bytes": 1794,
+      "sha256": "52e2bca4b64994792fc50f666cb6af5a762c2b415b0dceec9d3232f572e910f3"
     },
     {
       "file": "apps/desktop/frontend/src/app/components/settings/SkinTab.tsx",
       "bytes": 20116,
       "sha256": "87b2701d4026343854f9a9005a8760834072a169e6d2d513dac5b22e6e3a0a21"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/components/settings/UpdateDot.tsx",
+      "bytes": 696,
+      "sha256": "d4d7e000f35e7b8b51eca7a92b5732c03f8c99ea5e983e316d4e573205b4ba01"
     },
     {
       "file": "apps/desktop/frontend/src/app/hooks/app-info.ts",
@@ -730,8 +750,13 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/hooks/clip-export.ts",
-      "bytes": 11293,
-      "sha256": "3b3d7912aa84f8b274586e1d8658dc0fc391dae9718a735ce14006874a69ccd1"
+      "bytes": 11360,
+      "sha256": "b771d35411f740ac019b3cb33396972473c54e087563706b7d623d5e927c703a"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/hooks/comparison-analysis.ts",
+      "bytes": 2083,
+      "sha256": "c9c10a120e71d1356adbdf1e431e73b663918bc43486d652641bf4a6ad0b2483"
     },
     {
       "file": "apps/desktop/frontend/src/app/hooks/comparison-inspection.tsx",
@@ -745,8 +770,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/hooks/error-navigation.tsx",
-      "bytes": 19176,
-      "sha256": "3bf08e06afa470feb031033538712903a41dcbfb6bcf63abe44ab6bcdb5eb2b2"
+      "bytes": 19683,
+      "sha256": "4609603af83f3a8f970a52b51f35b727c3f3b86ad9c66b5994a879d485cff53b"
     },
     {
       "file": "apps/desktop/frontend/src/app/hooks/game-clock.ts",
@@ -799,9 +824,14 @@
       "sha256": "f1c18a28188af6768b72a63e3a0e148ff51183f6f56db4471bfca68c90f46861"
     },
     {
+      "file": "apps/desktop/frontend/src/app/hooks/updates.ts",
+      "bytes": 393,
+      "sha256": "cc708e1f45fa09865fc7eeab62193830078d00bc681f7e9c722946757e279316"
+    },
+    {
       "file": "apps/desktop/frontend/src/app/model/BlueprintInfo.ts",
-      "bytes": 336,
-      "sha256": "c6081ff02ea58f9993a92c316b73bb0a8c47b53db9694dd866a4adc496a5d311"
+      "bytes": 460,
+      "sha256": "f70228471c7a69f182e885aed03c34d3738d20653de660ec0a7f5579da1bcb28"
     },
     {
       "file": "apps/desktop/frontend/src/app/model/OsuReplay.ts",
@@ -840,8 +870,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/RewindApp.tsx",
-      "bytes": 12675,
-      "sha256": "cc8f0e3ff6b9e271538b77e4a54cbae92b174dcc6367bb60326f1c894d903673"
+      "bytes": 13780,
+      "sha256": "bf3ef2cb8536ebd02fae8db6a49d1298756253e3006c378f7b690c8749978ba1"
     },
     {
       "file": "apps/desktop/frontend/src/app/screens/analyzer/analyzer-layout.ts",
@@ -900,8 +930,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/screens/splash/SplashScreen.tsx",
-      "bytes": 3646,
-      "sha256": "e2e45627ed6da5aceb17f7dd80add23de4dde0ad56984a3832df8cab690bdbe4"
+      "bytes": 4231,
+      "sha256": "540e4de35daf265bfd02044bed09f724351d0a68953600123c79bf7444bef1fa"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/analysis/aim-consistency.ts",
@@ -920,8 +950,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/analysis/attributed-taps.ts",
-      "bytes": 5737,
-      "sha256": "1d79c802ef7c4c3bb5bc96e5e723c9cb44e1e319da7ec55752d4a0456dfa8551"
+      "bytes": 10119,
+      "sha256": "afe64f54cedfe218cc742f0792d6c5f8f4e7aed9fe45bb4d6e755f04180866c9"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/analysis/autoplay-reference.ts",
@@ -930,8 +960,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/analysis/clip-export-settings.ts",
-      "bytes": 5656,
-      "sha256": "ca8aa24359f4ba87e290596d6744086b2cda6bc3cb3372fee8107ec5a5714266"
+      "bytes": 5871,
+      "sha256": "f8d3791b0b2da5d77b0c1cda549dabc1368f496ceedb8ea7bc991846b3892cdd"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/analysis/comparison-dates.ts",
@@ -955,8 +985,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/analysis/createRewindAnalysisApp.ts",
-      "bytes": 7383,
-      "sha256": "2704bc692c85b638e4c13951898809de3b995e3d362d4138535ef8f6404c719f"
+      "bytes": 7434,
+      "sha256": "26dade98a22877d390ea9428ffdc4da8d489db7651efe188b16f6925974f0ee8"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/analysis/error-analysis-lookups.ts",
@@ -1035,8 +1065,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/analysis/miss-explanation/MissExplanationSession.ts",
-      "bytes": 23741,
-      "sha256": "2426bb4904a9f5ca33c40a7be85120e5f0930540fdc5f29c7ffaa1f07786992c"
+      "bytes": 24324,
+      "sha256": "d183d9bfbdd49cadac0358144b1306d66c21b3f460c2ed2b790b9660f1b60f64"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/analysis/mod-settings.ts",
@@ -1090,8 +1120,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/analysis/replay-display-settings.ts",
-      "bytes": 8447,
-      "sha256": "076170aa271a8d3782ea7f3c119eeebe4806f94ad0d846a2bf1244aeac0bbb4f"
+      "bytes": 8550,
+      "sha256": "14ac7b34c1f12e71bd92985d65fc0c5813f95418c438897719f638a30d66f286"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/analysis/replay-events.ts",
@@ -1135,13 +1165,13 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/audio/AudioContextLike.ts",
-      "bytes": 932,
-      "sha256": "9b05713c9c8ce6618c66d6b1ca83801ef6b4ac2909816b5aff65afe4258552e8"
+      "bytes": 995,
+      "sha256": "f7c2ce1d94f8de3efaa38243f4fe08344197f5f9494e0ce0d850f45fc31bb4f1"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/audio/AudioEngine.ts",
-      "bytes": 18463,
-      "sha256": "7e21f16fa2391bed34b126b1041f0a5d72552e261a409fe695e8b5a4400c927c"
+      "bytes": 18627,
+      "sha256": "84ff5b251bda88bb9e31e8836b46a8c5f283150cfb3da13519565e26fba5e9bd"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/audio/AudioPresentationClock.ts",
@@ -1150,8 +1180,13 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/audio/AudioService.ts",
-      "bytes": 6000,
-      "sha256": "bcc18ace8781c98c436baaed777bc1bf18ee24cbcc05a29ee8e030a3803e73dd"
+      "bytes": 7887,
+      "sha256": "8fe104bfea676ce4818861a3518dee9263dad8ad76f3792ab1f3f25a3e1082e8"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/common/audio/clip-sound.ts",
+      "bytes": 8417,
+      "sha256": "f0d79f1341bd6bb853c56a83f795a6d1cba7221df24a65502e3e3a9a1873c732"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/audio/hit-sound-cues.ts",
@@ -1159,19 +1194,59 @@
       "sha256": "8117c0e2875f8dabd133c3cbf5e434a97551a2e07f37f048a7f561248ec7a6a7"
     },
     {
+      "file": "apps/desktop/frontend/src/app/services/common/audio/hit-sound-timeline.ts",
+      "bytes": 10690,
+      "sha256": "61c0c7b3c686eaf78dc1d574351c2aa3bc3d09d61aad9fbc581832f4e8f23e20"
+    },
+    {
       "file": "apps/desktop/frontend/src/app/services/common/audio/HitSoundEngine.ts",
-      "bytes": 21435,
-      "sha256": "d2e90f3b9cdd4e082871a2494605e90f4ac90792ec6a1ab4da8adde4e086ca1d"
+      "bytes": 14527,
+      "sha256": "b6784abaaaea8aca0d9bacb7a61c595305b18fd52cf259fa5f306121636e6707"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/audio/PcmWave.ts",
-      "bytes": 3061,
-      "sha256": "d1cf7d8e4a2e5aaabd8eb2fe3d5d952c45f0ad3fec14990f7dafeedb3495b824"
+      "bytes": 5110,
+      "sha256": "0f71be09b9b469b105f187a8604efe577202f9fbbc0005436fdff0ebb1e3dba1"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/common/audio/peak-limiter.ts",
+      "bytes": 3207,
+      "sha256": "236d316c763406049d1a13b9a4724bfdbbd9e8e9fae3ff5cd51b2a0e1050631b"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/common/audio/resample.ts",
+      "bytes": 2668,
+      "sha256": "53a0202c7fdbd3a690c7fc0c6b9e9a13cfa16e6b48120d385275e16be1a272e6"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/audio/settings.ts",
       "bytes": 1703,
       "sha256": "b477eb32d2b443d88b95a0a81549d517df51055a28755393624000ae6b00e832"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/common/audio/song-player.ts",
+      "bytes": 11003,
+      "sha256": "01969e8f20bbe47f06015823b60acf7c9bf06300e5f60225e18b06752c61225a"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/common/audio/song-stream.worker.ts",
+      "bytes": 360,
+      "sha256": "8ef50254eb0313d72de93cbe09e2e60a52c2115f185d143ec54afc04033f44bd"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/common/audio/song-streams-browser.ts",
+      "bytes": 232,
+      "sha256": "a790215fa133aa81e7b5bb124e95230d9df6ebcd1d4b4d2e047519172a144cab"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/common/audio/song-streams.ts",
+      "bytes": 3954,
+      "sha256": "9c005b83b16d579ce9af3e59dfc2d36d0d304e4921814395b8e59434662c8252"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/common/audio/song-stretch.ts",
+      "bytes": 31178,
+      "sha256": "9596d4859edfa43c1fd5a6d497763dbb09d63189928622e9172efda1f9627a3e"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/beatmap-background.ts",
@@ -1195,8 +1270,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/error-outline.ts",
-      "bytes": 23049,
-      "sha256": "a93bbbccbfdda7e2b52e6c195529e9e080933309f7791182afbb608883a98463"
+      "bytes": 24485,
+      "sha256": "ee0dcb8747296f566dc3a259e3f88ca1b805fdfbd8688de5de5b275969ab12cb"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/game/GameLoop.ts",
@@ -1210,8 +1285,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/game/GameSimulator.ts",
-      "bytes": 59025,
-      "sha256": "19fdace9daca56dba62e6be51aa1621d585b4659a51b18439df528dac5b14703"
+      "bytes": 59206,
+      "sha256": "f8da7d8b35de8b11391e42200c6b99e865ec7362e75f570c1d6c3db11a8e5de9"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/game/post-failure-misses.ts",
@@ -1240,8 +1315,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/local/BlueprintLocatorService.ts",
-      "bytes": 9047,
-      "sha256": "bd9f1cc0fb76d1d92ddb85571888aec3c7277301eef779ddd9956f46f223ad7e"
+      "bytes": 10915,
+      "sha256": "c71bdab3b6ab68c5f014a06c30e43d088a059f18dffac62c20cf5a7c1562565b"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/local/OfficialLazerSliderMissAssets.ts",
@@ -1250,8 +1325,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/local/OsuDBDao.ts",
-      "bytes": 3046,
-      "sha256": "fa64a996ce88ebdf36664aa86a63367e4a3d6aa4d5a19935a74fc6bc3b6a9c64"
+      "bytes": 3368,
+      "sha256": "1fa40baea2fd3f66dccdabd64b20d2bc5497c3dedfdecb14d9d604a1e6cbaf3a"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/local/OsuFolderService.ts",
@@ -1260,8 +1335,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/local/ReplayFileWatcher.ts",
-      "bytes": 2003,
-      "sha256": "cb43f57011909f3153eb614873865e45e92bee9b6de539b9ec784a07db93f74f"
+      "bytes": 2202,
+      "sha256": "5f37db6ceee6a58b687dff0e5630afe2f0f2e262c78fa556284a0f51b04ae86f"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/local/ReplayService.ts",
@@ -1270,8 +1345,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/local/SkinLoader.ts",
-      "bytes": 9436,
-      "sha256": "aa58e8b93cfcdd7d135fd17ca19f56f778617eff38433ce25f2c1bd2adc1333f"
+      "bytes": 9597,
+      "sha256": "7eadd6dbccb1988370238dfcf0e887f92e609056aa9670817631955512a48639"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/local-storage.ts",
@@ -1320,13 +1395,18 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/skin.ts",
-      "bytes": 4282,
-      "sha256": "dcd4171b84820046166334bd81af8fc7c6fbbd09078ccea0dbac1e5e383f93c9"
+      "bytes": 4783,
+      "sha256": "79626171e2a01bc6c83608d8a1a89e4d15448505ac8dc03bbd5b36484febb5b3"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/timeline-section.ts",
       "bytes": 5451,
       "sha256": "bac2750fa10a293fd6d855cdf4d46bfae2ccee5dfe4017e9f66fca76d73fdcea"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/common/updates.ts",
+      "bytes": 3916,
+      "sha256": "7e40dccdb732e2f0143877665561b9f8123f6da29cd62874bbadb4b0a8f17ba7"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/common/ViewerLifecycleObserver.ts",
@@ -1445,8 +1525,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/library/library-query-client.ts",
-      "bytes": 9282,
-      "sha256": "c46b13db7b368e225f1c90888478fb70c68f2e99e538cd08183ada60ec028641"
+      "bytes": 9573,
+      "sha256": "eea07e23b0aa156ad8928df1ea795e86a7c869ee23df4d163963e3530cc7849c"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/library/library-replay-browser.ts",
@@ -1465,8 +1545,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/library/library-replay-resources.ts",
-      "bytes": 11168,
-      "sha256": "1e49e2ea61fa8fedf86a30a209cb9ac1ca5884040dc4facb14c4d66f4d4ec37a"
+      "bytes": 11282,
+      "sha256": "7c6384f0ca6b96ab11ab11758cad8b13cae32b37705ecfef5a7992847cbff226"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/library/library-replay-worker.ts",
@@ -1479,19 +1559,24 @@
       "sha256": "cb0d2f236b6fb9611aec21b5a1d48164e126a5af4c89a47afada87501c3287f2"
     },
     {
+      "file": "apps/desktop/frontend/src/app/services/library/library-saved-filters.ts",
+      "bytes": 7992,
+      "sha256": "4dd24ea3fe626af36f10fb0e36a133cd2a1176e8e08c5f3e43e42d1d2c8aa46b"
+    },
+    {
       "file": "apps/desktop/frontend/src/app/services/library/library-timeline.ts",
       "bytes": 5039,
       "sha256": "e314b7c8f74f09e89717df088074ade068ed49d03bca58a3bd9286598aae0384"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/library/library-ui-coordinator.ts",
-      "bytes": 74371,
-      "sha256": "9d6d628b9c9461eb134d44152c766e01a55c5dd3fe0c5b75cacb677ca4af5bd1"
+      "bytes": 81938,
+      "sha256": "fdbe5845fbcf4e24cd7e983c8373c88f80147a79c9a7b2537bc76de4176f032a"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/library/library-view-state.ts",
-      "bytes": 41098,
-      "sha256": "847e228cc31310344eaafd9559c8289816eb557888567dfac4c94b5e22b1203d"
+      "bytes": 44038,
+      "sha256": "a40a107bd26de280052fd744ae3825456c3519bc41944631503a8efc2d1eda57"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/library/LibraryDemandBridge.tsx",
@@ -1510,13 +1595,13 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/clip-export-progress.ts",
-      "bytes": 3746,
-      "sha256": "f39f82d834d685afa89e259f2ef3624ef2627e081dfe7ec6ce0420c94df9ab5e"
+      "bytes": 3743,
+      "sha256": "6b7ae3888758bfa9371b68d72c26434a32328317084d51221be09242395f01be"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/clip-export-types.ts",
-      "bytes": 8957,
-      "sha256": "d67f8c7c4bbe7bd82c9a789c31cd06b0fa64669e82008ab6ed3f6a9b8aa5795d"
+      "bytes": 5779,
+      "sha256": "2e427ab7320ce5f7c992a3d3b3f6121603e80c944d0ef60e230cacbad7429eb6"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/clip-frame-chunks.ts",
@@ -1545,8 +1630,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/ClipRecorder.ts",
-      "bytes": 35604,
-      "sha256": "6bf5faec7890fba089761978518f7a55bc5436dd5ac7ec8d99929adfd6b368a1"
+      "bytes": 31564,
+      "sha256": "e49b9493d21b4d5f42368387c62b96193400b37d00e9506c5024128c0f338dc0"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/end-screen/bmfont.ts",
@@ -1570,18 +1655,18 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/end-screen/end-screen-motion.ts",
-      "bytes": 1463,
-      "sha256": "85f82a851f763e771dee6dd3eebd11a086157ffedd2545e9169cc68d18081884"
+      "bytes": 1613,
+      "sha256": "ac432cffe48c79a1a004d46b1108347fb04b22d11da5cae3dbf5304e7d70a94c"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/end-screen/end-screen-plan.ts",
-      "bytes": 5337,
-      "sha256": "65e47c57c7bc4e37064eb1f320c41c7b3693d80e725851ab7d06c6cc43becd09"
+      "bytes": 5413,
+      "sha256": "5c68a4820fb5acbb5c741358b86d4e18cbf9a074428bad0d7ae4daf6df3dbd8d"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/end-screen/end-screen-score.ts",
-      "bytes": 5261,
-      "sha256": "c17ecf0b5f46220eee7a282cf85d50d4370c08730d40b5b19d7856be3ccdde79"
+      "bytes": 5404,
+      "sha256": "2cced6f52bf3bf981569cc2386229520f269a2bf064ad6020458007d80909d21"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/end-screen/end-screen-skin.ts",
@@ -1590,8 +1675,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/end-screen/EndScreenRenderer.ts",
-      "bytes": 8377,
-      "sha256": "4b5c414e9ba529ca414e98ae6567f3574dde48382f79d4e5640f45c51672ec38"
+      "bytes": 6373,
+      "sha256": "070979d56cb4e65cf8eae9aee6dcb9d1366fef9880b26601f04b6c502cd8ab37"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/end-screen/hindsight-card-assets.ts",
@@ -1610,13 +1695,23 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/end-screen/lazer-results.ts",
-      "bytes": 16247,
-      "sha256": "084faf31a401a6e428ca71799fcf20cc30b43c703bc2a74487560f2c21c054cd"
+      "bytes": 17174,
+      "sha256": "9fb6bbf48d79724529ab462fb5ac85e2de985561a8e18bc8b96a2c48bee28175"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/paired-result-values.ts",
+      "bytes": 3407,
+      "sha256": "25e8c8a39a007ae93daf69106fa03f48418cb4d0f075b54b60bf5e601c291757"
+    },
+    {
+      "file": "apps/desktop/frontend/src/app/services/manager/end-screen/paired-results.ts",
+      "bytes": 10227,
+      "sha256": "84ab67d75f9bfcca8ee7166376ad46754f98a6d9c32b669cce839f78ce4b314c"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/end-screen/stable-ranking.ts",
-      "bytes": 13476,
-      "sha256": "a01e8732363e6cc070456f52bc6a9a206ddc281d8d93360e9e2ac58b17f1aa3b"
+      "bytes": 10981,
+      "sha256": "4d7eb2d280ca44f0c040a45365c5b22a42db4e4ab74d17a11c9422b3c3e97796"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/replay-cursor-frames.ts",
@@ -1635,8 +1730,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/manager/ScenarioManager.ts",
-      "bytes": 45020,
-      "sha256": "8ca7ab9fa584296b34b95236edbba8428c2c8abbd0f33bde997b014e13ddf741"
+      "bytes": 45659,
+      "sha256": "a73819f11a8d208a965f3746f4d018e444682df3e36adf5b4f3e846502fc7d02"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/background/BeatmapBackground.ts",
@@ -1670,13 +1765,13 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/playfield/CursorPreparer.ts",
-      "bytes": 15525,
-      "sha256": "caf5fad3a39a5355793641702eeb6453de1db881ac8393611fdb52085a9768b4"
+      "bytes": 16021,
+      "sha256": "066be1913041dc47086aeff0d9ee9187535c09af5cbe0a1cc65457af09323751"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/playfield/ErrorOutlinePreparer.ts",
-      "bytes": 6728,
-      "sha256": "1043ce2704efaa294590184f37f0f1ba8d2beb3cd556a1fbb8837f740760b8d3"
+      "bytes": 7257,
+      "sha256": "e70670a7c10b9b72f1afa3944c48901df9526cf63b7c2229d4aecd59cd77bd49"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/playfield/flashlight.ts",
@@ -1730,8 +1825,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/playfield/SliderFactory.ts",
-      "bytes": 11192,
-      "sha256": "1db9226d091597ffd6e56fe0429ca815fd27e291e76b089ee2a84d33a075602c"
+      "bytes": 12338,
+      "sha256": "ee6e3ce8775ae880a86da85669b8608cc08624331aa2a901ab8246b1e92526c7"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/playfield/SliderVisualState.ts",
@@ -1765,8 +1860,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/stage/ComparisonStage.ts",
-      "bytes": 17730,
-      "sha256": "e8f6eadb8cb0709a6e0e5aa838db2f2f57c58d03d51f6e6d1bf9b36def09a0ed"
+      "bytes": 17865,
+      "sha256": "2662c90df3705fd62b21c8a05291305525cf594d9846be5baabd7a00766146a2"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/renderers/components/stage/stage-frame.ts",
@@ -1795,8 +1890,8 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/setup/osu-folder-detect.ts",
-      "bytes": 3719,
-      "sha256": "8c3b015016de8f22379894a933d40b0eaf4ea4cd80d42260c1ff647b991d9cdd"
+      "bytes": 3818,
+      "sha256": "06c667436d32449c5404473d6a6293faa85aeed22bfcafac9d855a7e7bf52428"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/setup/osu-folder-summary.ts",
@@ -1805,18 +1900,18 @@
     },
     {
       "file": "apps/desktop/frontend/src/app/services/setup/osu-skin-in-use.ts",
-      "bytes": 2068,
-      "sha256": "8d21063380f29dea1cf2eb37971c188e0cf27f15e40343c0f9a525a74359e932"
+      "bytes": 1960,
+      "sha256": "f331209ae8f5c1a9ea6f79eede67be3cb196120dcb950f9df2c405e98d3881c2"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/startup/startup-steps.ts",
-      "bytes": 705,
-      "sha256": "da2b635df3226a802991105732287066d1aa88af74ba0805ef16ef1b8467d481"
+      "bytes": 823,
+      "sha256": "62983f0c9855952eb76630a8b7fead9055a444acf3c0ff725279795c68e4865c"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/textures/TextureManager.ts",
-      "bytes": 266,
-      "sha256": "d04002221918d2d9689d157ef6bfd4ab2010dcf1f52980e29cfccf9c8bb10138"
+      "bytes": 653,
+      "sha256": "59ab058143eeb0c365c87e18f21784adb7047a91662e0945f8c2c826648581b7"
     },
     {
       "file": "apps/desktop/frontend/src/app/services/types/index.ts",
@@ -1980,13 +2075,13 @@
     },
     {
       "file": "apps/desktop/frontend/src/index.html",
-      "bytes": 469,
-      "sha256": "2d26ebb8143f5eb11e8699c13bd5a2c228e76d3771a0bed3c5e68a9284e1ffc7"
+      "bytes": 927,
+      "sha256": "4480e192ca64824cb68e43d52c7688f0a635cdd98adab8c4f05a1d2b4745584a"
     },
     {
       "file": "apps/desktop/frontend/src/main.tsx",
-      "bytes": 2959,
-      "sha256": "09dcaf338aaeb7ca0c7e28bd1323cab847c88aec62011c85ee6e1fc2da55e9b9"
+      "bytes": 3530,
+      "sha256": "831a393a7333bda6105154d9bcb09636bfce5894ffe60177d0bc7fa395b1ed7e"
     },
     {
       "file": "apps/desktop/frontend/src/polyfills.ts",
@@ -2020,8 +2115,8 @@
     },
     {
       "file": "apps/desktop/frontend/webpack.config.js",
-      "bytes": 756,
-      "sha256": "a3b9169666ed5cf482384aa3828aef16333574eefbdf0d771f27c14f19d8b017"
+      "bytes": 973,
+      "sha256": "77686b0b6e9774955d261d57cc0be6181ba875fad27f84db0e2b98f9e935fa28"
     },
     {
       "file": "apps/desktop/main/.eslintrc.json",
@@ -2070,13 +2165,18 @@
     },
     {
       "file": "apps/desktop/main/src/app/clip-frame-encoder.ts",
-      "bytes": 12945,
-      "sha256": "3b727d0ca0477ac09c8bec33a5904a90fc6a43ac774f6264b70b5b04e6ed8a00"
+      "bytes": 14033,
+      "sha256": "88b0cc6506fa358a6e22dc24511e2b9863fb0017897ca363f449c86e07677452"
+    },
+    {
+      "file": "apps/desktop/main/src/app/development-mode.ts",
+      "bytes": 463,
+      "sha256": "42e2c12c4bb146d59d1af895e344d0617a325ddf30505480ffd8844bd5f71ef6"
     },
     {
       "file": "apps/desktop/main/src/app/events.ts",
-      "bytes": 12296,
-      "sha256": "a1d6602e196c5ce0f16b285aee7ae1bae6536bcb80266c454d46759df07299e1"
+      "bytes": 12388,
+      "sha256": "01a1d07ab65f5e81cc37a72f3c5cb286f0c3ef3d6c04da906065db5084c84b01"
     },
     {
       "file": "apps/desktop/main/src/app/external-navigation.ts",
@@ -2142,6 +2242,11 @@
       "file": "apps/desktop/main/src/app/library/library-artwork-cache.ts",
       "bytes": 8781,
       "sha256": "8dcc8d2b5b85ebe961c787dc1f43dbc24fd3763877c8dc15b11b9eea29390e48"
+    },
+    {
+      "file": "apps/desktop/main/src/app/library/library-backup.ts",
+      "bytes": 7362,
+      "sha256": "45f0c1f9d5db326266f9b64c1b6a8135f0578fed8b08c7ebf66ba402c4801a16"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-change-relay.ts",
@@ -2235,8 +2340,8 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-ipc.ts",
-      "bytes": 19776,
-      "sha256": "7b77107e4c0ff887f5628a8ca7012ab96ba40ceb05a7b8de8c7588b50a914adc"
+      "bytes": 21903,
+      "sha256": "e7738a76e7a63a1bcec043018c2a9d5637433d3ca2621f9a364c08dde2312e92"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-lzma-client.ts",
@@ -2260,8 +2365,8 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-metric-store.ts",
-      "bytes": 83310,
-      "sha256": "663da4719f096dcf4734f93141da500d6afff0276f98e1d9f0d1f0a7ea1b4148"
+      "bytes": 84108,
+      "sha256": "30c10754f73034209cfc915c7188a3fcfbc11ad195c2ddd5e7f7b4db9527c4ec"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-native-admission.ts",
@@ -2355,8 +2460,8 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-performance-map-resource.ts",
-      "bytes": 18109,
-      "sha256": "19dd1897bb83bf9618eab2c95c54ff4220331e9a28fe190b99c3cc750c45a013"
+      "bytes": 18213,
+      "sha256": "5914d8c0070ef82c1558fdd2df31ac1b5561d89584fb716d7d0bccd9ca15d9d0"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-performance-native.ts",
@@ -2445,8 +2550,8 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-query.ts",
-      "bytes": 78378,
-      "sha256": "cc9bb42d1e3ba3595f9d0cf8a45226a85cd3fbcd6425af89a32456e77b79b317"
+      "bytes": 77995,
+      "sha256": "119bcf9328ca0f15bbc4be5fe18e79bcd12a3d3bd3e64dc65254783759f8d012"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-rebuild-coordinator.ts",
@@ -2500,8 +2605,13 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-runtime.ts",
-      "bytes": 18851,
-      "sha256": "8fb37960aad6257a231ef19250781a9f8aac9e1e47571ce3a1daee7133db5eef"
+      "bytes": 18777,
+      "sha256": "67bc80e57b1b98f125d2931be794293f82e5b45fd3d5bd4e382d6c67839a9fa8"
+    },
+    {
+      "file": "apps/desktop/main/src/app/library/library-saved-filters.ts",
+      "bytes": 9138,
+      "sha256": "88ca586d9b2a6d9d5805033301345219bf0bfeac8a0f29ff5fe15562fabfaec0"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-scan-coordinator.ts",
@@ -2525,8 +2635,8 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-service.ts",
-      "bytes": 47138,
-      "sha256": "36d491d08133efc274bf7e76d7d6122bb27c743ee2f6bc6b0d1431c209baece6"
+      "bytes": 48130,
+      "sha256": "4cbec4b04dcbb57817ba04d408e05f2128ce4fc28bd641976976242872596e18"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-source-admission.ts",
@@ -2605,8 +2715,8 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/library-store.ts",
-      "bytes": 168453,
-      "sha256": "31c9a1dc411fe703ae217a9570e1944c32ed255c7530fa92446121d908f69f49"
+      "bytes": 170400,
+      "sha256": "747d12314d28afb8f611bf2888f097e38967f5f01d40fa113f53b3a60dc969aa"
     },
     {
       "file": "apps/desktop/main/src/app/library/library-timeline-target.ts",
@@ -2700,8 +2810,8 @@
     },
     {
       "file": "apps/desktop/main/src/app/library/sources/stable-maps-source.ts",
-      "bytes": 5097,
-      "sha256": "d2239883d6fce4a21e3fe765f568a59d789149459d55f1e0e28f020aef6ba9c3"
+      "bytes": 9459,
+      "sha256": "f76bfa0898930cfda36d06bd342ad54f987121a7034f6be1b3061d901a517ad5"
     },
     {
       "file": "apps/desktop/main/src/app/library/sources/stable-scores-source.ts",
@@ -2735,28 +2845,38 @@
     },
     {
       "file": "apps/desktop/main/src/app/quit-barrier.ts",
-      "bytes": 767,
-      "sha256": "9b3f3e1a95248be67d4bd12e4c48b1fe3ae619e68dcfc370372f8b081fb84a85"
+      "bytes": 1281,
+      "sha256": "5bce89e0af5e40c6bda40cd139a70cb75e0e787dea5b66b710fc9d7137ddaebd"
+    },
+    {
+      "file": "apps/desktop/main/src/app/replay-picker.ts",
+      "bytes": 1213,
+      "sha256": "1648bf3efee6450f9ee2a3b315f8415f85ad7ccf00fd8f5217c48ce2dc717ca7"
     },
     {
       "file": "apps/desktop/main/src/app/replay-read-owner.ts",
-      "bytes": 5691,
-      "sha256": "c300ab3726571239dcc330ec634d4dad4e72a7189f54443fe3480b04097022fb"
+      "bytes": 5825,
+      "sha256": "7d66d2059a048be96d5a0dfe898305b06fc69209f3b9df84bf8a3cd9ed6c53c3"
     },
     {
       "file": "apps/desktop/main/src/app/replay-read-worker.ts",
-      "bytes": 973,
-      "sha256": "377dfd73f1b2c077ff8cff4470a3d19db75d674f217364b72b67bcf7d3707e89"
+      "bytes": 2088,
+      "sha256": "bf2a697c3066e3efdef759457dc64449ba726df67c9b376525bf8ad8d9b143e5"
     },
     {
       "file": "apps/desktop/main/src/app/replay-source.ts",
-      "bytes": 2303,
-      "sha256": "706db166206dea71e97fa18d591dee1740ac765d92483b55e7c21e3430175fad"
+      "bytes": 2655,
+      "sha256": "ba53697be5dfae14baccb49c56ef4ac73499a5abf9550dfd9bb609c9cddea4dd"
     },
     {
       "file": "apps/desktop/main/src/app/saved-score-source.ts",
       "bytes": 8547,
       "sha256": "ff564ebd8e8eb79bd160861fc3b81a45976eb65becc05d1dee23ae8ee287d8a3"
+    },
+    {
+      "file": "apps/desktop/main/src/app/update-check.ts",
+      "bytes": 3441,
+      "sha256": "83e265bba1831d9fa5bc087fc829ce6c4efa4467f10917930ab44549ee2a3665"
     },
     {
       "file": "apps/desktop/main/src/app/window-state.ts",
@@ -2785,8 +2905,8 @@
     },
     {
       "file": "apps/desktop/main/src/index.ts",
-      "bytes": 7899,
-      "sha256": "cbf5d89e1783dfc53e9434bd63f59a839319fa7878632dfe4acebfa39b63ca3c"
+      "bytes": 7696,
+      "sha256": "fbd4089b5acfca59af4f7ed21b56a270d98563548666139976bc6db89a4657b3"
     },
     {
       "file": "apps/desktop/main/tsconfig.app.json",
@@ -2856,7 +2976,7 @@
     {
       "file": "apps/desktop/shared/library-incident-semantic-revision.ts",
       "bytes": 362,
-      "sha256": "c9ed685a185118e4a6c55193f60f2b02b8fe364afbb9276b207149a283f84f83"
+      "sha256": "4da272eda199e51810f801ca46e95f020bb13c1af9f875af49a27aa48137d76b"
     },
     {
       "file": "apps/desktop/shared/library-incidents.ts",
@@ -2899,6 +3019,11 @@
       "sha256": "2d6014d83d52476d102c0fe9d5a73ed89aadc346ed0ce1ea2916fce1b22368be"
     },
     {
+      "file": "apps/desktop/shared/library-saved-filters.ts",
+      "bytes": 3567,
+      "sha256": "4a55bdfe86d8d041f2f9ee434bd06d60e7dcfe1a396b207882fc22455fd079b8"
+    },
+    {
       "file": "apps/desktop/shared/library-welcome.ts",
       "bytes": 719,
       "sha256": "9bb5439b1312753c6ce198d4716adfba66f3cf40622901df5370a938a0b7fbc2"
@@ -2920,8 +3045,13 @@
     },
     {
       "file": "apps/desktop/shared/replay-library.ts",
-      "bytes": 8685,
-      "sha256": "312125bf823e47702a5729993c1784c5b99ff2cbd5b47e1aeb9cc963436dcf13"
+      "bytes": 8787,
+      "sha256": "9c50a56c3edc12b79d33c141462cd75a84d3e324797263a48f41538b1fdeeb39"
+    },
+    {
+      "file": "apps/desktop/shared/update-check.ts",
+      "bytes": 1112,
+      "sha256": "61e2fcace6838b15ec827156c579a1c724d8d308f6b1a268ef3562024642946e"
     },
     {
       "file": "apps/web/backend/.eslintrc.json",
@@ -3100,8 +3230,8 @@
     },
     {
       "file": "DATA-AND-BACKUP.md",
-      "bytes": 3109,
-      "sha256": "9cdbf767fd2dc65014988dc43765b36d67dbaa57459caa77dd2ea76bf479e64f"
+      "bytes": 5298,
+      "sha256": "1d418fe8cb62254c2f574a54961810fa508213c7dd02867933a26faebcfd425f"
     },
     {
       "file": "docs/design/library-rules-badge/lz-symbol.svg",
@@ -3135,8 +3265,8 @@
     },
     {
       "file": "engine/RewindPerformance/LibraryFileMutation.cs",
-      "bytes": 53492,
-      "sha256": "6901086f75236019b183d13141ee03efd14548296417446293d9de9d00ff8331"
+      "bytes": 54822,
+      "sha256": "143fc69e725912e2ea758de51c08c19c37fc240fc3ee59e6c1323731825ed1c8"
     },
     {
       "file": "engine/RewindPerformance/LibraryFileMutationProtocol.cs",
@@ -3175,8 +3305,8 @@
     },
     {
       "file": "engine/RewindPerformance/LibrarySourceReader.cs",
-      "bytes": 35920,
-      "sha256": "cd49bca56a111c3b1b1e67421925df3832f55fafc7a45aec4d4d8cbb848bc1d2"
+      "bytes": 36212,
+      "sha256": "91f040c74577d644cefca5eee3d9b3b5eb83f1e673cd12ec9005917ad6c6b414"
     },
     {
       "file": "engine/RewindPerformance/LibrarySourceReadGuard.cs",
@@ -3980,8 +4110,8 @@
     },
     {
       "file": "KNOWN-LIMITATIONS.md",
-      "bytes": 2424,
-      "sha256": "aee7b7ea56650e60e773b6387ef85fc9bc565bcb0cfb89b9013472a4017226d1"
+      "bytes": 2851,
+      "sha256": "5f3828134e0e2d8179305f7976beddea953f90c82868feb54653905ac57e073f"
     },
     {
       "file": "libs/@types/node-osr/index.d.ts",
@@ -4020,8 +4150,8 @@
     },
     {
       "file": "libs/osu/core/src/audio/HitSampleInfo.ts",
-      "bytes": 1358,
-      "sha256": "c6af051b7e289b79c085b13e79790a7f2ebd2ca2c16f7dcae5aad8b54266a7a1"
+      "bytes": 1546,
+      "sha256": "6418c5c02b90c033a784cb33c8eea5c65f8d25d6850bc108dedb64ffa925c0c8"
     },
     {
       "file": "libs/osu/core/src/audio/LegacySampleBank.ts",
@@ -4040,8 +4170,8 @@
     },
     {
       "file": "libs/osu/core/src/beatmap/BeatmapBuilder.ts",
-      "bytes": 13152,
-      "sha256": "af41b8644396b1df63c033604db9096f47696ffa41e3f303ddf0d42088d1d414"
+      "bytes": 13677,
+      "sha256": "24712889bc3a0e8f391284f1d048ee11b2bc94c12ce853cdc41cbeaa1ce82d0a"
     },
     {
       "file": "libs/osu/core/src/beatmap/BeatmapDifficulty.ts",
@@ -4105,8 +4235,8 @@
     },
     {
       "file": "libs/osu/core/src/blueprint/BlueprintParser.ts",
-      "bytes": 27915,
-      "sha256": "41f8da5a9582e115309d5d35a2a574f002cadf967013155b85babd46ce4c1345"
+      "bytes": 29179,
+      "sha256": "627036dbc7732d87007d879be5152f1f8c0f4c57da889212c71f3c7b990c108f"
     },
     {
       "file": "libs/osu/core/src/blueprint/HitObjectSettings.ts",
@@ -4135,8 +4265,8 @@
     },
     {
       "file": "libs/osu/core/src/gameplay/error-analysis/CanonicalReplayVerifier.ts",
-      "bytes": 18557,
-      "sha256": "19c3674df7d3156756f2124438dc445165aa95528604742a821e85dc5d13801f"
+      "bytes": 19238,
+      "sha256": "b9896f6c18bef8919b1c5b824369f23c323aeee3b14d9a1f00d00f831b232d1c"
     },
     {
       "file": "libs/osu/core/src/gameplay/error-analysis/CircleMechanisms.ts",
@@ -4150,8 +4280,8 @@
     },
     {
       "file": "libs/osu/core/src/gameplay/error-analysis/ErrorAnalysis.ts",
-      "bytes": 15449,
-      "sha256": "764f869b1c75de9f984d44cfd09112e9417ea45d7783432c7af20e693c171727"
+      "bytes": 16404,
+      "sha256": "91e45f19ba6ec40b317d1edc918f2712e59235d17405ac3447c64a1ce5545959"
     },
     {
       "file": "libs/osu/core/src/gameplay/error-analysis/ErrorCapabilities.ts",
@@ -4385,8 +4515,8 @@
     },
     {
       "file": "libs/osu/core/src/gameplay/GameStateTimeMachine.ts",
-      "bytes": 6260,
-      "sha256": "060c315a655e8abc795b68c6f904d10fd6d6705e2396ee392ba3c172e05e956d"
+      "bytes": 6267,
+      "sha256": "c99f00891b2ef505c66c1f7b1e824c1de63de01ac06b42a0d73a24e963ce46d7"
     },
     {
       "file": "libs/osu/core/src/gameplay/LazerAccuracy.ts",
@@ -4490,13 +4620,13 @@
     },
     {
       "file": "libs/osu/core/src/gameplay/trace/ReplayTraceObserver.ts",
-      "bytes": 17781,
-      "sha256": "79c0cb0404b7a2d59c6328826ee2b8765ca7a99571b10078332f698f2240ad0b"
+      "bytes": 18082,
+      "sha256": "17d40a2438566900def53e6ee904bd225a20b79b3b73e1a5a8013f7a881bf6fd"
     },
     {
       "file": "libs/osu/core/src/gameplay/trace/TraceModelRevision.ts",
       "bytes": 184,
-      "sha256": "08c0d9c8cf05288afcb572ad5f082476ab18487cc00c7c84ced519495aaaaff7"
+      "sha256": "dea47fecac8bee2c30888a23d2ea5a89b527f533062b0c64d3a6d0147898af56"
     },
     {
       "file": "libs/osu/core/src/gameplay/Verdicts.ts",
@@ -4515,8 +4645,8 @@
     },
     {
       "file": "libs/osu/core/src/hitobjects/slider/PathApproximator.ts",
-      "bytes": 15386,
-      "sha256": "22b1c949fe5acdcb0b82a7d58a0adb3773e894e2bd4ea150edbe7038309a2ac6"
+      "bytes": 15792,
+      "sha256": "35a52e501e54b3d96c5be2fb5619b536ded94061831096d8fe7ae8f41e0a8a51"
     },
     {
       "file": "libs/osu/core/src/hitobjects/slider/PathControlPoint.ts",
@@ -4540,8 +4670,8 @@
     },
     {
       "file": "libs/osu/core/src/hitobjects/slider/SliderPath.ts",
-      "bytes": 7718,
-      "sha256": "c99708737b1a4d26a85ebbb95ab1622674d602ae416498a4fca011e3ed794642"
+      "bytes": 8045,
+      "sha256": "be260831ecef72457d6c870decc713175dd2dbc781f3ff18f38f9efec951851e"
     },
     {
       "file": "libs/osu/core/src/hitobjects/Slider.ts",
@@ -4600,8 +4730,8 @@
     },
     {
       "file": "libs/osu/core/src/mods/StackingMod.ts",
-      "bytes": 6042,
-      "sha256": "db42bd7b5e721694d932be585af66093e66c11b5c4686e6727be4365f6013060"
+      "bytes": 6599,
+      "sha256": "6187b0d74980408122742db92b626d4cda5c4f7c2b1d144df9ccbb6f25fb8137"
     },
     {
       "file": "libs/osu/core/src/playfield.ts",
@@ -4870,8 +5000,8 @@
     },
     {
       "file": "libs/osu/pp/src/lib/pp.ts",
-      "bytes": 10037,
-      "sha256": "b0db784bca931c80fdfc0e5489998961734a510958dcf62df4c19b18dfc80ffd"
+      "bytes": 10036,
+      "sha256": "94f58965d63f05970a6535e6f636d83035100258f6ed0ccc23dfb3e43a04b1b1"
     },
     {
       "file": "libs/osu/pp/src/lib/skills/aim.ts",
@@ -4950,18 +5080,18 @@
     },
     {
       "file": "libs/osu/skin/src/lib/SkinConfig.ts",
-      "bytes": 3088,
-      "sha256": "0c6f8e0dd4595efbb1b7a97dfd9e811cff404b822aaff4f0e632a7e67035d65d"
+      "bytes": 3086,
+      "sha256": "2ec51b18a1fbed0d0d4611f81ab79036cb8202f1b85e9e92bae04cb4887d9355"
     },
     {
       "file": "libs/osu/skin/src/lib/SkinConfigParser.spec.ts",
-      "bytes": 4306,
-      "sha256": "30bd2926a34209ebba34171845f537b7427c59e7bd7551466aea8a68b625e748"
+      "bytes": 4766,
+      "sha256": "f72cfb68681521ea4e977da1c31db94f40c91117bd2e40b457da0ed69769aaae"
     },
     {
       "file": "libs/osu/skin/src/lib/SkinConfigParser.ts",
-      "bytes": 6542,
-      "sha256": "4d0305459284967c3ab4c7be06c2ec3a8ee915d442b88a6e52ffb4094a0bb398"
+      "bytes": 6784,
+      "sha256": "2917155599adb120a54954082e2274c29d213afaa0ef45469309f9b80dedf01d"
     },
     {
       "file": "libs/osu/skin/src/lib/TextureTypes.ts",
@@ -5020,13 +5150,13 @@
     },
     {
       "file": "libs/osu-local/db-reader/src/library-binary.ts",
-      "bytes": 3259,
-      "sha256": "6e91b5f02b627c03c70897b62dd7409c197e3200d1e9c54e28cfd13fb8e5f28b"
+      "bytes": 4189,
+      "sha256": "64b698b7a1be110b8d7d949e416accc006da0957d0eeac575f6c9307c9ccc4b8"
     },
     {
       "file": "libs/osu-local/db-reader/src/library-maps.ts",
-      "bytes": 4361,
-      "sha256": "6862a5214f42c34f74a1a0413e6ffc86bfac38c3a66fa70635c69541825ea2af"
+      "bytes": 4704,
+      "sha256": "0f38061ea0a24588941f5e82d13310bf7a607d68015f4d2b0e26f8a73ae94229"
     },
     {
       "file": "libs/osu-local/db-reader/src/library-scores-deletion.ts",
@@ -5035,8 +5165,8 @@
     },
     {
       "file": "libs/osu-local/db-reader/src/library-scores.ts",
-      "bytes": 4476,
-      "sha256": "7db38cc5235feaba809dbea62b65fc9e4337f0e9096a7414c3768098258c23ae"
+      "bytes": 4991,
+      "sha256": "0dbd5121b13b881e1fc8c53ac1330b18973ea918a59ed387107a01a19cac0d73"
     },
     {
       "file": "libs/osu-local/db-reader/src/OsuBuffer.ts",
@@ -5245,13 +5375,13 @@
     },
     {
       "file": "libs/osu-local/utils/src/osuUserConfig.spec.ts",
-      "bytes": 969,
-      "sha256": "61f246974d4a915fbba34fdd32ce87669e47eb037b8c55b86ff6006a9fb4a809"
+      "bytes": 1052,
+      "sha256": "6b0784cbb88b600883af290aedccfb343d83d15479e857f51e6c26c27cf273d8"
     },
     {
       "file": "libs/osu-local/utils/src/osuUserConfig.ts",
-      "bytes": 438,
-      "sha256": "369bb9fbbab0b7073686b3d4b304591fd1ccca8520385ee7911243de143e24de"
+      "bytes": 526,
+      "sha256": "29f41013a7dff0fea7093055b28bbe8c7bf5e0932d70d169c45fcda03d909601"
     },
     {
       "file": "libs/osu-local/utils/src/stable.ts",
@@ -5310,8 +5440,8 @@
     },
     {
       "file": "libs/osu-pixi/classic-components/src/hitobjects/OsuClassicCursor.ts",
-      "bytes": 3994,
-      "sha256": "2921db47f5774d2786ab5ae9b2c2f4e3841c81f94f0a861d33b419a34cd0a4bd"
+      "bytes": 4424,
+      "sha256": "108a6c5bef0e62b2c24e4a740e1d3f4023d32cb49cf12eb6d11dded8e34e3303"
     },
     {
       "file": "libs/osu-pixi/classic-components/src/hitobjects/OsuClassicHitCircleArea.ts",
@@ -5325,13 +5455,13 @@
     },
     {
       "file": "libs/osu-pixi/classic-components/src/hitobjects/OsuClassicSliderBall.ts",
-      "bytes": 2003,
-      "sha256": "c255916efa0c1337a6c35e5b0effd9c300776f041e019e6b023862a38e2b6f22"
+      "bytes": 2139,
+      "sha256": "02ee20ebe2ac40feac298ac8b29101dc9dbd3ce0bce6b03cb72ae12cd3bcc9df"
     },
     {
       "file": "libs/osu-pixi/classic-components/src/hitobjects/OsuClassicSliderBody.ts",
-      "bytes": 3925,
-      "sha256": "4b11123fb4bacdc7ca702c81828ced8598deb2011dad7348091e184f5891f69c"
+      "bytes": 3959,
+      "sha256": "176f1fd8cd650b9989072e4b36ffe3161f3b6c10eb016f8e567e9004f829d669"
     },
     {
       "file": "libs/osu-pixi/classic-components/src/hitobjects/OsuClassicSliderRepeat.ts",
@@ -5340,8 +5470,8 @@
     },
     {
       "file": "libs/osu-pixi/classic-components/src/hitobjects/OsuClassicSliderTick.ts",
-      "bytes": 2777,
-      "sha256": "601db100f3cba60e6e7cf3e916861206d1d91eaa32522bd057d465b32ddddbbe"
+      "bytes": 3124,
+      "sha256": "3b15817c38b3843fb80b250461a0c8c3b8b7059ca4ea71b3538acf084c276604"
     },
     {
       "file": "libs/osu-pixi/classic-components/src/hitobjects/OsuClassicSpinner.ts",
@@ -5360,8 +5490,8 @@
     },
     {
       "file": "libs/osu-pixi/classic-components/src/hud/OsuClassicJudgement.ts",
-      "bytes": 5045,
-      "sha256": "6f41b1c63269ecb2833c463d01b4156ad4b4230d1cd29d9e5672a85397effc67"
+      "bytes": 5775,
+      "sha256": "ce8ae6970630e9967c5a40f6c59e7ea17e91a304bc145302ca9d597765565d94"
     },
     {
       "file": "libs/osu-pixi/classic-components/src/hud/OsuClassicNumber.ts",
@@ -5496,22 +5626,22 @@
     {
       "file": "package.json",
       "bytes": 5992,
-      "sha256": "2f7e1d31fc0a8cfe055b9f53e889139aab60a6fb142c147c1f2bce18f0759926"
+      "sha256": "aeb7081353a5e2bb843c590333eb29d3b568199a3e070edbcf38b47bd277c808"
     },
     {
       "file": "PREVIEW-NOTES.md",
-      "bytes": 4434,
-      "sha256": "2e9924e8b03861270b707a1c61397bcd55d009bd82020ee2fbffbc29122afd22"
+      "bytes": 4371,
+      "sha256": "73e02690a71b05c274124e901b2fd40ed9cbd8f2edd88272390a514981fe2f5a"
     },
     {
       "file": "README.md",
-      "bytes": 2627,
-      "sha256": "b8fe6c0ce40223de43ea62674d0129d5d55a124c5d2cb5d36e8a9b830bc86514"
+      "bytes": 3142,
+      "sha256": "1c6df391d9ca4cf4e10ffb1affd6d3c6f602f2828f71deb10a69eac5cafe82a1"
     },
     {
       "file": "resources/clip-media/README.md",
-      "bytes": 1170,
-      "sha256": "fae375fce5bfabd022cbe4f09dbb75bbe5fede2665e785eb10bede4d6ec4bf63"
+      "bytes": 1257,
+      "sha256": "eb7aee921797d41542d7e948b0cd21676b0139d4bd569bd1857ab7ce8c461aa8"
     },
     {
       "file": "resources/clip-media/restore.cjs",
@@ -5811,7 +5941,7 @@
     {
       "file": "tools/library/incident-semantic-identity.json",
       "bytes": 191397,
-      "sha256": "8633da7f368e97fbedadf75ff41ee66dbc772261049f2810cee5e77ea71bec9d"
+      "sha256": "4d08f8003ec5170489d2faf123f28e8f0359690f39a69defc3b7d53d44425533"
     },
     {
       "file": "tools/library/incident-semantic-identity.spec.cjs",
@@ -11156,12 +11286,12 @@
     {
       "file": "tools/release/prepare.cjs",
       "bytes": 3393,
-      "sha256": "e564f39036db33efcc3fc3b6d5e3d1110a3e70bf7d9818d83b928d5b99b03131"
+      "sha256": "7c68cc3c55712a0f7cfe110a1463be7702bd05cd7b7a3d6bb4c336e15d08ec13"
     },
     {
       "file": "tools/release/release.test.cjs",
       "bytes": 7819,
-      "sha256": "ec280d2fcff57e9a0339f5e6ad9aa1acaa48ea372e762a6fb9904f0249ab8012"
+      "sha256": "e2797cf6cd22f8eb526f269d37531e34630c663b2570099bceffe2cf7ac46bac"
     },
     {
       "file": "tools/release/stage.cjs",
@@ -11176,7 +11306,7 @@
     {
       "file": "tools/release/windows-branding.test.cjs",
       "bytes": 4598,
-      "sha256": "9c50e12d52994670b6525295bd079380b33feeecc8c94b2a71f93f4aa306e31d"
+      "sha256": "966aa3fa84a9cbc74d3998f0be68e85338c5dde29554a7387cae7f4d349ee190"
     },
     {
       "file": "tsconfig.base.json",

@@ -8,6 +8,8 @@ import { DisplayTab } from "./DisplayTab";
 import { GeneralTab } from "./GeneralTab";
 import { PlaybackTab } from "./PlaybackTab";
 import { SkinTab } from "./SkinTab";
+import { UpdateDot } from "./UpdateDot";
+import { useUpdates } from "../../hooks/updates";
 
 const TABS: ReadonlyArray<{ value: SettingsTab; label: string }> = [
   { value: "playback", label: "Playback" },
@@ -51,6 +53,7 @@ const NARROW = "@container (max-width: 299px)";
  */
 export function SettingsPanel() {
   const { settingsTab, setSettingsTab, closeSettings, locked } = useInspector();
+  const { unseen, availableVersion } = useUpdates();
   const baseId = useId();
   const tabRefs = useRef(new Map<SettingsTab, HTMLElement>());
   const tabId = (tab: SettingsTab) => `${baseId}-tab-${tab}`;
@@ -161,6 +164,7 @@ export function SettingsPanel() {
       >
         {TABS.map(({ value, label }) => {
           const selected = value === settingsTab;
+          const update = unseen && value === "general";
           return (
             <ButtonBase
               key={value}
@@ -172,6 +176,7 @@ export function SettingsPanel() {
               id={tabId(value)}
               aria-selected={selected}
               aria-controls={panelId}
+              title={update ? `Hindsight ${availableVersion} is available` : undefined}
               tabIndex={selected ? 0 : -1}
               onClick={() => setSettingsTab(value)}
               onMouseDown={preventPointerFocus}
@@ -191,6 +196,7 @@ export function SettingsPanel() {
               }}
             >
               {label}
+              {update && <UpdateDot top={9} right={-7} />}
             </ButtonBase>
           );
         })}

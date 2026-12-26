@@ -7,6 +7,9 @@ function mapToVector2(p: Position[]) {
   return p.map((p) => new Vec2(p.x, p.y));
 }
 
+/** Lazer draws arcs needing this many points as a Bezier curve. They come from almost straight control points. */
+const LAZER_MAX_ARC_POINTS = 1000;
+
 export class SliderPath {
   controlPoints: PathControlPoint[];
 
@@ -18,7 +21,7 @@ export class SliderPath {
   private _max: Position = { x: 0, y: 0 };
   private readonly _expectedDistance?: number;
 
-  constructor(controlPoints: PathControlPoint[], length?: number) {
+  constructor(controlPoints: PathControlPoint[], length?: number, private readonly isLazer = false) {
     this.controlPoints = controlPoints;
     this._invalid = true;
     this._cumulativeLength = [];
@@ -58,6 +61,9 @@ export class SliderPath {
         return PathApproximator.approximateLinear(mapToVector2(subControlPoints));
       case PathType.PerfectCurve:
         if (subControlPoints.length !== 3) break;
+
+        if (this.isLazer && PathApproximator.circularArcPointCount(mapToVector2(subControlPoints)) >= LAZER_MAX_ARC_POINTS)
+          break;
 
         // eslint-disable-next-line no-case-declarations
         const subpath = PathApproximator.approximateCircularArc(mapToVector2(subControlPoints));

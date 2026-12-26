@@ -14,6 +14,12 @@ Analysis reconstructs gameplay under the selected profile; it is not automatical
 
 Quick refresh finds new plays after a full scan. Use **Sources → Scan now** for changed or missing files. The Library groups disk writes to reduce waiting. A sudden power loss or operating system crash can lose recent Library changes. See [Data and backup](DATA-AND-BACKUP.md).
 
+Stable databases from version 20150204 can be read if their layout matches. Score rewriting remains blocked on 20261217 and newer. Automatic Library database copies exclude settings, saved filters and imported recordings. Back up the full profile.
+
+## Playback and window isolation
+
+Sustained notes can waver at very slow speeds. Hindsight restricts page scripts to local code, but the interface still has direct file access.
+
 ## Performance
 
 Playback performance during background calculations has yet to be fully measured.

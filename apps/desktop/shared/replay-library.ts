@@ -4,6 +4,7 @@ import type { LibraryAnalysisActivity, LibraryAnalysisSettings } from "./replay-
 import type { LibraryCurrentReplayRequest } from "./library-current-replay";
 import type { LibraryResourceChanges } from "./library-resource-changes";
 import type { LibraryDeletionRequest } from "./library-deletion";
+import type { LibrarySavedFilterRequest } from "./library-saved-filters";
 /** Versioned library data only. Query DTOs never carry an analysis admission reason. */
 export type LibrarySourceKind = "stable" | "replays" | "lazer" | "imported";
 export type ReplayReview = "not-reviewed" | "reviewed" | "needs-another-look";
@@ -51,7 +52,7 @@ export type LibraryQueryErrorCode = typeof LIBRARY_QUERY_ERROR_CODES[number];
 /** Electron rejects preserve only Error.message; known passive-query states cross as data. */
 export interface LibraryQueryErrorResponse { libraryQueryError: { code: LibraryQueryErrorCode; message: string } }
 export type LibraryRequest =
-  | LibraryPassiveRequest | LibraryUserMetadataRequest | LibraryAnalysisRequest | LibraryCurrentReplayRequest | LibraryDeletionRequest
+  | LibraryPassiveRequest | LibraryUserMetadataRequest | LibraryAnalysisRequest | LibraryCurrentReplayRequest | LibraryDeletionRequest | LibrarySavedFilterRequest
   | { method: "configure"; stable: LibraryStableInstallation | null }
   | { method: "status" | "retry" | "import-replays" | "inspect-lazer" | "locate-lazer" | "rebuild" | "rebuild-stop" }
   | { method: "scan"; sourceId: string; quick?: boolean }

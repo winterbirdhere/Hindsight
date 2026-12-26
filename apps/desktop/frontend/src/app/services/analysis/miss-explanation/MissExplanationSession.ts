@@ -225,11 +225,25 @@ function* assembleMissExplanationSession(
     const { trace: ownedTrace, byteLength } = yield* prepareReplayTrace(trace);
     if (!strings(additionalLimitations)) throw new Error("Invalid additional limitations");
     if (ownedTrace.identity.schemaVersion === 2) {
+      // The finished session wraps the trace and analysis in an envelope and lists its own reasons. Leave room
+      // for both, so an analysis that stops at its limit still fits.
+      const sessionBytes = traceUtf8Bytes(
+        JSON.stringify({
+          ...envelope(ownedTrace.identity, null, [], [
+            ...additionalLimitations,
+            ...ownedTrace.failures,
+            ...ownedTrace.domain.sourceCoverageLimits,
+            "explanation-export-byte-limit",
+          ]),
+          schemaVersion: 2,
+          analysis: null,
+        }),
+      );
       const analysis = yield* assembleErrorAnalysis(
         ownedTrace,
         beatmap,
         saved,
-        Math.min(ownedTrace.limits.maxExportBytes, MISS_EXPLANATION_LIMITS.maxExportBytes) - byteLength,
+        Math.min(ownedTrace.limits.maxExportBytes, MISS_EXPLANATION_LIMITS.maxExportBytes) - byteLength - sessionBytes,
       );
       const explanations = new Map<string, MissExplanation>();
       const reasons = new Set([

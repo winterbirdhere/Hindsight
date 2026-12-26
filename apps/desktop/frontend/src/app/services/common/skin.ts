@@ -39,6 +39,8 @@ export class SkinSettingsStore extends PersistentService<SkinSettings> {
 @injectable()
 export class SkinHolder {
   private skin: Skin;
+  /** The folder of the skin on screen. It differs from the saved choice while that one can't be loaded. */
+  skinId?: SkinId;
   readonly changed$ = new Subject<void>();
 
   constructor() {
@@ -49,8 +51,9 @@ export class SkinHolder {
     return this.skin;
   }
 
-  setSkin(skin: Skin) {
+  setSkin(skin: Skin, skinId?: SkinId) {
     this.skin = skin;
+    this.skinId = skinId;
     this.changed$.next();
   }
 }
@@ -70,7 +73,8 @@ export class SkinManager {
     this.skinList$ = new BehaviorSubject<string[]>([]);
   }
 
-  async loadSkin(skinId: SkinId) {
+  /** `remember: false` shows a stand-in and leaves the player's saved choice alone. */
+  async loadSkin(skinId: SkinId, { remember = true } = {}) {
     const sequence = ++this.skinLoadSequence;
     this.loading = true;
     let skin: Skin;
@@ -85,24 +89,27 @@ export class SkinManager {
       if (sequence === this.skinLoadSequence) this.loading = false;
     }
     if (sequence !== this.skinLoadSequence) return;
-    this.skinSettingsStore.setPreferredSkinId(skinIdToString(skinId));
-    this.skinHolder.setSkin(skin);
+    if (remember) this.skinSettingsStore.setPreferredSkinId(skinIdToString(skinId));
+    this.skinHolder.setSkin(skin, skinId);
   }
 
   async loadPreferredSkin() {
     const { preferredSkinId } = this.skinSettingsStore.settings;
     let sequence = this.skinLoadSequence;
+    let readable = false;
 
     try {
       console.log(`Loading preferred skin from preferences: ${preferredSkinId}`);
       const skinId = stringToSkinId(preferredSkinId);
+      readable = true;
       // Parsing can fail before loadSkin allocates its request number.
       sequence = this.skinLoadSequence + 1;
       await this.loadSkin(skinId);
     } catch (e) {
       if (sequence !== this.skinLoadSequence) return;
       console.error(`Could not load preferred skin '${preferredSkinId}' so falling back to default`);
-      await this.loadSkin(stringToSkinId(DEFAULT_SKIN_SETTINGS.preferredSkinId));
+      // Its folder may be back the next time, for example on an unplugged drive. Only an unreadable choice is replaced.
+      await this.loadSkin(stringToSkinId(DEFAULT_SKIN_SETTINGS.preferredSkinId), { remember: !readable });
     }
   }
 

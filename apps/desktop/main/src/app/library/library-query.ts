@@ -447,16 +447,13 @@ export class LibraryQueryReader {
         kind,filter:predicate({field:"source",values:[kind]},ctx.asOf,ctx.accelerated,ctx.readiness==="live-source"),
       }));
       const sourceColumns=sources.map(({kind,filter})=>`count(*) FILTER(WHERE ${filter.sql}) AS ${kind}`);
-      const stable = predicate({field:"source",values:["stable"]},ctx.asOf,ctx.accelerated,ctx.readiness==="live-source");
       const totals=this.db.prepare(`${this.cte(ctx)} SELECT count(*) AS all_count,
         count(*) FILTER(WHERE ${recent.sql}) AS recent,count(*) FILTER(WHERE ${favourites.sql}) AS favourites,
-        count(*) FILTER(WHERE ${recent.sql} AND available=1 AND (player IS NULL OR player='') AND ${stable.sql}) AS unnamed_stable,
-        ${sourceColumns.join(",")} FROM projected q`).get(...recent.params,...favourites.params,...recent.params,...stable.params,...sources.flatMap(s=>s.filter.params));
+        ${sourceColumns.join(",")} FROM projected q`).get(...recent.params,...favourites.params,...sources.flatMap(s=>s.filter.params));
       if(!totals)throw new Error("Missing library navigation counts");
       return this.finish(ctx,{
         revision:ctx.revision,
-        scopeCounts:{all:Number(totals.all_count),recent:Number(totals.recent),favourites:Number(totals.favourites),
-          ...(totals.unnamed_stable ? { unnamedStable: Number(totals.unnamed_stable) } : {})},
+        scopeCounts:{all:Number(totals.all_count),recent:Number(totals.recent),favourites:Number(totals.favourites)},
         sourceCounts:{stable:Number(totals.stable),replays:Number(totals.replays),lazer:Number(totals.lazer),imported:Number(totals.imported)},
       });
     } finally { this.db.prepare("RELEASE library_navigation_counts").run(); }

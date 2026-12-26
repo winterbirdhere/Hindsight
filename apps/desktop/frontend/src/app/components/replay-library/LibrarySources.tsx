@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { LibraryImportSummary, LibrarySourceKind, LibraryStatus } from "../../../../../shared/replay-library";
+import type { LibrarySourceKind, LibraryStatus } from "../../../../../shared/replay-library";
 import type { LibraryViewSources, ReplayLibraryViewProps } from "./library-view-types";
 import { SOURCE_LABELS } from "./library-view-types";
 import { LibraryButton, LibraryDialog, LibraryIcon } from "./library-view-controls";
@@ -262,29 +262,10 @@ export function LibrarySources({
   onClose(): void;
 }) {
   const [confirmRebuild, setConfirmRebuild] = useState(false);
-  const [importResult, setImportResult] = useState<LibraryImportSummary | null>(null);
-  const [importing, setImporting] = useState(false);
-  const [importError, setImportError] = useState("");
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  const importReplays = async () => {
-    setImportResult(null);
-    setImportError("");
-    setImporting(true);
-    try {
-      const result = await onSourceAction({ method: "import-replays" });
-      if (mounted.current && result) setImportResult(result);
-    } catch (error) {
-      if (mounted.current) setImportError(error instanceof Error ? error.message : String(error));
-    } finally {
-      if (mounted.current) setImporting(false);
-    }
-  };
+  const { running: importing = false, result: importResult, error: importError } = sources.replayImport ?? {};
+  // The outcome arrives through `sources`, so it is not lost when this dialog closes first.
+  const importReplays = () =>
+    void Promise.resolve(onSourceAction({ method: "import-replays" })).catch(() => undefined);
   const indexSection = useRef<HTMLElement>(null);
   const wasConfirming = useRef(false);
   useEffect(() => {
@@ -377,7 +358,7 @@ export function LibrarySources({
                 <div className="lib-row">
                   <span className="lib-spacer">{SOURCE_LABELS[kind]}</span>
                   {kind === "imported" ? (
-                    <LibraryButton className="lib-raised" disabled={importing} onClick={() => void importReplays()}>
+                    <LibraryButton className="lib-raised" disabled={importing} onClick={importReplays}>
                       {importing ? "Importing replays…" : "Import replays…"}
                     </LibraryButton>
                   ) : <span className="lib-note">{status ? "Not configured" : "Checking…"}</span>}

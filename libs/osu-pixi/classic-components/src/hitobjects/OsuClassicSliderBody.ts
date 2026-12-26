@@ -51,8 +51,9 @@ export class OsuClassicSliderBody implements PrepareSetting<SliderBodySettings> 
     modHidden: boolean;
     duration: number;
   }): DisplayObjectTransformationProcess {
-    const timeFadeIn = 400;
     const { approachDuration, modHidden, position, duration } = settings;
+    // Hidden keeps this fade-in for slider bodies (osu!'s OsuModHidden); only circles fade in faster.
+    const timeFadeIn = 400 * Math.min(1, approachDuration / 450);
 
     const startTime = 0;
     const endTime = duration;
@@ -63,14 +64,13 @@ export class OsuClassicSliderBody implements PrepareSetting<SliderBodySettings> 
       position: { startValue: position },
     };
     if (modHidden) {
-      const hiddenFadeInDuration = approachDuration * OsuClassicConstants.fadeInDurationMultiplier;
       return {
         ...defaultTransforms,
         alpha: {
           startValue: 0.0,
           transformations: [
-            { time: [appearanceTime, appearanceTime + hiddenFadeInDuration], func: fadeInT() },
-            { time: [appearanceTime + hiddenFadeInDuration, endTime], func: fadeOutT() },
+            { time: [appearanceTime, appearanceTime + timeFadeIn], func: fadeInT() },
+            { time: [appearanceTime + timeFadeIn, endTime], func: fadeOutT(0, Easing.OUT) },
           ],
         },
       };

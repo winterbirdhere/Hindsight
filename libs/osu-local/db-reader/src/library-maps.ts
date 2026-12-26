@@ -1,4 +1,4 @@
-import { LibraryBinaryReader, libraryDatabaseVersion } from "./library-binary";
+import { LibraryBinaryReader, libraryDatabaseVersion, libraryLayoutError } from "./library-binary";
 
 export interface LibraryMapMetadata {
   databaseVersion: number;
@@ -18,10 +18,16 @@ export interface LibraryMapMetadata {
 /** Saved map metadata, not current-engine stars or replay grade/completion. Supported range starts
  * after 20140609; entry-size removal is 20191106, star Float32 transition is 20250107.
  * https://github.com/ppy/osu/wiki/Legacy-database-file-structure#beatmap-information
+ * Exhaust the iterator before publishing: only then is an unqualified build's layout known to match.
  */
 export function* parseLibraryMaps(bytes: Buffer): Generator<LibraryMapMetadata> {
   const r = new LibraryBinaryReader(bytes);
   const databaseVersion = libraryDatabaseVersion(r, "maps");
+  try { yield* readMaps(r, databaseVersion); }
+  catch (error) { throw libraryLayoutError(databaseVersion, error); }
+}
+
+function* readMaps(r: LibraryBinaryReader, databaseVersion: number): Generator<LibraryMapMetadata> {
   r.count(1_000_000); r.bool(); r.long(); r.string();
   const count = r.count(1_000_000);
   const stars = () => {

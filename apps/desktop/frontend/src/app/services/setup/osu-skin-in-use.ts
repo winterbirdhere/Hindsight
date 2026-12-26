@@ -4,10 +4,9 @@ import { join } from "path";
 const SEPARATOR = " = ";
 
 /**
- * The value of one key's line in the text of an osu! user config. `osuUserConfigParse` (libs/osu-local/utils) cannot
- * be used here: it splits a line on every `" = "` and keeps only the part before the second one, so it would cut a
- * skin named `a = b` to `a`. This reads the line the same way (comments skipped, key and value split at the first
- * `" = "`) but keeps the whole rest of the line.
+ * The value of one key's line in the text of an osu! user config. It reads a line like `osuUserConfigParse`
+ * (libs/osu-local/utils): comments skipped, key and value split at the first `" = "`. Unlike that function it never
+ * collects the other lines, one of which is the saved password.
  */
 function configLine(text: string, key: string): string | undefined {
   for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {

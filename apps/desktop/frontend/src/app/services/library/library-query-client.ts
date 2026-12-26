@@ -70,6 +70,11 @@ export class LibraryQueryClient {
   sameMap(replayId:string,query:LibraryQuery={}):Promise<LibraryQueryPage|undefined>{validateLibraryQuery(query);return this.read("same-map",{method:"query-same-map",query,replayId});}
   collections(options?:{limit?:number;after?:string;parentId?:string|null}):Promise<LibraryCollectionPage|undefined>{return this.read("collections",{method:"query-collections",options});}
   memberships(replayId:string,options?:{limit?:number;after?:string}):Promise<LibraryMembershipPage|undefined>{return this.read("memberships",{method:"query-memberships",replayId,options});}
+  /** A sidebar count; never cancels, or is cancelled by, the filter editor's preview. */
+  savedFilterCount(query: LibraryQuery): Promise<LibraryQueryPreview | undefined> {
+    validateLibraryQuery(query);
+    return this.read("saved-filter-count", { method: "query-preview", query });
+  }
   preview(query:LibraryQuery,draft?:LibraryFilter):Promise<LibraryQueryPreview|undefined> {
     validateLibraryQuery(query);if(draft)validateLibraryFilter(draft);if(this.closed)return Promise.resolve(undefined);
     const sequence=this.next("preview");this.previewPending?.resolve(undefined);if(this.previewTimer!==undefined)clearTimeout(this.previewTimer);

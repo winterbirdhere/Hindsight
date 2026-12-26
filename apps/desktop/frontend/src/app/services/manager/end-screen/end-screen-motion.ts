@@ -19,8 +19,12 @@ export function outBounce(value: number): number {
   return n * (x - 2.625 / d) ** 2 + 0.984375;
 }
 
-export function overlayAt(kind: EndScreenKind, u: number) {
+export function overlayAt(kind: EndScreenKind, u: number, paired = false) {
   const fadeOpacity = out3(seg(u, END_SCREEN_SECONDS - END_SCREEN_FADE_SECONDS, END_SCREEN_SECONDS));
+  if (paired) {
+    const t = seg(u, 0, 0.24);
+    return { replayOpacity: 1 - t * t * (3 - 2 * t), dipOpacity: 0, fadeOpacity };
+  }
   if (kind === "stable") {
     return {
       replayOpacity: u < 0.17 ? 1 : 0,
